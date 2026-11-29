@@ -38,6 +38,10 @@ export interface PayslipDto {
   kpiExtraIncome: number
   overtimeTeachingHours: number
   overtimeTeachingPay: number
+  achievementBonus?: number
+  overtimeWorkHours?: number
+  overtimeWorkPay?: number
+  overtimeTaxExemptAmount?: number
   royaltyPayment?: number
   postgradHonorarium?: number
   grossIncome: number
@@ -317,6 +321,24 @@ export function PayslipModal({
                     amount={payslip.overtimeTeachingPay || 0}
                     highlight
                   />
+                  {(payslip.achievementBonus || 0) > 0 && (
+                    <Row
+                      label="Phần thưởng Đạt thành tích & Khen thưởng"
+                      amount={payslip.achievementBonus || 0}
+                      highlight
+                    />
+                  )}
+                  {(payslip.overtimeWorkPay || 0) > 0 && (
+                    <Row
+                      label={`Tiền công tăng ca / Làm thêm giờ (+${payslip.overtimeWorkHours || 0}h${
+                        (payslip.overtimeTaxExemptAmount || 0) > 0
+                          ? ` · Miễn thuế TNCN ${(payslip.overtimeTaxExemptAmount || 0).toLocaleString('vi-VN')}đ`
+                          : ''
+                      })`}
+                      amount={payslip.overtimeWorkPay || 0}
+                      highlight
+                    />
+                  )}
                 </div>
               </div>
 

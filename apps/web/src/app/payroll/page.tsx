@@ -313,6 +313,8 @@ export default function PayrollPage() {
     const autonomyIncomeTotal = myPayslip
       ? (myPayslip.overtimeTeachingPay || 0) +
         (myPayslip.kpiExtraIncome || 0) +
+        (myPayslip.achievementBonus || 0) +
+        (myPayslip.overtimeWorkPay || 0) +
         (myPayslip.royaltyPayment || 0) +
         (myPayslip.postgradHonorarium || 0)
       : 0
@@ -539,6 +541,20 @@ export default function PayrollPage() {
                           </span>
                           <strong className="text-ink">{formatVnd(myPayslip.kpiExtraIncome)}</strong>
                         </div>
+                        {(myPayslip.achievementBonus || 0) > 0 && (
+                          <div className="flex justify-between py-1 border-b border-slate-200 text-amber-800">
+                            <span>Phần thưởng Đạt thành tích & Khen thưởng</span>
+                            <strong>+ {formatVnd(myPayslip.achievementBonus || 0)}</strong>
+                          </div>
+                        )}
+                        {(myPayslip.overtimeWorkPay || 0) > 0 && (
+                          <div className="flex justify-between py-1 border-b border-slate-200 text-emerald-700">
+                            <span>
+                              Tiền công tăng ca / OT (+{myPayslip.overtimeWorkHours || 0}h)
+                            </span>
+                            <strong>+ {formatVnd(myPayslip.overtimeWorkPay || 0)}</strong>
+                          </div>
+                        )}
                         {myPayslip.unpaidLeaveDays > 0 && (
                           <div className="flex justify-between py-1 border-b border-slate-200 text-rose-700">
                             <span>Khấu trừ nghỉ không lương ({myPayslip.unpaidLeaveDays} ngày)</span>
@@ -866,6 +882,7 @@ export default function PayrollPage() {
                   <th className="px-4 py-3.5">Tác nhân / Nhân sự</th>
                   <th className="px-4 py-3.5">Đơn vị & Vai trò</th>
                   <th className="px-4 py-3.5">Lương cơ bản & Phụ cấp</th>
+                  <th className="px-4 py-3.5">Thưởng & Tăng ca (OT)</th>
                   <th className="px-4 py-3.5">Chấm công thực tế</th>
                   <th className="px-4 py-3.5">BHXH Nhân sự đóng (10.5%)</th>
                   <th className="px-4 py-3.5">BHXH Đơn vị đóng (21.5%)</th>
@@ -877,14 +894,14 @@ export default function PayrollPage() {
               <tbody className="divide-y divide-line text-slate-700">
                 {loading ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-muted">
+                    <td colSpan={10} className="py-12 text-center text-muted">
                       <Loader2 size={24} className="mx-auto animate-spin text-brand-600 mb-2" />
                       Đang đồng bộ dữ liệu bảng lương...
                     </td>
                   </tr>
                 ) : items.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-muted">
+                    <td colSpan={10} className="py-12 text-center text-muted">
                       Không tìm thấy bản ghi lương nào phù hợp điều kiện lọc.
                     </td>
                   </tr>
@@ -933,6 +950,27 @@ export default function PayrollPage() {
                           <div className="font-mono text-[10px] text-muted">
                             HS: {item.salaryCoefficient} &bull; Lương đóng BH: {formatVnd(insuranceBase)}
                           </div>
+                        </td>
+                        <td className="px-4 py-3.5">
+                          {(item.achievementBonus || 0) > 0 || (item.overtimeWorkPay || 0) > 0 ? (
+                            <div className="space-y-0.5">
+                              <div className="font-bold text-amber-700">
+                                + {formatVnd((item.achievementBonus || 0) + (item.overtimeWorkPay || 0))}
+                              </div>
+                              <div className="text-[10px] text-slate-500 leading-snug">
+                                {(item.achievementBonus || 0) > 0 && (
+                                  <div>Thưởng: {formatVnd(item.achievementBonus || 0)}</div>
+                                )}
+                                {(item.overtimeWorkPay || 0) > 0 && (
+                                  <div>
+                                    OT ({item.overtimeWorkHours || 0}h): {formatVnd(item.overtimeWorkPay || 0)}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">0 đ</span>
+                          )}
                         </td>
                         <td className="px-4 py-3.5">
                           <div className="font-bold text-ink">

@@ -29,6 +29,8 @@ export const DOMAIN_EVENTS = {
   RD_PROJECT_APPROVED: "RD_PROJECT_APPROVED",
   POSTGRAD_DEGREE_AWARDED: "POSTGRAD_DEGREE_AWARDED",
   KPI_PERIOD_FINALIZED: "KPI_PERIOD_FINALIZED",
+  REWARD_APPROVED: "REWARD_APPROVED",
+  OVERTIME_APPROVED: "OVERTIME_APPROVED",
 } as const;
 
 export type DomainEventName = (typeof DOMAIN_EVENTS)[keyof typeof DOMAIN_EVENTS];
@@ -143,3 +145,36 @@ export const KpiPeriodFinalizedPayloadSchema = z.object({
 });
 
 export type KpiPeriodFinalizedPayload = z.infer<typeof KpiPeriodFinalizedPayloadSchema>;
+
+// 6. Phần thưởng Thành tích & Khen thưởng được phê duyệt
+export const RewardApprovedPayloadSchema = z.object({
+  rewardId: z.string(),
+  employeeId: z.string(),
+  employeeCode: z.string(),
+  employeeName: z.string(),
+  title: z.string(),
+  category: z.string(),
+  amount: z.number(),
+  month: z.number().int().min(1).max(12),
+  year: z.number().int(),
+  approvedAt: z.string(),
+});
+export type RewardApprovedPayload = z.infer<typeof RewardApprovedPayloadSchema>;
+
+// 7. Đơn Tăng ca (OT) được phê duyệt
+export const OvertimeApprovedPayloadSchema = z.object({
+  overtimeId: z.string(),
+  employeeId: z.string(),
+  employeeCode: z.string(),
+  employeeName: z.string(),
+  workDate: z.string(),
+  hours: z.number(),
+  dayType: z.string(),
+  multiplier: z.number(),
+  totalAmount: z.number(),
+  taxExemptAmount: z.number(),
+  month: z.number().int().min(1).max(12),
+  year: z.number().int(),
+  approvedAt: z.string(),
+});
+export type OvertimeApprovedPayload = z.infer<typeof OvertimeApprovedPayloadSchema>;
