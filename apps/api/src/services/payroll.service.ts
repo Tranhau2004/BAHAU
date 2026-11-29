@@ -5,6 +5,7 @@ import { prisma } from "@bahau/database";
 import { AppError } from "../middlewares/error.middleware.js";
 import { WorkloadService } from "./workload.service.js";
 import { PkiService } from "./pki.service.js";
+import { RewardsOvertimeService } from "./rewards-overtime.service.js";
 import type {
   PayslipDto,
   PayrollPeriodSummaryDto,
@@ -195,6 +196,17 @@ export class PayrollService {
   private static periodsStore = new Map<string, PayrollPeriodDetailDto>();
 
   /**
+   * Làm mới cache kỳ lương khi phát sinh thưởng thành tích hoặc tiền công tăng ca mới (chỉ xóa khi còn DRAFT)
+   */
+  public static invalidateDraftPeriod(month: number, year: number): void {
+    const key = `${month}-${year}`;
+    const existing = this.periodsStore.get(key);
+    if (existing && existing.status === "DRAFT") {
+      this.periodsStore.delete(key);
+    }
+  }
+
+  /**
    * Cập nhật xếp loại KPI của cán bộ từ phân hệ KPI & Thi đua
    */
   public static updateFacultyKpiRanking(
@@ -361,6 +373,10 @@ export class PayrollService {
     actualWorkDays?: number;
     unpaidLeaveDays?: number;
     overtimeTeachingHours?: number;
+    achievementBonus?: number;
+    overtimeWorkHours?: number;
+    overtimeWorkPay?: number;
+    overtimeTaxExemptAmount?: number;
   }): PayslipDto {
     const {
       employeeId,
@@ -382,6 +398,10 @@ export class PayrollService {
       actualWorkDays = 22,
       unpaidLeaveDays = 0,
       overtimeTeachingHours = 0,
+      achievementBonus = 0,
+      overtimeWorkHours = 0,
+      overtimeWorkPay = 0,
+      overtimeTaxExemptAmount = 0,
     } = params;
 
     const safeSalaryCoeff = Number.isFinite(salaryCoefficient) && salaryCoefficient >= 0 ? salaryCoefficient : 0;
@@ -390,6 +410,12 @@ export class PayrollService {
     const safeActualDays = Number.isFinite(actualWorkDays) ? Math.max(0, actualWorkDays) : 0;
     const safeUnpaidDays = Number.isFinite(unpaidLeaveDays) ? Math.max(0, unpaidLeaveDays) : 0;
     const safeOvertimeHours = Number.isFinite(overtimeTeachingHours) && overtimeTeachingHours >= 0 ? overtimeTeachingHours : 0;
+    const safeAchievementBonus = Number.isFinite(achievementBonus) && achievementBonus > 0 ? Math.round(achievementBonus) : 0;
+    const safeOvertimeWorkHours = Number.isFinite(overtimeWorkHours) && overtimeWorkHours > 0 ? Math.round(overtimeWorkHours * 100) / 100 : 0;
+    const safeOvertimeWorkPay = Number.isFinite(overtimeWorkPay) && overtimeWorkPay > 0 ? Math.round(overtimeWorkPay) : 0;
+    const safeOvertimeTaxExempt = Number.isFinite(overtimeTaxExemptAmount) && overtimeTaxExemptAmount > 0
+      ? Math.min(safeOvertimeWorkPay, Math.round(overtimeTaxExemptAmount))
+      : 0;
 
     // 1. Thành phần Cố định: Lương ngạch bậc
     const baseSalary = Math.round(safeSalaryCoeff * BASE_SALARY_RATE);
@@ -479,6 +505,8 @@ export class PayrollService {
       pedagogicalAllowance +
       kpiExtraIncome +
       overtimeTeachingPay +
+      safeAchievementBonus +
+      safeOvertimeWorkPay +
       royaltyPayment +
       postgradHonorarium;
 
@@ -504,12 +532,12 @@ export class PayrollService {
       totalInsurance = socialInsurance + healthInsurance + unemploymentInsurance;
     }
 
-    // 10. Giảm trừ gia cảnh & Thuế TNCN lũy tiến 7 bậc
+    // 10. Giảm trừ gia cảnh & Thuế TNCN lũy tiến 7 bậc (Miễn thuế phần chênh lệch tăng ca theo điểm i khoản 1 Điều 3 TT 111/2013/TT-BTC)
     const personalDeduction = 11000000;
     const dependentDeduction = safeDependentCount * 4400000;
     const taxableIncome = Math.max(
       0,
-      grossIncome - totalInsurance - personalDeduction - dependentDeduction
+      grossIncome - safeOvertimeTaxExempt - totalInsurance - personalDeduction - dependentDeduction
     );
     const personalIncomeTax = this.calculatePit(taxableIncome);
 
@@ -540,6 +568,10 @@ export class PayrollService {
       kpiExtraIncome,
       overtimeTeachingHours: safeOvertimeHours,
       overtimeTeachingPay,
+      achievementBonus: safeAchievementBonus,
+      overtimeWorkHours: safeOvertimeWorkHours,
+      overtimeWorkPay: safeOvertimeWorkPay,
+      overtimeTaxExemptAmount: safeOvertimeTaxExempt,
       royaltyPayment,
       postgradHonorarium,
       grossIncome,
@@ -634,6 +666,13 @@ export class PayrollService {
           overtimeHours = 0;
         }
 
+        const rewardsOt = await RewardsOvertimeService.getApprovedTotalsForEmployee(
+          employee.id,
+          employee.employeeCode,
+          month,
+          year
+        );
+
         return this.computeSinglePayslip({
           employeeId: employee.id,
           employeeName: employee.fullName,
@@ -654,6 +693,10 @@ export class PayrollService {
           actualWorkDays,
           unpaidLeaveDays,
           overtimeTeachingHours: overtimeHours,
+          achievementBonus: rewardsOt.achievementBonus,
+          overtimeWorkHours: rewardsOt.overtimeWorkHours,
+          overtimeWorkPay: rewardsOt.overtimeWorkPay,
+          overtimeTaxExemptAmount: rewardsOt.overtimeTaxExemptAmount,
         });
       }
 
@@ -676,10 +719,20 @@ export class PayrollService {
             m.employeeCode === employeeId
         );
         if (found) {
+          const rewardsOt = await RewardsOvertimeService.getApprovedTotalsForEmployee(
+            found.employeeId,
+            found.employeeCode,
+            month,
+            year
+          );
           return this.computeSinglePayslip({
             ...found,
             month,
             year,
+            achievementBonus: rewardsOt.achievementBonus,
+            overtimeWorkHours: rewardsOt.overtimeWorkHours,
+            overtimeWorkPay: rewardsOt.overtimeWorkPay,
+            overtimeTaxExemptAmount: rewardsOt.overtimeTaxExemptAmount,
           });
         }
       }
@@ -815,6 +868,13 @@ export class PayrollService {
               overtimeTeachingHours = 0;
             }
 
+            const rewardsOt = await RewardsOvertimeService.getApprovedTotalsForEmployee(
+              emp.id,
+              emp.employeeCode,
+              month,
+              year
+            );
+
             return this.computeSinglePayslip({
               employeeId: emp.id,
               employeeName: emp.fullName,
@@ -835,6 +895,10 @@ export class PayrollService {
               actualWorkDays,
               unpaidLeaveDays,
               overtimeTeachingHours,
+              achievementBonus: rewardsOt.achievementBonus,
+              overtimeWorkHours: rewardsOt.overtimeWorkHours,
+              overtimeWorkPay: rewardsOt.overtimeWorkPay,
+              overtimeTaxExemptAmount: rewardsOt.overtimeTaxExemptAmount,
             });
           })
         );
@@ -844,11 +908,23 @@ export class PayrollService {
     }
 
     if (!dbQueried && items.length === 0 && process.env["NODE_ENV"] !== "production") {
-      items = DEFAULT_FACULTY_MEMBERS.map((member) =>
-        this.computeSinglePayslip({
-          ...member,
-          month,
-          year,
+      items = await Promise.all(
+        DEFAULT_FACULTY_MEMBERS.map(async (member) => {
+          const rewardsOt = await RewardsOvertimeService.getApprovedTotalsForEmployee(
+            member.employeeId,
+            member.employeeCode,
+            month,
+            year
+          );
+          return this.computeSinglePayslip({
+            ...member,
+            month,
+            year,
+            achievementBonus: rewardsOt.achievementBonus,
+            overtimeWorkHours: rewardsOt.overtimeWorkHours,
+            overtimeWorkPay: rewardsOt.overtimeWorkPay,
+            overtimeTaxExemptAmount: rewardsOt.overtimeTaxExemptAmount,
+          });
         })
       );
     }
@@ -857,6 +933,8 @@ export class PayrollService {
     const totalNetPayout = items.reduce((sum, item) => sum + item.netSalary, 0);
     const totalInsurancePayout = items.reduce((sum, item) => sum + item.totalInsurance, 0);
     const totalTaxWithheld = items.reduce((sum, item) => sum + item.personalIncomeTax, 0);
+    const totalRewardsPayout = items.reduce((sum, item) => sum + (item.achievementBonus || 0), 0);
+    const totalOvertimeWorkPayout = items.reduce((sum, item) => sum + (item.overtimeWorkPay || 0), 0);
 
     const periodDetail: PayrollPeriodDetailDto = {
       id: `PAYROLL-${year}-${month.toString().padStart(2, "0")}`,
@@ -867,6 +945,8 @@ export class PayrollService {
       totalNetPayout,
       totalInsurancePayout,
       totalTaxWithheld,
+      totalRewardsPayout,
+      totalOvertimeWorkPayout,
       status: "DRAFT",
       items,
     };
@@ -906,6 +986,8 @@ export class PayrollService {
       totalNetPayout: detail.totalNetPayout,
       totalInsurancePayout: detail.totalInsurancePayout,
       totalTaxWithheld: detail.totalTaxWithheld,
+      totalRewardsPayout: detail.totalRewardsPayout ?? 0,
+      totalOvertimeWorkPayout: detail.totalOvertimeWorkPayout ?? 0,
       status: detail.status,
       submittedBy: detail.submittedBy,
       submittedAt: detail.submittedAt,
@@ -1189,6 +1271,15 @@ export class PayrollService {
 
     drawRow(`1. Thưởng hiệu quả công việc KPI (Loại ${payslip.kpiRanking} - ${payslip.kpiBonusCoefficient}x):`, formatVnd(payslip.kpiExtraIncome));
     drawRow(`2. Thù lao vượt giờ Studio Kiến trúc (${payslip.overtimeTeachingHours} giờ):`, formatVnd(payslip.overtimeTeachingPay));
+    if ((payslip.achievementBonus || 0) > 0) {
+      drawRow("3. Phần thưởng Đạt thành tích & Khen thưởng:", formatVnd(payslip.achievementBonus || 0));
+    }
+    if ((payslip.overtimeWorkPay || 0) > 0) {
+      drawRow(
+        `4. Tiền công tăng ca / Làm thêm giờ (${payslip.overtimeWorkHours || 0} giờ):`,
+        formatVnd(payslip.overtimeWorkPay || 0)
+      );
+    }
     drawRow("TỔNG THU NHẬP TRƯỚC THUẾ (GROSS INCOME):", formatVnd(payslip.grossIncome), true);
     y -= 8;
 

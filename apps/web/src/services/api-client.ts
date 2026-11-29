@@ -914,6 +914,131 @@ class ApiClient {
       return await this.request('/api/v1/jobs/trigger-outbox-poll', { method: 'POST' })
     },
   }
+
+  public rewards = {
+    getSummary: async (month = 9, year = 2026) => {
+      return await this.request(`/api/v1/rewards/summary?month=${month}&year=${year}`, {
+        method: 'GET',
+      })
+    },
+    list: async (params?: {
+      month?: number
+      year?: number
+      category?: string
+      status?: string
+      search?: string
+      scope?: 'all' | 'own' | 'recognition'
+    }) => {
+      const q = new URLSearchParams()
+      if (params?.month) q.set('month', String(params.month))
+      if (params?.year) q.set('year', String(params.year))
+      if (params?.category && params.category !== 'ALL') q.set('category', params.category)
+      if (params?.status && params.status !== 'ALL') q.set('status', params.status)
+      if (params?.search?.trim()) q.set('search', params.search.trim())
+      if (params?.scope) q.set('scope', params.scope)
+      const qs = q.toString()
+      return await this.request(`/api/v1/rewards${qs ? `?${qs}` : ''}`, { method: 'GET' })
+    },
+    create: async (payload: {
+      employeeId: string
+      title: string
+      category: string
+      amount: number
+      month?: number
+      year?: number
+      awardDate?: string
+      achievementMetric?: string
+      reason: string
+      decisionNumber?: string
+      autoApprove?: boolean
+    }) => {
+      return await this.request('/api/v1/rewards', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+    },
+    approve: async (id: string, decisionNumber?: string) => {
+      return await this.request(`/api/v1/rewards/${encodeURIComponent(id)}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({ decisionNumber }),
+      })
+    },
+    reject: async (id: string, reason: string) => {
+      return await this.request(`/api/v1/rewards/${encodeURIComponent(id)}/reject`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      })
+    },
+    remove: async (id: string) => {
+      return await this.request(`/api/v1/rewards/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      })
+    },
+  }
+
+  public overtime = {
+    list: async (params?: {
+      month?: number
+      year?: number
+      dayType?: string
+      status?: string
+      search?: string
+      scope?: 'all' | 'own'
+    }) => {
+      const q = new URLSearchParams()
+      if (params?.month) q.set('month', String(params.month))
+      if (params?.year) q.set('year', String(params.year))
+      if (params?.dayType && params.dayType !== 'ALL') q.set('dayType', params.dayType)
+      if (params?.status && params.status !== 'ALL') q.set('status', params.status)
+      if (params?.search?.trim()) q.set('search', params.search.trim())
+      if (params?.scope) q.set('scope', params.scope)
+      const qs = q.toString()
+      return await this.request(`/api/v1/overtime${qs ? `?${qs}` : ''}`, { method: 'GET' })
+    },
+    estimate: async (payload: {
+      employeeId?: string
+      hours: number
+      dayType: 'WEEKDAY' | 'WEEKEND' | 'HOLIDAY'
+      customHourlyRate?: number
+    }) => {
+      return await this.request('/api/v1/overtime/estimate', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+    },
+    create: async (payload: {
+      employeeId?: string
+      workDate: string
+      startTime: string
+      endTime: string
+      hours: number
+      dayType: 'WEEKDAY' | 'WEEKEND' | 'HOLIDAY'
+      customHourlyRate?: number
+      reason: string
+    }) => {
+      return await this.request('/api/v1/overtime', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+    },
+    approve: async (id: string) => {
+      return await this.request(`/api/v1/overtime/${encodeURIComponent(id)}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      })
+    },
+    reject: async (id: string, reason: string) => {
+      return await this.request(`/api/v1/overtime/${encodeURIComponent(id)}/reject`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      })
+    },
+    remove: async (id: string) => {
+      return await this.request(`/api/v1/overtime/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      })
+    },
+  }
 }
 
 export const apiClient = new ApiClient()

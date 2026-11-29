@@ -28,6 +28,7 @@
     "test:upgrades": "node tests/business-upgrades-endpoints.test.mjs",
     "test:pki": "node tests/digital-signature-pdf.test.mjs",
     "test:payroll": "node tests/payroll-engine.test.mjs",
+    "test:rewards": "node tests/rewards-overtime.test.mjs",
     "test:kpi-academic": "node tests/kpi-council-academic.test.mjs",
     "test:tenure": "node tests/tenure-academic-council.test.mjs",
     "test:recruitment": "node tests/recruitment-academic-audition.test.mjs",

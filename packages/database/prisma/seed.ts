@@ -1998,6 +1998,172 @@ async function main() {
     }
   }
 
+  // --------------------------------------------------------------------------
+  // STEP 16: SEED REWARDS & OVERTIME SAMPLE RECORDS
+  // --------------------------------------------------------------------------
+  console.log("\n📦 16. Seeding Rewards & Overtime Sample Data...");
+
+  const empLecturer = employeeMap.get("DAU240001");
+  const empUnitHead = employeeMap.get("DAU210001");
+  const empHrSpec = employeeMap.get("DAU230001");
+  const empHrMgr = employeeMap.get("DAU200001");
+  const adminUser = await prisma.user.findUnique({ where: { email: "admin@dau.edu.vn" } });
+  const hrUser = await prisma.user.findUnique({ where: { email: "hrspecialist@dau.edu.vn" } });
+
+  if (empLecturer && empUnitHead && empHrSpec && empHrMgr) {
+    const existingRewards = await prisma.rewardRecord.count();
+    if (existingRewards === 0) {
+      await prisma.rewardRecord.createMany({
+        data: [
+          {
+            employeeId: empLecturer.id,
+            title: "Thưởng đạt 125% chỉ tiêu tuyển sinh & tư vấn nhập học đợt 1",
+            category: "SALES_TARGET",
+            amount: new Prisma.Decimal(2500000),
+            month: 9,
+            year: 2026,
+            awardDate: new Date("2026-09-12"),
+            achievementMetric: "125% chỉ tiêu tuyển sinh (45/36 hồ sơ)",
+            reason: "Hoàn thành vượt mức chỉ tiêu tư vấn tuyển sinh ngành Kiến trúc năm học 2026-2027.",
+            decisionNumber: "QĐ-KT/2026/091",
+            status: "APPROVED",
+            createdByUserId: hrUser?.id ?? null,
+            approvedByUserId: adminUser?.id ?? null,
+            approvedAt: new Date("2026-09-14T08:30:00Z"),
+          },
+          {
+            employeeId: empUnitHead.id,
+            title: "Khen thưởng Giảng viên hướng dẫn đạt Giải Nhất Loa Thành 2026",
+            category: "ACHIEVEMENT",
+            amount: new Prisma.Decimal(4000000),
+            month: 9,
+            year: 2026,
+            awardDate: new Date("2026-09-16"),
+            achievementMetric: "01 Giải Nhất Đồ án Tốt nghiệp cấp Quốc gia",
+            reason: "Hướng dẫn sinh viên Khoa Kiến trúc đạt giải Nhất giải thưởng Loa Thành toàn quốc.",
+            decisionNumber: "QĐ-KT/2026/095",
+            status: "APPROVED",
+            createdByUserId: hrUser?.id ?? null,
+            approvedByUserId: adminUser?.id ?? null,
+            approvedAt: new Date("2026-09-17T09:00:00Z"),
+          },
+          {
+            employeeId: empHrSpec.id,
+            title: "Thưởng sáng kiến số hóa quy trình chấm công Kiosk nhận diện khuôn mặt",
+            category: "INNOVATION",
+            amount: new Prisma.Decimal(1500000),
+            month: 9,
+            year: 2026,
+            awardDate: new Date("2026-09-18"),
+            achievementMetric: "Giảm 60% thời gian tổng hợp công tháng",
+            reason: "Đề xuất và triển khai hiệu quả quy trình đối soát chấm công tự động tại Phòng TCHC.",
+            decisionNumber: "QĐ-KT/2026/098",
+            status: "APPROVED",
+            createdByUserId: hrUser?.id ?? null,
+            approvedByUserId: adminUser?.id ?? null,
+            approvedAt: new Date("2026-09-19T10:15:00Z"),
+          },
+          {
+            employeeId: empHrMgr.id,
+            title: "Đề xuất thưởng đột xuất tổ chức Lễ Khai giảng năm học 2026-2027",
+            category: "SPOT_BONUS",
+            amount: new Prisma.Decimal(2000000),
+            month: 9,
+            year: 2026,
+            awardDate: new Date("2026-09-22"),
+            achievementMetric: "Tổ chức thành công sự kiện 2.500 sinh viên",
+            reason: "Điều phối nhân sự, hậu cần và tiếp đón đại biểu xuất sắc trong Lễ Khai giảng.",
+            decisionNumber: null,
+            status: "PENDING",
+            createdByUserId: hrUser?.id ?? null,
+          },
+        ],
+      });
+      console.log("  ✔ Seeded 4 sample RewardRecord entries (3 APPROVED, 1 PENDING).");
+    }
+
+    const existingOt = await prisma.overtimeRequest.count();
+    if (existingOt === 0) {
+      await prisma.overtimeRequest.createMany({
+        data: [
+          {
+            employeeId: empLecturer.id,
+            workDate: new Date("2026-09-12"),
+            startTime: "08:00",
+            endTime: "12:00",
+            hours: new Prisma.Decimal(4),
+            dayType: "WEEKEND",
+            multiplier: new Prisma.Decimal(2.0),
+            hourlyRate: new Prisma.Decimal(66211),
+            totalAmount: new Prisma.Decimal(529688),
+            taxExemptAmount: new Prisma.Decimal(264844),
+            month: 9,
+            year: 2026,
+            reason: "Chấm bài và hướng dẫn bảo vệ đồ án Studio Kiến trúc cuối tuần theo lịch đột xuất.",
+            status: "APPROVED",
+            createdByUserId: employeeUser?.id ?? null,
+            approvedByUserId: adminUser?.id ?? null,
+            approvedAt: new Date("2026-09-13T10:00:00Z"),
+          },
+          {
+            employeeId: empHrSpec.id,
+            workDate: new Date("2026-09-15"),
+            startTime: "17:30",
+            endTime: "20:30",
+            hours: new Prisma.Decimal(3),
+            dayType: "WEEKDAY",
+            multiplier: new Prisma.Decimal(1.5),
+            hourlyRate: new Prisma.Decimal(57436),
+            totalAmount: new Prisma.Decimal(258462),
+            taxExemptAmount: new Prisma.Decimal(86154),
+            month: 9,
+            year: 2026,
+            reason: "Hoàn thiện hồ sơ đối soát BHXH và tổng hợp bảng công kỳ tháng 9/2026.",
+            status: "APPROVED",
+            createdByUserId: hrUser?.id ?? null,
+            approvedByUserId: adminUser?.id ?? null,
+            approvedAt: new Date("2026-09-16T08:00:00Z"),
+          },
+          {
+            employeeId: empLecturer.id,
+            workDate: new Date("2026-09-21"),
+            startTime: "17:30",
+            endTime: "20:30",
+            hours: new Prisma.Decimal(3),
+            dayType: "WEEKDAY",
+            multiplier: new Prisma.Decimal(1.5),
+            hourlyRate: new Prisma.Decimal(66211),
+            totalAmount: new Prisma.Decimal(297950),
+            taxExemptAmount: new Prisma.Decimal(99317),
+            month: 9,
+            year: 2026,
+            reason: "Hỗ trợ hội đồng thẩm định đề cương nghiên cứu sinh và nhập liệu minh chứng kiểm định.",
+            status: "PENDING",
+            createdByUserId: employeeUser?.id ?? null,
+          },
+          {
+            employeeId: empUnitHead.id,
+            workDate: new Date("2026-09-02"),
+            startTime: "08:00",
+            endTime: "12:00",
+            hours: new Prisma.Decimal(4),
+            dayType: "HOLIDAY",
+            multiplier: new Prisma.Decimal(3.0),
+            hourlyRate: new Prisma.Decimal(90143),
+            totalAmount: new Prisma.Decimal(1081716),
+            taxExemptAmount: new Prisma.Decimal(721144),
+            month: 9,
+            year: 2026,
+            reason: "Trực tiếp đón đoàn chuyên gia quốc tế và điều phối triển lãm đồ án dịp Quốc khánh 2/9.",
+            status: "PENDING",
+            createdByUserId: hrUser?.id ?? null,
+          },
+        ],
+      });
+      console.log("  ✔ Seeded 4 sample OvertimeRequest entries (2 APPROVED, 2 PENDING).");
+    }
+  }
+
   console.log("\n=====================================================================");
   console.log("🎉 SEEDING COMPLETED SUCCESSFULLY!");
   console.log("=====================================================================");

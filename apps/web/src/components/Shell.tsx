@@ -62,6 +62,7 @@ const ROLE_NAV_GROUPS: Record<string, NavGroup[]> = {
         { href: '/dashboard', label: 'Bàn làm việc cá nhân', icon: <LayoutDashboard size={18} /> },
         { href: '/attendance', label: 'Chấm công của tôi', icon: <CalendarCheck size={18} /> },
         { href: '/leave', label: 'Đơn xin nghỉ phép', icon: <Wallet size={18} /> },
+        { href: '/rewards', label: 'Thưởng & Tăng ca', icon: <Award size={18} />, badge: 'Mới' },
         { href: '/payroll', label: 'Phiếu lương & BHXH', icon: <Banknote size={18} /> },
         { href: '/profile', label: 'Hồ sơ cá nhân', icon: <User size={18} /> },
       ],
@@ -81,6 +82,7 @@ const ROLE_NAV_GROUPS: Record<string, NavGroup[]> = {
     {
       group: 'TIỀN LƯƠNG & BẢO HIỂM',
       items: [
+        { href: '/rewards', label: 'Thưởng & Tăng ca', icon: <Award size={18} />, badge: 'Mới' },
         { href: '/payroll', label: 'Tính lương & BHXH', icon: <Banknote size={18} /> },
       ],
     },
@@ -90,6 +92,7 @@ const ROLE_NAV_GROUPS: Record<string, NavGroup[]> = {
       group: 'ĐIỀU HÀNH & PHÊ DUYỆT',
       items: [
         { href: '/dashboard', label: 'Tổng quan & Quỹ lương', icon: <LayoutDashboard size={18} /> },
+        { href: '/rewards', label: 'Thưởng & Tăng ca', icon: <Award size={18} />, badge: 'Mới' },
         { href: '/payroll', label: 'Phê duyệt Lương & BHXH', icon: <Banknote size={18} /> },
         { href: '/approvals', label: 'Hộp thư Phê duyệt', icon: <Inbox size={18} />, badge: 'Inbox' },
         { href: '/employees', label: 'Danh bạ Nhân sự', icon: <Users size={18} /> },

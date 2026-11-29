@@ -5,6 +5,8 @@ import type {
   CandidateAppointedPayload,
   RdProjectApprovedPayload,
   PostgradDegreeAwardedPayload,
+  RewardApprovedPayload,
+  OvertimeApprovedPayload,
 } from "@bahau/contracts";
 import { DomainEventBus } from "../domain-event-bus.js";
 import { PayrollService } from "../../services/payroll.service.js";
@@ -106,6 +108,24 @@ export function registerPayrollSubscribers(): void {
           }
         }
       }
+    }
+  );
+
+  // 5. Phần thưởng Thành tích & Khen thưởng được phê duyệt -> làm mới kỳ lương DRAFT
+  bus.subscribe<RewardApprovedPayload>(
+    DOMAIN_EVENTS.REWARD_APPROVED,
+    (event: DomainEvent<RewardApprovedPayload>) => {
+      const payload = event.payload;
+      PayrollService.invalidateDraftPeriod(payload.month, payload.year);
+    }
+  );
+
+  // 6. Đơn Tăng ca (OT) được phê duyệt -> làm mới kỳ lương DRAFT
+  bus.subscribe<OvertimeApprovedPayload>(
+    DOMAIN_EVENTS.OVERTIME_APPROVED,
+    (event: DomainEvent<OvertimeApprovedPayload>) => {
+      const payload = event.payload;
+      PayrollService.invalidateDraftPeriod(payload.month, payload.year);
     }
   );
 }
