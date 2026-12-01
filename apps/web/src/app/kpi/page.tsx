@@ -1,5 +1,6 @@
 "use client";
 
+import { getAuthHeaders } from "../../lib/security";
 import { useEffect, useState } from "react";
 import {
   AlertCircle,
@@ -17,17 +18,6 @@ import {
 import { AuthGuard } from "../../components/AuthGuard";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function getAuthHeaders(extra?: Record<string, string>): Record<string, string> {
-  const headers: Record<string, string> = { ...(extra || {}) };
-  if (typeof window !== "undefined") {
-    const token = localStorage.getItem("bahau_session_id");
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-  }
-  return headers;
-}
 
 async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
   try {

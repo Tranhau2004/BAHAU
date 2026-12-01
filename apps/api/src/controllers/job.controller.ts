@@ -5,6 +5,14 @@ import { EnqueueJobSchema, JobListQuerySchema } from "@bahau/contracts";
 import { AppError } from "../middlewares/error.middleware.js";
 
 export class JobController {
+  private static validateJobId(rawId: unknown): string {
+    const id = String(rawId || "").trim();
+    if (!id || id.length > 128 || !/^[a-zA-Z0-9_-]+$/.test(id)) {
+      throw new AppError(422, "VALIDATION_FAILED", "Mã Job không hợp lệ.");
+    }
+    return id;
+  }
+
   /**
    * POST /api/v1/jobs/enqueue
    * Đẩy một job mới vào hàng đợi
@@ -18,13 +26,21 @@ export class JobController {
       const parsed = EnqueueJobSchema.safeParse(req.body);
       if (!parsed.success) {
         throw new AppError(
-          400,
-          "VALIDATION_ERROR",
+          422,
+          "VALIDATION_FAILED",
           "Dữ liệu job không hợp lệ: " + parsed.error.issues.map((i) => i.message).join(", ")
         );
       }
 
       const queue = WorkerQueue.getInstance();
+      if (!queue.hasHandler(parsed.data.type)) {
+        throw new AppError(
+          422,
+          "VALIDATION_FAILED",
+          `Loại job không được hỗ trợ: ${parsed.data.type}`
+        );
+      }
+
       const job = await queue.enqueue(parsed.data);
 
       res.status(202).json({
@@ -48,12 +64,16 @@ export class JobController {
   ): Promise<void> {
     try {
       const parsed = JobListQuerySchema.safeParse(req.query);
-      const query = parsed.success
-        ? parsed.data
-        : { page: 1, limit: 20 };
+      if (!parsed.success) {
+        throw new AppError(
+          422,
+          "VALIDATION_FAILED",
+          "Tham số truy vấn danh sách job không hợp lệ."
+        );
+      }
 
       const queue = WorkerQueue.getInstance();
-      const data = queue.listJobs(query);
+      const data = queue.listJobs(parsed.data);
 
       res.status(200).json({
         success: true,
@@ -74,7 +94,7 @@ export class JobController {
     next: NextFunction
   ): Promise<void> {
     try {
-      const id = String(req.params.id);
+      const id = JobController.validateJobId(req.params.id);
       const queue = WorkerQueue.getInstance();
       const job = queue.getJob(id);
 
@@ -101,7 +121,7 @@ export class JobController {
     next: NextFunction
   ): Promise<void> {
     try {
-      const id = String(req.params.id);
+      const id = JobController.validateJobId(req.params.id);
       const queue = WorkerQueue.getInstance();
       queue.cancelJob(id);
 
@@ -124,7 +144,7 @@ export class JobController {
     next: NextFunction
   ): Promise<void> {
     try {
-      const id = String(req.params.id);
+      const id = JobController.validateJobId(req.params.id);
       const queue = WorkerQueue.getInstance();
       const job = queue.retryJob(id);
 

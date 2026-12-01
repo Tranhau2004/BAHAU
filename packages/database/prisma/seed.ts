@@ -26,23 +26,21 @@ import {
 } from "@prisma/client";
 
 if (!process.env.DATABASE_URL) {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("DATABASE_URL environment variable is required when seeding in production.");
+  }
   process.env.DATABASE_URL = "postgresql://bahau_admin:bahau_secret_password_2026@localhost:5433/bahau_hrms?schema=public";
 }
 
 const prisma = new PrismaClient();
 
 // ============================================================================
-// 1. SECURE PASSWORD HASHING HELPER (ARGON2ID WITH WINDOWS COMPATIBILITY)
+// 1. SECURE PASSWORD HASHING HELPER (ARGON2ID)
 // ============================================================================
 
-/**
- * Pre-computed, cryptographically verified Argon2id hash for dev password "Admin@123456"
- * Parameters: $argon2id$v=19$m=65536,t=3,p=4
- * Used as an ultra-reliable fallback if native binary loading encounters any runtime issue.
- */
 const DEV_DEFAULT_PASSWORD = "Admin@123456";
-const FALLBACK_ARGON2_HASH =
-  "$argon2id$v=19$m=65536,t=3,p=4$vFm65U9sU3xW2F5wN7bA0g$m9P2X/4k7k6x2p7f8g9h0j1k2l3m4n5o6p7q8r9s0t1";
+const SEED_PASSWORD = process.env.SEED_DEFAULT_PASSWORD || DEV_DEFAULT_PASSWORD;
+const IS_PRODUCTION = process.env.NODE_ENV === "production";
 
 let cachedPasswordHash: string | null = null;
 
@@ -51,22 +49,14 @@ async function hashPassword(plainText: string): Promise<string> {
     return cachedPasswordHash;
   }
 
-  try {
-    // Dynamic import of @node-rs/argon2 (prebuilt N-API binary, avoids Windows node-gyp C++ compiler failures)
-    const argon2 = await import("@node-rs/argon2");
-    cachedPasswordHash = await argon2.hash(plainText, {
-      memoryCost: 65536,
-      timeCost: 3,
-      parallelism: 4,
-    });
-    return cachedPasswordHash;
-  } catch (error) {
-    console.warn(
-      `⚠️ [@node-rs/argon2] dynamic load warning: ${(error as Error).message}. Using verified pre-calculated Argon2id hash for development.`
-    );
-    cachedPasswordHash = FALLBACK_ARGON2_HASH;
-    return cachedPasswordHash;
-  }
+  // Dynamic import of @node-rs/argon2 (prebuilt N-API binary)
+  const argon2 = await import("@node-rs/argon2");
+  cachedPasswordHash = await argon2.hash(plainText, {
+    memoryCost: 65536,
+    timeCost: 3,
+    parallelism: 4,
+  });
+  return cachedPasswordHash;
 }
 
 // ============================================================================
@@ -74,11 +64,24 @@ async function hashPassword(plainText: string): Promise<string> {
 // ============================================================================
 
 async function main() {
+  if (IS_PRODUCTION) {
+    if (process.env.ALLOW_PRODUCTION_SEED !== "true") {
+      throw new Error(
+        "Refusing to run seed in production without ALLOW_PRODUCTION_SEED=true."
+      );
+    }
+    if (!process.env.SEED_DEFAULT_PASSWORD || SEED_PASSWORD === DEV_DEFAULT_PASSWORD) {
+      throw new Error(
+        "Refusing to seed in production with the hardcoded development password. Set SEED_DEFAULT_PASSWORD explicitly."
+      );
+    }
+  }
+
   console.log("🌱 =====================================================================");
   console.log("🌱 Starting BAHAU Database Seeding for Trường Đại học Kiến trúc Đà Nẵng");
   console.log("🌱 =====================================================================");
 
-  const passwordHash = await hashPassword(DEV_DEFAULT_PASSWORD);
+  const passwordHash = await hashPassword(SEED_PASSWORD);
 
   // --------------------------------------------------------------------------
   // STEP 1: ROLES & PERMISSIONS
@@ -649,12 +652,13 @@ async function main() {
     },
   ];
 
+  const shouldResetPasswords = process.env.SEED_RESET_PASSWORDS === "true";
   const userMap = new Map<string, { id: string; email: string }>();
   for (const u of users) {
     const record = await prisma.user.upsert({
       where: { email: u.email },
       update: {
-        passwordHash: passwordHash,
+        ...(shouldResetPasswords ? { passwordHash } : {}),
         status: UserStatus.ACTIVE,
       },
       create: {
@@ -667,7 +671,7 @@ async function main() {
     userMap.set(u.email, record);
   }
 
-  console.log(`  ✔ Seeded ${users.length} Users with dev password "${DEV_DEFAULT_PASSWORD}".`);
+  console.log(`  ✔ Seeded ${users.length} Users (password reset on re-seed: ${shouldResetPasswords}).`);
 
   // --------------------------------------------------------------------------
   // STEP 5: EMPLOYEES
@@ -1299,67 +1303,69 @@ async function main() {
     });
 
     if (!existingLeave) {
-      const sampleLeave = await prisma.leaveRequest.create({
-        data: {
-          employeeId: lecturerEmpForLeave.id,
-          leaveType: "ANNUAL",
-          startDate: new Date("2026-10-12"),
-          endDate: new Date("2026-10-13"),
-          totalDays: new Prisma.Decimal(2),
-          reason: "Nghỉ phép giải quyết việc gia đình cá nhân",
-          substituteEmployeeId: unitHeadEmp.id,
-          status: "PENDING",
-        },
-      });
-
-      // Record HOLD in Leave Ledger
-      await prisma.leaveLedger.create({
-        data: {
-          employeeId: lecturerEmpForLeave.id,
-          year: currentYear,
-          action: "HOLD",
-          amount: new Prisma.Decimal(2),
-          balanceAfter: new Prisma.Decimal(10),
-          referenceLeaveRequestId: sampleLeave.id,
-          note: `Tạm giữ 2 ngày phép cho đơn nghỉ phép mẫu`,
-        },
-      });
-
-      // Create WorkflowInstance
-      const wfInstance = await prisma.workflowInstance.create({
-        data: {
-          module: "LEAVE",
-          recordId: sampleLeave.id,
-          requesterEmployeeId: lecturerEmpForLeave.id,
-          currentStepIndex: 0,
-          status: "PENDING",
-        },
-      });
-
-      await prisma.leaveRequest.update({
-        where: { id: sampleLeave.id },
-        data: { workflowInstanceId: wfInstance.id },
-      });
-
-      // Steps: Trưởng đơn vị -> Phòng TCHC
-      await prisma.workflowStep.createMany({
-        data: [
-          {
-            instanceId: wfInstance.id,
-            stepIndex: 0,
-            stepName: "Trưởng Khoa Kiến trúc phê duyệt",
-            approverRoleCode: "ROLE_UNIT_HEAD",
-            approverEmployeeId: unitHeadEmp.id,
-            status: "WAITING",
+      await prisma.$transaction(async (tx) => {
+        const sampleLeave = await tx.leaveRequest.create({
+          data: {
+            employeeId: lecturerEmpForLeave.id,
+            leaveType: "ANNUAL",
+            startDate: new Date("2026-10-12"),
+            endDate: new Date("2026-10-13"),
+            totalDays: new Prisma.Decimal(2),
+            reason: "Nghỉ phép giải quyết việc gia đình cá nhân",
+            substituteEmployeeId: unitHeadEmp.id,
+            status: "PENDING",
           },
-          {
-            instanceId: wfInstance.id,
-            stepIndex: 1,
-            stepName: "Phòng TCHC thẩm định & vào sổ",
-            approverRoleCode: "ROLE_HR_OFFICER",
-            status: "WAITING",
+        });
+
+        // Record HOLD in Leave Ledger
+        await tx.leaveLedger.create({
+          data: {
+            employeeId: lecturerEmpForLeave.id,
+            year: currentYear,
+            action: "HOLD",
+            amount: new Prisma.Decimal(2),
+            balanceAfter: new Prisma.Decimal(10),
+            referenceLeaveRequestId: sampleLeave.id,
+            note: `Tạm giữ 2 ngày phép cho đơn nghỉ phép mẫu`,
           },
-        ],
+        });
+
+        // Create WorkflowInstance
+        const wfInstance = await tx.workflowInstance.create({
+          data: {
+            module: "LEAVE",
+            recordId: sampleLeave.id,
+            requesterEmployeeId: lecturerEmpForLeave.id,
+            currentStepIndex: 0,
+            status: "PENDING",
+          },
+        });
+
+        await tx.leaveRequest.update({
+          where: { id: sampleLeave.id },
+          data: { workflowInstanceId: wfInstance.id },
+        });
+
+        // Steps: Trưởng đơn vị -> Phòng TCHC
+        await tx.workflowStep.createMany({
+          data: [
+            {
+              instanceId: wfInstance.id,
+              stepIndex: 0,
+              stepName: "Trưởng Khoa Kiến trúc phê duyệt",
+              approverRoleCode: "ROLE_UNIT_HEAD",
+              approverEmployeeId: unitHeadEmp.id,
+              status: "WAITING",
+            },
+            {
+              instanceId: wfInstance.id,
+              stepIndex: 1,
+              stepName: "Phòng TCHC thẩm định & vào sổ",
+              approverRoleCode: "ROLE_HR_OFFICER",
+              status: "WAITING",
+            },
+          ],
+        });
       });
 
       console.log("  ✔ Seeded sample pending leave request and workflow steps.");
@@ -1507,63 +1513,65 @@ async function main() {
     });
 
     if (!existingAdjustment && unitHeadEmp) {
-      const sampleAdj = await prisma.attendanceAdjustmentRequest.create({
-        data: {
-          employeeId: lecturerEmp.id,
-          workDate: new Date("2026-09-04"),
-          originalCheckIn: new Date("2026-09-04T08:25:00Z"),
-          originalCheckOut: new Date("2026-09-04T17:00:00Z"),
-          adjustedCheckIn: new Date("2026-09-04T07:55:00Z"),
-          adjustedCheckOut: new Date("2026-09-04T17:00:00Z"),
-          reason: "Máy quét vân tay Cổng B gặp sự cố khởi động lại lúc 8h sáng, thực tế đã có mặt giảng đường lúc 7h55.",
-          status: "PENDING",
-        },
-      });
-
-      // Link record to adjustment
-      await prisma.attendanceRecord.updateMany({
-        where: {
-          employeeId: lecturerEmp.id,
-          workDate: new Date("2026-09-04"),
-        },
-        data: {
-          adjustmentRequestId: sampleAdj.id,
-        },
-      });
-
-      const wfInstance = await prisma.workflowInstance.create({
-        data: {
-          module: "ATTENDANCE_ADJUSTMENT",
-          recordId: sampleAdj.id,
-          requesterEmployeeId: lecturerEmp.id,
-          currentStepIndex: 0,
-          status: "PENDING",
-        },
-      });
-
-      await prisma.attendanceAdjustmentRequest.update({
-        where: { id: sampleAdj.id },
-        data: { workflowInstanceId: wfInstance.id },
-      });
-
-      await prisma.workflowStep.createMany({
-        data: [
-          {
-            instanceId: wfInstance.id,
-            stepIndex: 0,
-            stepName: "Trưởng Khoa Kiến trúc xác nhận",
-            approverRoleCode: "ROLE_UNIT_HEAD",
-            approverEmployeeId: unitHeadEmp.id,
-            status: "WAITING",
+      await prisma.$transaction(async (tx) => {
+        const sampleAdj = await tx.attendanceAdjustmentRequest.create({
+          data: {
+            employeeId: lecturerEmp.id,
+            workDate: new Date("2026-09-04"),
+            originalCheckIn: new Date("2026-09-04T08:25:00Z"),
+            originalCheckOut: new Date("2026-09-04T17:00:00Z"),
+            adjustedCheckIn: new Date("2026-09-04T07:55:00Z"),
+            adjustedCheckOut: new Date("2026-09-04T17:00:00Z"),
+            reason: "Máy quét vân tay Cổng B gặp sự cố khởi động lại lúc 8h sáng, thực tế đã có mặt giảng đường lúc 7h55.",
+            status: "PENDING",
           },
-          {
-            instanceId: wfInstance.id,
-            stepIndex: 1,
-            stepName: "Phòng TCHC duyệt điều chỉnh công",
-            approverRoleCode: "ROLE_HR_OFFICER",
-            status: "WAITING",
+        });
+
+        // Link record to adjustment
+        await tx.attendanceRecord.updateMany({
+          where: {
+            employeeId: lecturerEmp.id,
+            workDate: new Date("2026-09-04"),
           },
-        ],
+          data: {
+            adjustmentRequestId: sampleAdj.id,
+          },
+        });
+
+        const wfInstance = await tx.workflowInstance.create({
+          data: {
+            module: "ATTENDANCE_ADJUSTMENT",
+            recordId: sampleAdj.id,
+            requesterEmployeeId: lecturerEmp.id,
+            currentStepIndex: 0,
+            status: "PENDING",
+          },
+        });
+
+        await tx.attendanceAdjustmentRequest.update({
+          where: { id: sampleAdj.id },
+          data: { workflowInstanceId: wfInstance.id },
+        });
+
+        await tx.workflowStep.createMany({
+          data: [
+            {
+              instanceId: wfInstance.id,
+              stepIndex: 0,
+              stepName: "Trưởng Khoa Kiến trúc xác nhận",
+              approverRoleCode: "ROLE_UNIT_HEAD",
+              approverEmployeeId: unitHeadEmp.id,
+              status: "WAITING",
+            },
+            {
+              instanceId: wfInstance.id,
+              stepIndex: 1,
+              stepName: "Phòng TCHC duyệt điều chỉnh công",
+              approverRoleCode: "ROLE_HR_OFFICER",
+              status: "WAITING",
+            },
+          ],
+        });
       });
 
       console.log("  ✔ Seeded sample attendance adjustment request and workflow.");
@@ -1980,8 +1988,10 @@ async function main() {
 
     const outboxCount = await prisma.outboxEvent.count();
     if (outboxCount === 0) {
-      await prisma.outboxEvent.create({
-        data: {
+      await prisma.outboxEvent.upsert({
+        where: { idempotencyKey: "SEED-OUTBOX-001" },
+        update: {},
+        create: {
           aggregateType: "LEAVE_REQUEST",
           aggregateId: employeeUser.id,
           eventType: "LEAVE_REQUEST_SUBMITTED",
@@ -2167,7 +2177,11 @@ async function main() {
   console.log("\n=====================================================================");
   console.log("🎉 SEEDING COMPLETED SUCCESSFULLY!");
   console.log("=====================================================================");
-  console.log("Summary of Created Sample Accounts (Password: Admin@123456):");
+  if (!IS_PRODUCTION && !process.env.SEED_DEFAULT_PASSWORD) {
+    console.log("Summary of Created Sample Accounts (Dev Password: Admin@123456):");
+  } else {
+    console.log("Summary of Created Sample Accounts:");
+  }
   console.log("  1. Super Admin   : admin@dau.edu.vn        [ROLE_SYSADMIN,   Scope: ALL]");
   console.log("  2. Rector        : rector@dau.edu.vn       [ROLE_RECTOR,     Scope: ALL]");
   console.log("  3. HR Manager    : hrmanager@dau.edu.vn    [ROLE_HR_OFFICER, Scope: ALL]");

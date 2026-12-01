@@ -35,6 +35,12 @@ router.get("/ai/session", requireAuth, asyncHandler(AiController.getSession));
 router.post("/ai/escalate", requireAuth, asyncHandler(AiController.escalate));
 
 // Danh mục văn bản quy chế DAU có trong cơ sở tri thức
-router.get("/ai/policies", requireAuth, asyncHandler(AiController.getPolicies));
+router.get(
+  "/ai/policies",
+  requireAuth,
+  requirePermission("ai:chat"),
+  aiRateLimiter,
+  asyncHandler(AiController.getPolicies)
+);
 
 export default router;

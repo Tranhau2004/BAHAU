@@ -50,6 +50,7 @@ interface ChatUiMessage {
   proposedActions?: AgentProposedAction[];
   quickFollowUps?: string[];
   meta?: AgentMeta;
+  excludeFromHistory?: boolean;
 }
 
 const SESSION_STORAGE_KEY = "bahau_ai_session_id";
@@ -70,15 +71,16 @@ function getVnTimeStr(dateInput?: string): string {
   });
 }
 
-function getOrCreateAiSessionId(): string {
+function getOrCreateAiSessionId(userId: string): string {
   if (typeof window === "undefined") return "bahau-ssr";
-  const existing = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+  const key = `${SESSION_STORAGE_KEY}:${userId}`;
+  const existing = window.sessionStorage.getItem(key);
   if (existing && existing.trim().length > 0) return existing;
   const generated =
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? `bahau-${crypto.randomUUID()}`
       : `bahau-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  window.sessionStorage.setItem(SESSION_STORAGE_KEY, generated);
+  window.sessionStorage.setItem(key, generated);
   return generated;
 }
 
@@ -122,6 +124,15 @@ function formatMetaBadge(meta?: AgentMeta): string | null {
 
 export default function AiAssistantPage() {
   const { user } = useAuth();
+  return (
+    <AuthGuard moduleName="Trợ lý Ảo AI Quy chế DAU">
+      {user && <AiAssistantConversation key={user.id} userId={user.id} />}
+    </AuthGuard>
+  );
+}
+
+function AiAssistantConversation({ userId }: { userId: string }) {
+  const { user } = useAuth();
   const pathname = usePathname();
   const [sessionId, setSessionId] = useState<string>("");
   const [policies, setPolicies] = useState<PolicyKnowledgeItem[]>([]);
@@ -146,8 +157,8 @@ export default function AiAssistantPage() {
   }, [user?.role]);
 
   useEffect(() => {
-    setSessionId(getOrCreateAiSessionId());
-  }, []);
+    setSessionId(getOrCreateAiSessionId(userId));
+  }, [userId]);
 
   useEffect(() => {
     if (chatScrollRef.current) {
@@ -263,7 +274,7 @@ export default function AiAssistantPage() {
     }
     if (isStreaming) return;
 
-    const activeSessionId = sessionId || getOrCreateAiSessionId();
+    const activeSessionId = sessionId || getOrCreateAiSessionId(userId);
     if (!sessionId) setSessionId(activeSessionId);
 
     setChatError(null);
@@ -276,7 +287,7 @@ export default function AiAssistantPage() {
     };
 
     const historyPayload = messages
-      .filter((m) => m.id !== "welcome" && (m.role === "user" || m.role === "assistant"))
+      .filter((m) => !m.excludeFromHistory && m.id !== "welcome" && m.role !== "admin")
       .slice(-20)
       .map((m) => ({
         role: m.role as "user" | "assistant",
@@ -332,6 +343,7 @@ export default function AiAssistantPage() {
       }
 
       const data = result.data;
+      const refused = data.meta?.modelUsed === "bahau-guardrail";
       const botMsg: ChatUiMessage = {
         id: `bot-${Date.now()}`,
         role: "assistant",
@@ -343,8 +355,14 @@ export default function AiAssistantPage() {
         proposedActions: data.proposedActions,
         quickFollowUps: data.quickFollowUps,
         meta: data.meta,
+        excludeFromHistory: refused,
       };
-      setMessages((prev) => [...prev, botMsg]);
+      setMessages((prev) => [
+        ...prev.map((message) =>
+          refused && message.id === userMsg.id ? { ...message, excludeFromHistory: true } : message
+        ),
+        botMsg,
+      ]);
     } catch (err) {
       setChatError(
         err instanceof Error
@@ -365,7 +383,7 @@ export default function AiAssistantPage() {
   ) => {
     setConfirmingMsgId(msgId);
     setChatError(null);
-    const activeSessionId = sessionId || getOrCreateAiSessionId();
+    const activeSessionId = sessionId || getOrCreateAiSessionId(userId);
 
     try {
       const res = await fetch("/api/v1/ai/chat", {
@@ -463,7 +481,7 @@ export default function AiAssistantPage() {
   ) => {
     setConfirmingMsgId(msgId);
     setChatError(null);
-    const activeSessionId = sessionId || getOrCreateAiSessionId();
+    const activeSessionId = sessionId || getOrCreateAiSessionId(userId);
 
     try {
       const res = await fetch("/api/v1/ai/chat", {
@@ -549,7 +567,7 @@ export default function AiAssistantPage() {
 
   const handleEscalate = async () => {
     if (escalating || isEscalated) return;
-    const activeSessionId = sessionId || getOrCreateAiSessionId();
+    const activeSessionId = sessionId || getOrCreateAiSessionId(userId);
     setEscalating(true);
     setChatError(null);
 
@@ -614,7 +632,7 @@ export default function AiAssistantPage() {
     latestAssistantMessage?.meta?.provider === "LOCAL_ONLY";
 
   return (
-    <AuthGuard moduleName="Trợ lý Ảo AI Quy chế DAU">
+    <>
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 min-h-[760px]">
         {/* Sidebar: Cơ sở Tri thức Quy chế DAU */}
         <div className="lg:col-span-1 space-y-4">
@@ -1037,6 +1055,6 @@ export default function AiAssistantPage() {
           </div>
         </div>
       </div>
-    </AuthGuard>
+    </>
   );
 }

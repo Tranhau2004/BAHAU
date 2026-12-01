@@ -124,10 +124,10 @@ export const CreateCandidateApplicationInputSchema = z.object({
 export type CreateCandidateApplicationInput = z.infer<typeof CreateCandidateApplicationInputSchema>;
 
 export const ScoreRound1InputSchema = z.object({
-  academicRecordScore: z.coerce.number().min(0).max(25),
-  architecturalProjectsScore: z.coerce.number().min(0).max(40),
-  scientificPapersScore: z.coerce.number().min(0).max(20),
-  foreignLanguageScore: z.coerce.number().min(0).max(15),
+  academicRecordScore: z.coerce.number().finite().min(0).max(25),
+  architecturalProjectsScore: z.coerce.number().finite().min(0).max(40),
+  scientificPapersScore: z.coerce.number().finite().min(0).max(20),
+  foreignLanguageScore: z.coerce.number().finite().min(0).max(15),
   reviewerName: z.string().optional().nullable(),
   reviewNotes: z.string().optional().nullable(),
 });
@@ -135,10 +135,10 @@ export const ScoreRound1InputSchema = z.object({
 export type ScoreRound1Input = z.infer<typeof ScoreRound1InputSchema>;
 
 export const ScoreRound2InputSchema = z.object({
-  pedagogyScore: z.coerce.number().min(0).max(30),
-  studioPracticalScore: z.coerce.number().min(0).max(30),
-  liveSketchingScore: z.coerce.number().min(0).max(20),
-  defenseInterviewScore: z.coerce.number().min(0).max(20),
+  pedagogyScore: z.coerce.number().finite().min(0).max(30),
+  studioPracticalScore: z.coerce.number().finite().min(0).max(30),
+  liveSketchingScore: z.coerce.number().finite().min(0).max(20),
+  defenseInterviewScore: z.coerce.number().finite().min(0).max(20),
   councilPresidentName: z.string().optional().nullable(),
   auditionNotes: z.string().optional().nullable(),
 });

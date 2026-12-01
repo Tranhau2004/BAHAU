@@ -11,6 +11,8 @@ import type {
 
 export type WorkflowDbClient = Prisma.TransactionClient | typeof prisma;
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function isDbConnectionError(err: any): boolean {
   return Boolean(
     err?.code === "P1001" ||
@@ -28,6 +30,18 @@ function getVnDateParts(date: Date): { year: number; month: number; day: number 
     month: vn.getUTCMonth() + 1,
     day: vn.getUTCDate(),
   };
+}
+
+async function lockWorkflowInstanceInTx(tx: Prisma.TransactionClient, instanceId: string): Promise<void> {
+  if (UUID_REGEX.test(instanceId) && typeof (tx as any).$executeRaw === "function") {
+    await tx.$executeRaw`SELECT id FROM workflow_instances WHERE id = ${instanceId}::uuid FOR UPDATE`;
+  }
+}
+
+async function lockEmployeeInTx(tx: Prisma.TransactionClient, employeeId: string): Promise<void> {
+  if (UUID_REGEX.test(employeeId) && typeof (tx as any).$executeRaw === "function") {
+    await tx.$executeRaw`SELECT id FROM employees WHERE id = ${employeeId}::uuid FOR UPDATE`;
+  }
 }
 
 export class WorkflowService {
@@ -151,35 +165,50 @@ export class WorkflowService {
     step: {
       approverEmployeeId: string | null;
       approverRoleCode: string | null;
-      instance: { requesterEmployeeId: string };
+      instance: {
+        requesterEmployeeId: string;
+        requesterEmployee?: { userId: string | null } | null;
+      };
     },
     currentUser: AuthUser,
     actionDeniedMessage: string,
     db: WorkflowDbClient = prisma
   ): Promise<void> {
-    const isGlobalHR = currentUser.roles.some((r) =>
-      ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
-    );
+    if (
+      (currentUser.employeeId && step.instance.requesterEmployeeId === currentUser.employeeId) ||
+      (step.instance.requesterEmployee?.userId && step.instance.requesterEmployee.userId === currentUser.id)
+    ) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        "Quy tắc Anti-Self-Approval: Bạn không được tự xử lý đơn của chính mình."
+      );
+    }
+
+    if (step.approverRoleCode) {
+      // Bắt buộc người duyệt phải đang sở hữu đúng vai trò được giao (chống dùng quyền cũ sau khi bị thu hồi vai trò)
+      if (!currentUser.roles.includes(step.approverRoleCode)) {
+        throw new AppError(403, "FORBIDDEN", actionDeniedMessage);
+      }
+
+      if (step.approverRoleCode === "ROLE_UNIT_HEAD") {
+        const [managedUnitIds, requesterUnitIds] = await Promise.all([
+          this.getExpandedManagedUnitIds(currentUser.unitsManaged),
+          this.getEmployeeActiveUnitIds(step.instance.requesterEmployeeId, db),
+        ]);
+        const isManaged = requesterUnitIds.some((uid) => managedUnitIds.has(uid));
+        if (!isManaged) {
+          throw new AppError(403, "FORBIDDEN", "Bạn không có thẩm quyền quản lý đơn vị của cán bộ này.");
+        }
+      }
+      return;
+    }
+
     const isDirectApprover = Boolean(
       currentUser.employeeId && step.approverEmployeeId === currentUser.employeeId
     );
-    const hasRole = Boolean(
-      step.approverRoleCode && currentUser.roles.includes(step.approverRoleCode)
-    );
-
-    if (!isDirectApprover && !hasRole) {
+    if (!isDirectApprover) {
       throw new AppError(403, "FORBIDDEN", actionDeniedMessage);
-    }
-
-    if (step.approverRoleCode === "ROLE_UNIT_HEAD" && !isDirectApprover && !isGlobalHR) {
-      const [managedUnitIds, requesterUnitIds] = await Promise.all([
-        this.getExpandedManagedUnitIds(currentUser.unitsManaged),
-        this.getEmployeeActiveUnitIds(step.instance.requesterEmployeeId, db),
-      ]);
-      const isManaged = requesterUnitIds.some((uid) => managedUnitIds.has(uid));
-      if (!isManaged) {
-        throw new AppError(403, "FORBIDDEN", "Bạn không có thẩm quyền quản lý đơn vị của cán bộ này.");
-      }
     }
   }
   /**
@@ -441,9 +470,17 @@ export class WorkflowService {
   /**
    * Lấy danh sách các công việc đang chờ người dùng hiện tại xử lý
    */
-  public static async getPendingTasks(currentUser: AuthUser): Promise<PendingWorkflowTaskDto[]> {
+  public static async getPendingTasks(
+    currentUser: AuthUser,
+    limit = 100
+  ): Promise<PendingWorkflowTaskDto[]> {
     const userEmployeeId = currentUser.employeeId;
     const userRoles = currentUser.roles;
+    const safeLimit = Math.min(200, Math.max(1, Math.floor(limit || 100)));
+
+    if (!userEmployeeId && userRoles.length === 0) {
+      return [];
+    }
 
     try {
       const steps = await prisma.workflowStep.findMany({
@@ -462,6 +499,7 @@ export class WorkflowService {
             include: {
               requesterEmployee: {
                 select: {
+                  userId: true,
                   fullName: true,
                   employeeCode: true,
                   assignments: {
@@ -474,31 +512,32 @@ export class WorkflowService {
           },
         },
         orderBy: { createdAt: "desc" },
+        take: 500,
       });
 
-      const isGlobalHR = currentUser.roles.some((r) =>
-        ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
-      );
+      const managedUnits = userRoles.includes("ROLE_UNIT_HEAD")
+        ? await this.getExpandedManagedUnitIds(currentUser.unitsManaged)
+        : new Set<string>();
 
-      // Lọc bước hợp lệ: đúng thứ tự, và KHÔNG phải đơn của chính mình (Anti-Self-Approval)
-      let validSteps = steps.filter(
-        (s) =>
-          s.stepIndex === s.instance.currentStepIndex &&
-          (!userEmployeeId || s.instance.requesterEmployeeId !== userEmployeeId)
-      );
+      // Lọc bước hợp lệ: đúng thứ tự, đúng vai trò/đơn vị, và KHÔNG phải đơn của chính mình (Anti-Self-Approval)
+      const validSteps = steps.filter((s) => {
+        if (s.stepIndex !== s.instance.currentStepIndex) return false;
+        if (userEmployeeId && s.instance.requesterEmployeeId === userEmployeeId) return false;
+        if (s.instance.requesterEmployee?.userId === currentUser.id) return false;
 
-      // Nếu người duyệt là Trưởng đơn vị (và không phải HR toàn trường), chỉ duyệt đơn của cây đơn vị mình quản lý
-      if (!isGlobalHR && currentUser.roles.includes("ROLE_UNIT_HEAD")) {
-        const managedUnits = await this.getExpandedManagedUnitIds(currentUser.unitsManaged);
-        validSteps = validSteps.filter((s) => {
-          if (s.approverEmployeeId && s.approverEmployeeId === userEmployeeId) return true;
-          if (s.approverRoleCode !== "ROLE_UNIT_HEAD") return true;
-          const reqAssignments = s.instance.requesterEmployee?.assignments || [];
-          return reqAssignments.some((a) => managedUnits.has(a.unitId));
-        });
-      }
+        if (s.approverRoleCode) {
+          if (!userRoles.includes(s.approverRoleCode)) return false;
+          if (s.approverRoleCode === "ROLE_UNIT_HEAD") {
+            const reqAssignments = s.instance.requesterEmployee?.assignments || [];
+            return reqAssignments.some((a) => managedUnits.has(a.unitId));
+          }
+          return true;
+        }
 
-      return validSteps.map((s) => ({
+        return Boolean(userEmployeeId && s.approverEmployeeId === userEmployeeId);
+      });
+
+      return validSteps.slice(0, safeLimit).map((s) => ({
         stepId: s.id,
         instanceId: s.instanceId,
         module: s.instance.module,
@@ -562,17 +601,15 @@ export class WorkflowService {
       }
 
       const isStepApprover = instance.steps.some((s) => {
-        if (s.approverEmployeeId && s.approverEmployeeId === currentUser.employeeId) {
-          return true;
-        }
-        if (s.approverRoleCode && currentUser.roles.includes(s.approverRoleCode)) {
+        if (s.approverRoleCode) {
+          if (!currentUser.roles.includes(s.approverRoleCode)) return false;
           // Trưởng đơn vị chỉ có quyền xem hồ sơ thuộc cây đơn vị mình quản lý (chống IDOR liên đơn vị)
           if (s.approverRoleCode === "ROLE_UNIT_HEAD") {
             return isRequesterUnitHead;
           }
           return true;
         }
-        return false;
+        return Boolean(currentUser.employeeId && s.approverEmployeeId === currentUser.employeeId);
       });
 
       if (!isRequester && !isGlobalHR && !isStepApprover && !isRequesterUnitHead) {
@@ -614,6 +651,117 @@ export class WorkflowService {
   }
 
   /**
+   * Nạp và khóa hàng WorkflowInstance trước khi thực thi hành động phê duyệt / từ chối / trả lại
+   */
+  private static async loadAndValidateStepForAction(
+    tx: Prisma.TransactionClient,
+    stepId: string,
+    currentUser: AuthUser,
+    actionDeniedMessage: string
+  ) {
+    const initial = await tx.workflowStep.findUnique({
+      where: { id: stepId },
+      select: { instanceId: true },
+    });
+
+    if (!initial) {
+      throw new AppError(404, "RESOURCE_NOT_FOUND", "Bước phê duyệt không tồn tại.");
+    }
+
+    // Khóa bản ghi workflow_instances trước để tuần tự hóa đồng thời & chống deadlock ABBA với cancelWorkflow
+    await lockWorkflowInstanceInTx(tx, initial.instanceId);
+
+    const step = await tx.workflowStep.findUnique({
+      where: { id: stepId },
+      include: {
+        instance: {
+          include: {
+            requesterEmployee: { select: { userId: true } },
+          },
+        },
+      },
+    });
+
+    if (!step) {
+      throw new AppError(404, "RESOURCE_NOT_FOUND", "Bước phê duyệt không tồn tại.");
+    }
+
+    if (step.status !== "WAITING" || step.instance.status !== "PENDING") {
+      throw new AppError(409, "CONFLICT_STATE", "Bước phê duyệt hoặc quy trình đã được xử lý trước đó.");
+    }
+
+    // 1. Kiểm tra thứ tự bước phê duyệt (Strict Sequential Workflow)
+    if (step.stepIndex !== step.instance.currentStepIndex) {
+      throw new AppError(
+        422,
+        "INVALID_STEP_ORDER",
+        `Không thể xử lý bước ${step.stepIndex} khi tiến trình đang ở bước ${step.instance.currentStepIndex}.`
+      );
+    }
+
+    // 2. Anti-Self-Approval + kiểm tra vai trò & phạm vi đơn vị
+    await this.assertCanActOnStep(step, currentUser, actionDeniedMessage, tx);
+
+    return step;
+  }
+
+  /**
+   * Cập nhật nguyên tử trạng thái đơn gốc + hoàn trả LeaveLedger khi từ chối/trả lại/hủy
+   */
+  private static async syncNegativeResolutionForModule(
+    tx: Prisma.TransactionClient,
+    module: string,
+    recordId: string,
+    targetStatus: "REJECTED" | "RETURNED" | "CANCELLED"
+  ): Promise<void> {
+    if (module === "LEAVE") {
+      const leave = await tx.leaveRequest.findUnique({
+        where: { id: recordId },
+      });
+
+      if (leave) {
+        await lockEmployeeInTx(tx, leave.employeeId);
+
+        const updated = await tx.leaveRequest.updateMany({
+          where: { id: leave.id, status: "PENDING" },
+          data: { status: targetStatus },
+        });
+        if (updated.count === 0) {
+          throw new AppError(409, "CONFLICT_STATE", "Đơn nghỉ phép đã được xử lý trước đó.");
+        }
+
+        // Giải phóng ngày phép bị tạm giữ trên Sổ cái theo đúng năm bắt đầu nghỉ (VN) - idempotent
+        if (leave.leaveType === "ANNUAL") {
+          const leaveYear = getVnDateParts(leave.startDate).year;
+          await LeaveLedgerService.releaseHold(
+            leave.employeeId,
+            Number(leave.totalDays),
+            leave.id,
+            leaveYear,
+            tx
+          );
+        }
+      }
+    } else if (module === "BUSINESS_TRIP") {
+      const updated = await tx.businessTripRequest.updateMany({
+        where: { id: recordId, status: "PENDING" },
+        data: { status: targetStatus },
+      });
+      if (updated.count === 0) {
+        throw new AppError(409, "CONFLICT_STATE", "Đơn công tác đã được xử lý trước đó.");
+      }
+    } else if (module === "ATTENDANCE_ADJUSTMENT") {
+      const updated = await tx.attendanceAdjustmentRequest.updateMany({
+        where: { id: recordId, status: "PENDING" },
+        data: { status: targetStatus },
+      });
+      if (updated.count === 0) {
+        throw new AppError(409, "CONFLICT_STATE", "Đơn giải trình công đã được xử lý trước đó.");
+      }
+    }
+  }
+
+  /**
    * Phê duyệt bước hiện tại trong quy trình
    */
   public static async approveStep(
@@ -623,43 +771,14 @@ export class WorkflowService {
   ): Promise<void> {
     try {
       await prisma.$transaction(async (tx) => {
-        const step = await tx.workflowStep.findUnique({
-          where: { id: stepId },
-          include: {
-            instance: true,
-          },
-        });
+        const step = await this.loadAndValidateStepForAction(
+          tx,
+          stepId,
+          currentUser,
+          "Bạn không có thẩm quyền phê duyệt bước này."
+        );
 
-        if (!step) {
-          throw new AppError(404, "RESOURCE_NOT_FOUND", "Bước phê duyệt không tồn tại.");
-        }
-
-        if (step.status !== "WAITING" || step.instance.status !== "PENDING") {
-          throw new AppError(409, "CONFLICT_STATE", "Bước phê duyệt hoặc quy trình đã được xử lý trước đó.");
-        }
-
-        // 1. Kiểm tra thứ tự bước phê duyệt (Strict Sequential Workflow)
-        if (step.stepIndex !== step.instance.currentStepIndex) {
-          throw new AppError(
-            422,
-            "INVALID_STEP_ORDER",
-            `Không thể phê duyệt bước ${step.stepIndex} khi tiến trình đang ở bước ${step.instance.currentStepIndex}.`
-          );
-        }
-
-        // 2. Anti-Self-Approval: Không cho phép người nộp đơn tự duyệt bước của chính mình
-        if (currentUser.employeeId && step.instance.requesterEmployeeId === currentUser.employeeId) {
-          throw new AppError(
-            403,
-            "FORBIDDEN",
-            "Quy tắc Anti-Self-Approval: Bạn không được tự phê duyệt đơn của chính mình."
-          );
-        }
-
-        // 3. Kiểm tra quyền duyệt và Scope cây đơn vị
-        await this.assertCanActOnStep(step, currentUser, "Bạn không có thẩm quyền phê duyệt bước này.", tx);
-
-        // 4. Cập nhật nguyên tử bước hiện tại thành APPROVED
+        // Cập nhật nguyên tử bước hiện tại thành APPROVED
         const stepUpdate = await tx.workflowStep.updateMany({
           where: { id: stepId, status: "WAITING" },
           data: {
@@ -673,7 +792,7 @@ export class WorkflowService {
           throw new AppError(409, "CONFLICT_STATE", "Bước phê duyệt đã được xử lý bởi thao tác khác.");
         }
 
-        // 5. Kiểm tra xem còn bước tiếp theo không
+        // Kiểm tra xem còn bước tiếp theo không
         const nextStep = await tx.workflowStep.findFirst({
           where: {
             instanceId: step.instanceId,
@@ -682,6 +801,9 @@ export class WorkflowService {
         });
 
         if (nextStep) {
+          if (nextStep.status !== "WAITING") {
+            throw new AppError(409, "CONFLICT_STATE", "Bước tiếp theo không ở trạng thái chờ xử lý.");
+          }
           const instUpdate = await tx.workflowInstance.updateMany({
             where: {
               id: step.instanceId,
@@ -712,10 +834,15 @@ export class WorkflowService {
           });
 
           if (leave) {
-            await tx.leaveRequest.update({
-              where: { id: leave.id },
+            await lockEmployeeInTx(tx, leave.employeeId);
+
+            const leaveUpdate = await tx.leaveRequest.updateMany({
+              where: { id: leave.id, status: "PENDING" },
               data: { status: "APPROVED" },
             });
+            if (leaveUpdate.count === 0) {
+              throw new AppError(409, "CONFLICT_STATE", "Đơn nghỉ phép đã được xử lý trước đó.");
+            }
 
             // Trừ phép chính thức trên Sổ cái nếu là nghỉ phép năm theo đúng năm bắt đầu nghỉ (VN)
             if (leave.leaveType === "ANNUAL") {
@@ -730,10 +857,13 @@ export class WorkflowService {
             }
           }
         } else if (step.instance.module === "BUSINESS_TRIP") {
-          await tx.businessTripRequest.update({
-            where: { id: step.instance.recordId },
+          const tripUpdate = await tx.businessTripRequest.updateMany({
+            where: { id: step.instance.recordId, status: "PENDING" },
             data: { status: "APPROVED" },
           });
+          if (tripUpdate.count === 0) {
+            throw new AppError(409, "CONFLICT_STATE", "Đơn công tác đã được xử lý trước đó.");
+          }
         } else if (step.instance.module === "ATTENDANCE_ADJUSTMENT") {
           const adj = await tx.attendanceAdjustmentRequest.findUnique({
             where: { id: step.instance.recordId },
@@ -749,10 +879,13 @@ export class WorkflowService {
               );
             }
 
-            await tx.attendanceAdjustmentRequest.update({
-              where: { id: adj.id },
+            const adjUpdate = await tx.attendanceAdjustmentRequest.updateMany({
+              where: { id: adj.id, status: "PENDING" },
               data: { status: "APPROVED" },
             });
+            if (adjUpdate.count === 0) {
+              throw new AppError(409, "CONFLICT_STATE", "Đơn giải trình công đã được xử lý trước đó.");
+            }
 
             const existingRecord = await tx.attendanceRecord.findUnique({
               where: {
@@ -826,43 +959,13 @@ export class WorkflowService {
   ): Promise<void> {
     try {
       await prisma.$transaction(async (tx) => {
-        const step = await tx.workflowStep.findUnique({
-          where: { id: stepId },
-          include: {
-            instance: true,
-          },
-        });
+        const step = await this.loadAndValidateStepForAction(
+          tx,
+          stepId,
+          currentUser,
+          "Bạn không có thẩm quyền từ chối bước này."
+        );
 
-        if (!step) {
-          throw new AppError(404, "RESOURCE_NOT_FOUND", "Bước phê duyệt không tồn tại.");
-        }
-
-        if (step.status !== "WAITING" || step.instance.status !== "PENDING") {
-          throw new AppError(409, "CONFLICT_STATE", "Bước phê duyệt hoặc quy trình đã được xử lý trước đó.");
-        }
-
-        // 1. Kiểm tra thứ tự bước phê duyệt (Strict Sequential Workflow)
-        if (step.stepIndex !== step.instance.currentStepIndex) {
-          throw new AppError(
-            422,
-            "INVALID_STEP_ORDER",
-            `Không thể từ chối bước ${step.stepIndex} khi tiến trình đang ở bước ${step.instance.currentStepIndex}.`
-          );
-        }
-
-        // 2. Anti-Self-Approval
-        if (currentUser.employeeId && step.instance.requesterEmployeeId === currentUser.employeeId) {
-          throw new AppError(
-            403,
-            "FORBIDDEN",
-            "Quy tắc Anti-Self-Approval: Bạn không được tự xử lý đơn của chính mình."
-          );
-        }
-
-        // 3. Kiểm tra quyền từ chối và Scope cây đơn vị
-        await this.assertCanActOnStep(step, currentUser, "Bạn không có thẩm quyền từ chối bước này.", tx);
-
-        // 4. Cập nhật nguyên tử bước thành REJECTED
         const stepUpdate = await tx.workflowStep.updateMany({
           where: { id: stepId, status: "WAITING" },
           data: {
@@ -880,7 +983,6 @@ export class WorkflowService {
           data: { status: "SKIPPED" },
         });
 
-        // 5. Chuyển toàn bộ Instance thành REJECTED
         const instUpdate = await tx.workflowInstance.updateMany({
           where: { id: step.instanceId, status: "PENDING" },
           data: { status: "REJECTED" },
@@ -889,41 +991,7 @@ export class WorkflowService {
           throw new AppError(409, "CONFLICT_STATE", "Quy trình đã được xử lý trước đó.");
         }
 
-        // 6. Hook xử lý khi bị từ chối
-        if (step.instance.module === "LEAVE") {
-          const leave = await tx.leaveRequest.findUnique({
-            where: { id: step.instance.recordId },
-          });
-
-          if (leave) {
-            await tx.leaveRequest.update({
-              where: { id: leave.id },
-              data: { status: "REJECTED" },
-            });
-
-            // Giải phóng ngày phép bị tạm giữ trên Sổ cái theo đúng năm bắt đầu nghỉ (VN)
-            if (leave.leaveType === "ANNUAL") {
-              const leaveYear = getVnDateParts(leave.startDate).year;
-              await LeaveLedgerService.releaseHold(
-                leave.employeeId,
-                Number(leave.totalDays),
-                leave.id,
-                leaveYear,
-                tx
-              );
-            }
-          }
-        } else if (step.instance.module === "BUSINESS_TRIP") {
-          await tx.businessTripRequest.update({
-            where: { id: step.instance.recordId },
-            data: { status: "REJECTED" },
-          });
-        } else if (step.instance.module === "ATTENDANCE_ADJUSTMENT") {
-          await tx.attendanceAdjustmentRequest.update({
-            where: { id: step.instance.recordId },
-            data: { status: "REJECTED" },
-          });
-        }
+        await this.syncNegativeResolutionForModule(tx, step.instance.module, step.instance.recordId, "REJECTED");
       });
     } catch (err: any) {
       if (err instanceof AppError) throw err;
@@ -944,36 +1012,12 @@ export class WorkflowService {
   ): Promise<void> {
     try {
       await prisma.$transaction(async (tx) => {
-        const step = await tx.workflowStep.findUnique({
-          where: { id: stepId },
-          include: { instance: true },
-        });
-
-        if (!step) {
-          throw new AppError(404, "RESOURCE_NOT_FOUND", "Bước phê duyệt không tồn tại.");
-        }
-
-        if (step.status !== "WAITING" || step.instance.status !== "PENDING") {
-          throw new AppError(409, "CONFLICT_STATE", "Bước phê duyệt hoặc quy trình đã được xử lý trước đó.");
-        }
-
-        if (step.stepIndex !== step.instance.currentStepIndex) {
-          throw new AppError(
-            422,
-            "INVALID_STEP_ORDER",
-            `Không thể trả lại bước ${step.stepIndex} khi tiến trình đang ở bước ${step.instance.currentStepIndex}.`
-          );
-        }
-
-        if (currentUser.employeeId && step.instance.requesterEmployeeId === currentUser.employeeId) {
-          throw new AppError(
-            403,
-            "FORBIDDEN",
-            "Quy tắc Anti-Self-Approval: Bạn không được tự xử lý đơn của chính mình."
-          );
-        }
-
-        await this.assertCanActOnStep(step, currentUser, "Bạn không có thẩm quyền trả lại bước này.", tx);
+        const step = await this.loadAndValidateStepForAction(
+          tx,
+          stepId,
+          currentUser,
+          "Bạn không có thẩm quyền trả lại bước này."
+        );
 
         const stepUpdate = await tx.workflowStep.updateMany({
           where: { id: stepId, status: "WAITING" },
@@ -1000,37 +1044,7 @@ export class WorkflowService {
           throw new AppError(409, "CONFLICT_STATE", "Quy trình đã được xử lý trước đó.");
         }
 
-        if (step.instance.module === "LEAVE") {
-          const leave = await tx.leaveRequest.findUnique({
-            where: { id: step.instance.recordId },
-          });
-          if (leave) {
-            await tx.leaveRequest.update({
-              where: { id: leave.id },
-              data: { status: "RETURNED" },
-            });
-            if (leave.leaveType === "ANNUAL") {
-              const leaveYear = getVnDateParts(leave.startDate).year;
-              await LeaveLedgerService.releaseHold(
-                leave.employeeId,
-                Number(leave.totalDays),
-                leave.id,
-                leaveYear,
-                tx
-              );
-            }
-          }
-        } else if (step.instance.module === "BUSINESS_TRIP") {
-          await tx.businessTripRequest.update({
-            where: { id: step.instance.recordId },
-            data: { status: "RETURNED" },
-          });
-        } else if (step.instance.module === "ATTENDANCE_ADJUSTMENT") {
-          await tx.attendanceAdjustmentRequest.update({
-            where: { id: step.instance.recordId },
-            data: { status: "RETURNED" },
-          });
-        }
+        await this.syncNegativeResolutionForModule(tx, step.instance.module, step.instance.recordId, "RETURNED");
       });
     } catch (err: any) {
       if (err instanceof AppError) throw err;
@@ -1050,6 +1064,8 @@ export class WorkflowService {
   ): Promise<void> {
     try {
       await prisma.$transaction(async (tx) => {
+        await lockWorkflowInstanceInTx(tx, instanceId);
+
         const instance = await tx.workflowInstance.findUnique({
           where: { id: instanceId },
         });
@@ -1058,7 +1074,7 @@ export class WorkflowService {
           throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy quy trình cần hủy.");
         }
 
-        const isOwner = currentUser.employeeId === instance.requesterEmployeeId;
+        const isOwner = Boolean(currentUser.employeeId && currentUser.employeeId === instance.requesterEmployeeId);
         const isHR = currentUser.roles.includes("ROLE_HR_OFFICER") || currentUser.roles.includes("ROLE_SYSADMIN");
 
         if (!isOwner && !isHR) {
@@ -1069,7 +1085,6 @@ export class WorkflowService {
           throw new AppError(409, "CONFLICT_STATE", "Quy trình đã được xử lý trước đó, không thể hủy.");
         }
 
-        // 1. Cập nhật nguyên tử Instance thành CANCELLED
         const instUpdate = await tx.workflowInstance.updateMany({
           where: { id: instanceId, status: "PENDING" },
           data: { status: "CANCELLED" },
@@ -1078,46 +1093,12 @@ export class WorkflowService {
           throw new AppError(409, "CONFLICT_STATE", "Quy trình đã được xử lý bởi thao tác khác.");
         }
 
-        // 2. Cập nhật các bước WAITING thành SKIPPED
         await tx.workflowStep.updateMany({
           where: { instanceId, status: "WAITING" },
           data: { status: "SKIPPED", comment: "Người gửi đã hủy yêu cầu" },
         });
 
-        // 3. Hook giải phóng tài nguyên
-        if (instance.module === "LEAVE") {
-          const leave = await tx.leaveRequest.findUnique({
-            where: { id: instance.recordId },
-          });
-
-          if (leave) {
-            await tx.leaveRequest.update({
-              where: { id: leave.id },
-              data: { status: "CANCELLED" },
-            });
-
-            if (leave.leaveType === "ANNUAL") {
-              const leaveYear = getVnDateParts(leave.startDate).year;
-              await LeaveLedgerService.releaseHold(
-                leave.employeeId,
-                Number(leave.totalDays),
-                leave.id,
-                leaveYear,
-                tx
-              );
-            }
-          }
-        } else if (instance.module === "BUSINESS_TRIP") {
-          await tx.businessTripRequest.update({
-            where: { id: instance.recordId },
-            data: { status: "CANCELLED" },
-          });
-        } else if (instance.module === "ATTENDANCE_ADJUSTMENT") {
-          await tx.attendanceAdjustmentRequest.update({
-            where: { id: instance.recordId },
-            data: { status: "CANCELLED" },
-          });
-        }
+        await this.syncNegativeResolutionForModule(tx, instance.module, instance.recordId, "CANCELLED");
       });
     } catch (err: any) {
       if (err instanceof AppError) throw err;

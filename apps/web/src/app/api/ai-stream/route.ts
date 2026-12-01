@@ -21,6 +21,10 @@ export async function POST(req: NextRequest) {
   if (authHeader) {
     forwardHeaders["Authorization"] = authHeader;
   }
+  const sessionId = req.headers.get("x-session-id");
+  if (sessionId) {
+    forwardHeaders["X-Session-Id"] = sessionId;
+  }
 
   const cookieHeader = req.headers.get("cookie");
   if (cookieHeader) {

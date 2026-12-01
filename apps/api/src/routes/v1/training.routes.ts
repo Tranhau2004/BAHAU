@@ -114,6 +114,7 @@ router.post(
   "/training/courses",
   requireAuth,
   requirePermission("training:manage_courses"),
+  requireRole(["ROLE_HR_OFFICER", "ROLE_RECTOR"]),
   validateBody(CreateTrainingCourseSchema),
   asyncHandler(createCourse)
 );

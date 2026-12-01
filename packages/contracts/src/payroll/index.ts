@@ -6,6 +6,7 @@ import { z } from "zod";
 
 export const PayrollPeriodStatusEnum = z.enum([
   "DRAFT",
+  "CALCULATED",
   "SUBMITTED",
   "APPROVED",
   "LOCKED",
@@ -98,9 +99,13 @@ export const PayrollPeriodSummarySchema = z.object({
   totalOvertimeWorkPayout: z.number().nonnegative().optional(),
   status: PayrollPeriodStatusEnum,
   submittedBy: z.string().optional(),
+  submittedById: z.string().optional(),
   submittedAt: z.string().optional(),
   approvedBy: z.string().optional(),
+  approvedById: z.string().optional(),
   approvedAt: z.string().optional(),
+  paidBy: z.string().optional(),
+  paidAt: z.string().optional(),
   pkiSignature: z.string().optional(),
 });
 
@@ -124,8 +129,8 @@ export const PayrollPeriodQuerySchema = z.object({
 export type PayrollPeriodQuery = z.infer<typeof PayrollPeriodQuerySchema>;
 
 export const PayrollTableQuerySchema = PayrollPeriodQuerySchema.extend({
-  unitName: z.string().optional(),
-  search: z.string().optional(),
+  unitName: z.string().trim().max(150).optional(),
+  search: z.string().trim().max(100).optional(),
 });
 
 export type PayrollTableQuery = z.infer<typeof PayrollTableQuerySchema>;
@@ -141,7 +146,7 @@ export type CalculatePayrollInput = z.infer<typeof CalculatePayrollInputSchema>;
 export const SubmitPayrollInputSchema = z.object({
   month: z.number().int().min(1).max(12),
   year: z.number().int().min(2000).max(2100),
-  note: z.string().optional(),
+  note: z.string().trim().max(500).optional(),
 });
 
 export type SubmitPayrollInput = z.infer<typeof SubmitPayrollInputSchema>;
@@ -149,7 +154,7 @@ export type SubmitPayrollInput = z.infer<typeof SubmitPayrollInputSchema>;
 export const ApprovePayrollInputSchema = z.object({
   month: z.number().int().min(1).max(12),
   year: z.number().int().min(2000).max(2100),
-  pkiSignature: z.string().optional(),
+  pkiSignature: z.string().trim().min(32).max(4096).optional(),
 });
 
 export type ApprovePayrollInput = z.infer<typeof ApprovePayrollInputSchema>;
@@ -160,3 +165,10 @@ export const LockPayrollInputSchema = z.object({
 });
 
 export type LockPayrollInput = z.infer<typeof LockPayrollInputSchema>;
+
+export const PayPayrollInputSchema = z.object({
+  month: z.number().int().min(1).max(12),
+  year: z.number().int().min(2000).max(2100),
+});
+
+export type PayPayrollInput = z.infer<typeof PayPayrollInputSchema>;

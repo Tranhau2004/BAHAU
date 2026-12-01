@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { AppError } from "../../middlewares/error.middleware.js";
 import type { AdminReplyItem, AiConversationSession, AiSessionTurn } from "./ai-types.js";
 
 export type { AdminReplyItem, AiConversationSession, AiSessionTurn };
@@ -14,6 +15,7 @@ export interface SessionUserMeta {
 
 export class AiLogService {
   private sessionsMap = new Map<string, AiConversationSession>();
+  private readonly activeChats = new Map<string, { userId: string; count: number }>();
   private readonly filePath: string;
 
   constructor(filePath?: string) {
@@ -22,12 +24,41 @@ export class AiLogService {
     this.loadSessions();
   }
 
+  getSessionOwner(sessionId: string): string | null {
+    return (
+      this.getSession(sessionId)?.userId ??
+      this.activeChats.get(sessionId)?.userId ??
+      (sessionId.startsWith("user:") ? sessionId.slice("user:".length) : null)
+    );
+  }
+
+  assertCanChat(sessionId: string, userId: string): void {
+    const owner = this.getSessionOwner(sessionId);
+    if (owner !== null && owner !== userId) {
+      throw new AppError(403, "FORBIDDEN", "Bạn không có quyền gửi tin nhắn vào phiên hội thoại này.");
+    }
+  }
+
+  async withChatSession<T>(sessionId: string, userId: string, operation: () => Promise<T>): Promise<T> {
+    this.assertCanChat(sessionId, userId);
+    const claim = this.activeChats.get(sessionId) ?? { userId, count: 0 };
+    claim.count++;
+    this.activeChats.set(sessionId, claim);
+    try {
+      return await operation();
+    } finally {
+      claim.count--;
+      if (claim.count === 0) this.activeChats.delete(sessionId);
+    }
+  }
+
   recordTurn(
     sessionId: string,
     turnData: Omit<AiSessionTurn, "id" | "turnIndex" | "timestamp">,
     userMeta?: SessionUserMeta
   ): AiConversationSession {
     const cleanSessionId = sessionId.trim() || "session_guest_default";
+    if (userMeta?.userId) this.assertCanChat(cleanSessionId, userMeta.userId);
     const now = new Date().toISOString();
 
     const session =
@@ -45,7 +76,7 @@ export class AiLogService {
     session.turnsCount = session.turns.length;
     session.updatedAt = now;
     session.lastModelUsed = turnData.modelUsed;
-    if (userMeta?.userId !== undefined) session.userId = userMeta.userId;
+    if (userMeta?.userId) session.userId = userMeta.userId;
     if (userMeta?.userEmail !== undefined) session.userEmail = userMeta.userEmail;
     if (userMeta?.userName !== undefined) session.userName = userMeta.userName;
 
@@ -63,6 +94,7 @@ export class AiLogService {
     }
   ): AiConversationSession {
     const cleanId = sessionId.trim() || "session_guest_default";
+    if (opts?.userMeta?.userId) this.assertCanChat(cleanId, opts.userMeta.userId);
     const now = new Date().toISOString();
     const session =
       this.sessionsMap.get(cleanId) ??
@@ -72,7 +104,7 @@ export class AiLogService {
     session.escalatedAt = session.escalatedAt ?? now;
     if (opts?.customerContact?.trim()) session.customerContact = opts.customerContact.trim();
     if (opts?.reason?.trim()) session.escalationReason = opts.reason.trim();
-    if (opts?.userMeta?.userId !== undefined) session.userId = opts.userMeta.userId;
+    if (opts?.userMeta?.userId) session.userId = opts.userMeta.userId;
     if (opts?.userMeta?.userEmail !== undefined) session.userEmail = opts.userMeta.userEmail;
     if (opts?.userMeta?.userName !== undefined) session.userName = opts.userMeta.userName;
     session.adminReplies = session.adminReplies ?? [];

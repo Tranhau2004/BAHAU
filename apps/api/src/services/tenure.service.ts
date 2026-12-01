@@ -23,6 +23,38 @@ import { DomainEventBus, initEventSubscribers } from "../events/index.js";
 export class TenureService {
   // Kho lưu trữ trong bộ nhớ đảm bảo 100% tính sẵn sàng độc lập (Zero-crash Resilience)
   private static applications = new Map<string, TenureApplicationDto>();
+  private static keyLocks = new Map<string, Promise<void>>();
+
+  private static async withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.keyLocks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chained = prev.then(() => next);
+    this.keyLocks.set(key, chained);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.keyLocks.get(key) === chained) {
+        this.keyLocks.delete(key);
+      }
+    }
+  }
+
+  private static getUserRoles(currentUser: any): string[] {
+    const list: string[] = [];
+    if (Array.isArray(currentUser?.roles)) {
+      list.push(...currentUser.roles);
+    }
+    if (typeof currentUser?.role === "string" && currentUser.role.trim()) {
+      const r = currentUser.role.trim();
+      list.push(r.startsWith("ROLE_") ? r : `ROLE_${r}`);
+    }
+    return list;
+  }
 
   static {
     initEventSubscribers();
@@ -362,13 +394,14 @@ export class TenureService {
 
   private static isTenureOwner(app: TenureApplicationDto, currentUser: any): boolean {
     return Boolean(
-      (currentUser?.employeeId && app.employeeId === currentUser.employeeId) ||
+      (currentUser?.id && app.employeeId === currentUser.id) ||
+        (currentUser?.employeeId && app.employeeId === currentUser.employeeId) ||
         (currentUser?.employeeCode && app.employeeCode === currentUser.employeeCode)
     );
   }
 
   /**
-   * Lấy danh sách hồ sơ xét chức danh có bộ lọc
+   * Lấy danh sách hồ sơ xét chức danh có bộ lọc và phân trang an toàn
    */
   public static async getAllApplications(
     query?: TenureFilterQuery,
@@ -376,11 +409,14 @@ export class TenureService {
   ): Promise<TenureApplicationDto[]> {
     let list = Array.from(this.applications.values());
 
-    if (currentUser?.roles && !this.hasTenureReadRole(currentUser.roles)) {
-      if (!currentUser.roles.some((r: string) => ["ROLE_EMPLOYEE", "ROLE_LECTURER"].includes(r))) {
-        throw new AppError(403, "FORBIDDEN", "Bạn không có quyền truy cập danh sách hồ sơ xét chức danh.");
+    if (currentUser) {
+      const roles = this.getUserRoles(currentUser);
+      if (roles.length > 0 && !this.hasTenureReadRole(roles)) {
+        if (!roles.some((r: string) => ["ROLE_EMPLOYEE", "ROLE_LECTURER"].includes(r))) {
+          throw new AppError(403, "FORBIDDEN", "Bạn không có quyền truy cập danh sách hồ sơ xét chức danh.");
+        }
+        list = list.filter((a) => this.isTenureOwner(a, currentUser));
       }
-      list = list.filter((a) => this.isTenureOwner(a, currentUser));
     }
 
     if (query?.status) {
@@ -405,7 +441,14 @@ export class TenureService {
       );
     }
 
-    return list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const sorted = list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    if (query?.page || query?.pageSize) {
+      const page = Math.max(1, Math.floor(Number(query.page) || 1));
+      const pageSize = Math.min(100, Math.max(1, Math.floor(Number(query.pageSize) || 20)));
+      const start = (page - 1) * pageSize;
+      return sorted.slice(start, start + pageSize);
+    }
+    return sorted.slice(0, 200);
   }
 
   /**
@@ -416,12 +459,11 @@ export class TenureService {
     if (!app) {
       throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ xét chức danh.");
     }
-    if (
-      currentUser?.roles &&
-      !this.hasTenureReadRole(currentUser.roles) &&
-      !this.isTenureOwner(app, currentUser)
-    ) {
-      throw new AppError(403, "FORBIDDEN", "Bạn chỉ được phép xem hồ sơ xét chức danh của chính mình.");
+    if (currentUser) {
+      const roles = this.getUserRoles(currentUser);
+      if (roles.length > 0 && !this.hasTenureReadRole(roles) && !this.isTenureOwner(app, currentUser)) {
+        throw new AppError(403, "FORBIDDEN", "Bạn chỉ được phép xem hồ sơ xét chức danh của chính mình.");
+      }
     }
     return app;
   }
@@ -433,8 +475,15 @@ export class TenureService {
     input: CreateTenureApplicationInput,
     currentUser: any
   ): Promise<TenureApplicationDto> {
-    if (currentUser?.roles) {
-      const canApply = currentUser.roles.some((r: string) =>
+    if (!currentUser) {
+      throw new AppError(401, "UNAUTHENTICATED", "Vui lòng đăng nhập để nộp hồ sơ xét chức danh.");
+    }
+
+    const roles = this.getUserRoles(currentUser);
+    const isHrOrRector = roles.some((r: string) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r));
+
+    if (roles.length > 0) {
+      const canApply = roles.some((r: string) =>
         [
           "ROLE_EMPLOYEE",
           "ROLE_LECTURER",
@@ -448,10 +497,7 @@ export class TenureService {
         throw new AppError(403, "FORBIDDEN", "Vai trò hiện tại không có quyền nộp hồ sơ xét chức danh.");
       }
 
-      const isHrOrRector = currentUser.roles.some((r: string) =>
-        ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)
-      );
-      const requestedEmployeeId = (input as any)?.employeeId;
+      const requestedEmployeeId = input.employeeId;
       if (requestedEmployeeId && requestedEmployeeId !== currentUser.employeeId && !isHrOrRector) {
         throw new AppError(403, "FORBIDDEN", "Bạn không được phép nộp hồ sơ xét chức danh thay cho cán bộ khác.");
       }
@@ -461,78 +507,187 @@ export class TenureService {
     }
 
     const employeeId =
-      (currentUser?.roles?.some((r: string) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)) &&
-        (input as any)?.employeeId) ||
-      currentUser?.employeeId ||
-      currentUser?.id ||
-      "DAU260003-ID";
+      (isHrOrRector && input.employeeId) ||
+      currentUser.employeeId ||
+      currentUser.id;
 
-    // Tìm thông tin cán bộ trong kho dữ liệu lương để lấy ngạch bậc hiện tại
-    const faculty = DEFAULT_FACULTY_MEMBERS.find(
-      (f) =>
-        f.employeeId === employeeId ||
-        (currentUser?.employeeCode && f.employeeCode === currentUser.employeeCode)
-    );
+    if (!employeeId) {
+      throw new AppError(400, "BAD_REQUEST", "Không xác định được mã hồ sơ cán bộ.");
+    }
 
-    const employeeCode = faculty?.employeeCode || currentUser?.employeeCode || "DAU260003";
-    const employeeName = faculty?.fullName || currentUser?.fullName || "Cán bộ Giảng viên";
-    const unitName = faculty?.departmentName || "Khoa Kiến trúc";
+    return this.withLock(`employee:${employeeId}`, async () => {
+      // Kiểm tra chống nộp trùng hồ sơ đang xử lý cho cùng cán bộ
+      const existingActive = Array.from(this.applications.values()).find(
+        (a) =>
+          (a.employeeId === employeeId ||
+            (currentUser?.employeeCode && a.employeeCode === currentUser.employeeCode)) &&
+          ["DRAFT", "SUBMITTED", "IN_REVIEW", "VOTED"].includes(a.status)
+      );
+      if (existingActive) {
+        throw new AppError(
+          409,
+          "CONFLICT_STATE",
+          `Cán bộ đã có hồ sơ xét chức danh đang xử lý (${existingActive.id}, trạng thái ${existingActive.status}), không thể nộp trùng lặp.`
+        );
+      }
 
-    const currentCareerClass: CareerClassTitle =
-      faculty?.positionCode === "GIANG_VIEN_CHINH"
-        ? "PRINCIPAL_LECTURER"
-        : faculty?.positionCode === "TRUONG_KHOA" || (faculty?.salaryCoefficient && faculty.salaryCoefficient >= 6.2)
-        ? "SENIOR_LECTURER"
-        : "LECTURER";
+      // Kiểm tra chống trùng lặp công trình khoa học trong cùng hồ sơ
+      const seenWorks = new Set<string>();
+      for (const w of input.works || []) {
+        const workKey = `${w.workType}:${w.publishedYear}:${w.title.trim().toLowerCase().replace(/\s+/g, " ")}`;
+        if (seenWorks.has(workKey)) {
+          throw new AppError(
+            422,
+            "VALIDATION_FAILED",
+            `Công trình khoa học "${w.title}" bị khai báo trùng lặp trong hồ sơ.`
+          );
+        }
+        seenWorks.add(workKey);
+      }
 
-    const currentAcademicRank: AcademicRankTitle =
-      faculty?.academicTitle === "PROFESSOR"
-        ? "PROFESSOR"
-        : faculty?.academicTitle === "ASSOCIATE_PROFESSOR"
-        ? "ASSOCIATE_PROFESSOR"
-        : "NONE";
+      // Tìm thông tin cán bộ trong kho dữ liệu lương để lấy ngạch bậc hiện tại
+      const faculty = DEFAULT_FACULTY_MEMBERS.find(
+        (f) =>
+          f.employeeId === employeeId ||
+          (currentUser?.employeeCode && f.employeeCode === currentUser.employeeCode)
+      );
 
-    const currentSalaryCoeff = faculty?.salaryCoefficient || 2.34;
-    const currentDegree = faculty?.fullName.includes("TS.") ? "DOCTOR" : "MASTER";
+      let dbEmployee: {
+        employeeCode: string;
+        fullName: string;
+        academicDegree: string;
+        academicTitle: string;
+      } | null = null;
+      if (!faculty) {
+        const orConditions = [
+          ...(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(employeeId)
+            ? [{ id: employeeId }]
+            : []),
+          ...(currentUser?.employeeCode ? [{ employeeCode: currentUser.employeeCode }] : []),
+        ];
+        if (orConditions.length > 0) {
+          try {
+            dbEmployee = await prisma.employee.findFirst({
+              where: {
+                OR: orConditions,
+              },
+              select: {
+                employeeCode: true,
+                fullName: true,
+                academicDegree: true,
+                academicTitle: true,
+              },
+            });
+          } catch {
+            // Bỏ qua nếu DB offline
+          }
+        }
+      }
 
-    // Luôn tính lại điểm quy đổi công trình ở server, không tin tưởng convertedScore từ client
-    const normalizedWorks: ScientificWorkItem[] = (input.works || []).map((w, idx) => ({
-      ...w,
-      id: w.id || `work-gen-${Date.now()}-${idx}`,
-      convertedScore: this.calculateWorkScore(w),
-    }));
+      const employeeCode = faculty?.employeeCode || dbEmployee?.employeeCode || currentUser?.employeeCode || "DAU260003";
+      const employeeName = faculty?.fullName || dbEmployee?.fullName || currentUser?.fullName || "Cán bộ Giảng viên";
+      const unitName = faculty?.departmentName || "Khoa Kiến trúc";
 
-    const totalScientificScore = normalizedWorks.reduce((sum, w) => sum + (w.convertedScore || 0), 0);
-    const requiredScientificScore = this.getRequiredScore(input.targetAcademicRank, input.targetCareerClass);
+      const currentCareerClass: CareerClassTitle =
+        faculty?.positionCode === "GIANG_VIEN_CHINH"
+          ? "PRINCIPAL_LECTURER"
+          : faculty?.positionCode === "TRUONG_KHOA" || (faculty?.salaryCoefficient && faculty.salaryCoefficient >= 6.2)
+          ? "SENIOR_LECTURER"
+          : "LECTURER";
 
-    const newApp: TenureApplicationDto = {
-      id: `tenure-dau-${Date.now()}`,
-      employeeId,
-      employeeCode,
-      employeeName,
-      unitName,
-      currentDegree,
-      currentCareerClass,
-      currentAcademicRank,
-      currentSalaryCoeff,
-      targetCareerClass: input.targetCareerClass,
-      targetAcademicRank: input.targetAcademicRank,
-      teachingYears: input.teachingYears,
-      status: "SUBMITTED",
-      totalScientificScore: Math.round(totalScientificScore * 10) / 10,
-      requiredScientificScore,
-      works: normalizedWorks,
-      councilVote: null,
-      appointmentResolutionNumber: null,
-      appointedSalaryCoeff: null,
-      pkiSignature: null,
-      pkiSignedAt: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
+      const currentAcademicRank: AcademicRankTitle =
+        faculty?.academicTitle === "PROFESSOR" || dbEmployee?.academicTitle === "PROFESSOR"
+          ? "PROFESSOR"
+          : faculty?.academicTitle === "ASSOCIATE_PROFESSOR" ||
+            dbEmployee?.academicTitle === "ASSOCIATE_PROFESSOR"
+          ? "ASSOCIATE_PROFESSOR"
+          : "NONE";
 
-    this.applications.set(newApp.id, newApp);
-    return newApp;
+      // Kiểm tra hợp lệ thăng hạng / chức danh mục tiêu (không hạ bậc hoặc đăng ký lại chức danh đã đạt)
+      const careerOrder: Record<CareerClassTitle, number> = {
+        ASSISTANT_LECTURER: 0,
+        LECTURER: 1,
+        PRINCIPAL_LECTURER: 2,
+        SENIOR_LECTURER: 3,
+      };
+      const rankOrder: Record<AcademicRankTitle, number> = {
+        NONE: 0,
+        ASSOCIATE_PROFESSOR: 1,
+        PROFESSOR: 2,
+      };
+
+      if (careerOrder[input.targetCareerClass] < careerOrder[currentCareerClass]) {
+        throw new AppError(
+          422,
+          "VALIDATION_FAILED",
+          "Hạng chức danh nghề nghiệp đăng ký không được thấp hơn hạng hiện tại."
+        );
+      }
+      if (
+        input.targetAcademicRank !== "NONE" &&
+        rankOrder[input.targetAcademicRank] <= rankOrder[currentAcademicRank]
+      ) {
+        throw new AppError(
+          422,
+          "VALIDATION_FAILED",
+          "Chức danh khoa học đăng ký phải cao hơn chức danh khoa học hiện tại."
+        );
+      }
+      if (
+        input.targetAcademicRank === "NONE" &&
+        careerOrder[input.targetCareerClass] <= careerOrder[currentCareerClass]
+      ) {
+        throw new AppError(
+          422,
+          "VALIDATION_FAILED",
+          "Hồ sơ thăng hạng phải đăng ký hạng chức danh nghề nghiệp cao hơn hiện tại."
+        );
+      }
+
+      const currentSalaryCoeff = faculty?.salaryCoefficient || 2.34;
+      const currentDegree =
+        dbEmployee?.academicDegree ||
+        (faculty?.fullName.includes("TS.") ? "DOCTOR" : "MASTER");
+
+      // Luôn tính lại điểm quy đổi công trình ở server, không tin tưởng convertedScore từ client
+      const normalizedWorks: ScientificWorkItem[] = (input.works || []).map((w) => ({
+        ...w,
+        id: w.id || crypto.randomUUID(),
+        convertedScore: this.calculateWorkScore(w),
+      }));
+
+      const totalScientificScore = normalizedWorks.reduce((sum, w) => sum + (w.convertedScore || 0), 0);
+      const requiredScientificScore = this.getRequiredScore(input.targetAcademicRank, input.targetCareerClass);
+
+      const newApp: TenureApplicationDto = {
+        id: `tenure-dau-${crypto.randomUUID()}`,
+        employeeId,
+        employeeCode,
+        employeeName,
+        unitName,
+        currentDegree,
+        currentCareerClass,
+        currentAcademicRank,
+        currentSalaryCoeff,
+        targetCareerClass: input.targetCareerClass,
+        targetAcademicRank: input.targetAcademicRank,
+        teachingYears: input.teachingYears,
+        status: "SUBMITTED",
+        totalScientificScore: Math.round(totalScientificScore * 10) / 10,
+        requiredScientificScore,
+        works: normalizedWorks,
+        councilVote: null,
+        appointmentResolutionNumber: null,
+        appointedSalaryCoeff: null,
+        pkiSignature: null,
+        pkiSignedAt: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      this.applications.set(newApp.id, newApp);
+      return newApp;
+    });
   }
 
   /**
@@ -544,116 +699,160 @@ export class TenureService {
     input: TenureCouncilVoteInput,
     _currentUser: any
   ): Promise<TenureApplicationDto> {
+    if (!_currentUser) {
+      throw new AppError(401, "UNAUTHENTICATED", "Vui lòng đăng nhập để ghi nhận biểu quyết Hội đồng.");
+    }
+
+    const roles = this.getUserRoles(_currentUser);
     if (
-      _currentUser?.roles &&
-      !_currentUser.roles.some((r: string) =>
+      roles.length > 0 &&
+      !roles.some((r: string) =>
         ["ROLE_RECTOR", "ROLE_UNIT_HEAD", "ROLE_DEAN", "ROLE_COUNCIL_MEMBER", "ROLE_HR_OFFICER"].includes(r)
       )
     ) {
       throw new AppError(403, "FORBIDDEN", "Chỉ thành viên Hội đồng xét chức danh mới có quyền biểu quyết.");
     }
 
-    const app = this.applications.get(id);
-    if (!app) {
-      throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ xét chức danh.");
-    }
+    return this.withLock(`app:${id}`, async () => {
+      const app = this.applications.get(id);
+      if (!app) {
+        throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ xét chức danh.");
+      }
 
-    if (
-      (_currentUser?.employeeId && _currentUser.employeeId === app.employeeId) ||
-      (_currentUser?.employeeCode && _currentUser.employeeCode === app.employeeCode)
-    ) {
-      throw new AppError(403, "FORBIDDEN", "Không được phép tự biểu quyết cho hồ sơ xét chức danh của chính mình.");
-    }
+      if (this.isTenureOwner(app, _currentUser)) {
+        throw new AppError(403, "FORBIDDEN", "Không được phép tự biểu quyết cho hồ sơ xét chức danh của chính mình.");
+      }
 
-    if (app.status === "APPOINTED") {
-      throw new AppError(409, "CONFLICT_STATE", "Hồ sơ đã được bổ nhiệm, không thể bỏ phiếu lại.");
-    }
-    if (app.status !== "SUBMITTED" && app.status !== "IN_REVIEW") {
-      throw new AppError(409, "CONFLICT_STATE", `Không thể biểu quyết cho hồ sơ ở trạng thái ${app.status}.`);
-    }
+      if (input.councilMemberIds && input.councilMemberIds.length > 0) {
+        const uniqueMembers = new Set(input.councilMemberIds.map((m) => m.trim()));
+        if (uniqueMembers.size !== input.councilMemberIds.length) {
+          throw new AppError(422, "VALIDATION_FAILED", "Danh sách thành viên hội đồng bỏ phiếu bị trùng lặp.");
+        }
+        if (
+          uniqueMembers.has(app.employeeId) ||
+          uniqueMembers.has(app.employeeCode)
+        ) {
+          throw new AppError(
+            403,
+            "FORBIDDEN",
+            "Ứng viên không được phép tham gia Hội đồng xét duyệt hồ sơ của chính mình (xung đột lợi ích)."
+          );
+        }
+        if (uniqueMembers.size < input.totalVoters) {
+          throw new AppError(
+            400,
+            "INVALID_VOTES",
+            "Số lượng thành viên hội đồng hợp lệ nhỏ hơn tổng số phiếu ghi nhận."
+          );
+        }
+      }
 
-    // Kiểm tra điều kiện pháp lý theo QĐ 37/2018/QĐ-TTg & TT 40/2020/TT-BGDĐT
-    if (app.totalScientificScore < app.requiredScientificScore) {
-      throw new AppError(
-        400,
-        "ELIGIBILITY_NOT_MET",
-        `Điểm công trình khoa học (${app.totalScientificScore}) chưa đạt ngưỡng tối thiểu (${app.requiredScientificScore}).`
-      );
-    }
+      if (app.status === "APPOINTED") {
+        throw new AppError(409, "CONFLICT_STATE", "Hồ sơ đã được bổ nhiệm, không thể bỏ phiếu lại.");
+      }
+      if (app.status !== "SUBMITTED" && app.status !== "IN_REVIEW") {
+        throw new AppError(409, "CONFLICT_STATE", `Không thể biểu quyết cho hồ sơ ở trạng thái ${app.status}.`);
+      }
 
-    if (
-      (app.targetAcademicRank === "PROFESSOR" ||
-        app.targetAcademicRank === "ASSOCIATE_PROFESSOR" ||
-        app.targetCareerClass === "SENIOR_LECTURER") &&
-      app.currentDegree !== "DOCTOR"
-    ) {
-      throw new AppError(
-        400,
-        "ELIGIBILITY_NOT_MET",
-        "Ứng viên xét chức danh Giáo sư, Phó Giáo sư hoặc Giảng viên cao cấp phải có bằng Tiến sĩ."
-      );
-    }
+      // Kiểm tra điều kiện pháp lý theo QĐ 37/2018/QĐ-TTg & TT 40/2020/TT-BGDĐT
+      if (app.totalScientificScore < app.requiredScientificScore) {
+        throw new AppError(
+          400,
+          "ELIGIBILITY_NOT_MET",
+          `Điểm công trình khoa học (${app.totalScientificScore}) chưa đạt ngưỡng tối thiểu (${app.requiredScientificScore}).`
+        );
+      }
 
-    if (
-      app.targetCareerClass === "PRINCIPAL_LECTURER" &&
-      app.currentDegree !== "DOCTOR" &&
-      app.currentDegree !== "MASTER"
-    ) {
-      throw new AppError(
-        400,
-        "ELIGIBILITY_NOT_MET",
-        "Ứng viên xét thăng hạng Giảng viên chính phải có bằng Thạc sĩ trở lên."
-      );
-    }
+      if (
+        (app.targetAcademicRank === "PROFESSOR" ||
+          app.targetAcademicRank === "ASSOCIATE_PROFESSOR" ||
+          app.targetCareerClass === "SENIOR_LECTURER") &&
+        app.currentDegree !== "DOCTOR"
+      ) {
+        throw new AppError(
+          400,
+          "ELIGIBILITY_NOT_MET",
+          "Ứng viên xét chức danh Giáo sư, Phó Giáo sư hoặc Giảng viên cao cấp phải có bằng Tiến sĩ."
+        );
+      }
 
-    const minTeachingYears =
-      app.targetAcademicRank === "PROFESSOR"
-        ? 9
-        : app.targetAcademicRank === "ASSOCIATE_PROFESSOR" ||
-          app.targetCareerClass === "SENIOR_LECTURER" ||
-          app.targetCareerClass === "PRINCIPAL_LECTURER"
-        ? 6
-        : 0;
+      if (
+        app.targetCareerClass === "PRINCIPAL_LECTURER" &&
+        app.currentDegree !== "DOCTOR" &&
+        app.currentDegree !== "MASTER"
+      ) {
+        throw new AppError(
+          400,
+          "ELIGIBILITY_NOT_MET",
+          "Ứng viên xét thăng hạng Giảng viên chính phải có bằng Thạc sĩ trở lên."
+        );
+      }
 
-    if (app.teachingYears < minTeachingYears) {
-      throw new AppError(
-        400,
-        "ELIGIBILITY_NOT_MET",
-        `Thâm niên giảng dạy (${app.teachingYears} năm) chưa đạt tối thiểu ${minTeachingYears} năm theo quy định.`
-      );
-    }
+      const minTeachingYears =
+        app.targetAcademicRank === "PROFESSOR"
+          ? 9
+          : app.targetAcademicRank === "ASSOCIATE_PROFESSOR" ||
+            app.targetCareerClass === "SENIOR_LECTURER" ||
+            app.targetCareerClass === "PRINCIPAL_LECTURER"
+          ? 6
+          : 0;
 
-    if (input.totalVoters < 5) {
-      throw new AppError(400, "INSUFFICIENT_QUORUM", "Hội đồng xét chức danh phải có tối thiểu 5 thành viên bỏ phiếu.");
-    }
+      if (app.teachingYears < minTeachingYears) {
+        throw new AppError(
+          400,
+          "ELIGIBILITY_NOT_MET",
+          `Thâm niên giảng dạy (${app.teachingYears} năm) chưa đạt tối thiểu ${minTeachingYears} năm theo quy định.`
+        );
+      }
 
-    if (input.votesYes > input.totalVoters) {
-      throw new AppError(400, "INVALID_VOTES", "Số phiếu tán thành không được vượt quá tổng số thành viên hội đồng.");
-    }
+      if (!Number.isInteger(input.totalVoters) || input.totalVoters < 5 || input.totalVoters > 50) {
+        throw new AppError(400, "INSUFFICIENT_QUORUM", "Hội đồng xét chức danh phải có tối thiểu 5 thành viên bỏ phiếu.");
+      }
 
-    const votesNo = input.totalVoters - input.votesYes;
-    const approvalRatio = Math.round((input.votesYes / input.totalVoters) * 1000) / 10; // Làm tròn 1 chữ số thập phân
+      if (input.councilSize !== undefined) {
+        if (input.totalVoters > input.councilSize) {
+          throw new AppError(400, "INVALID_VOTES", "Số người bỏ phiếu không được vượt quá tổng quy mô hội đồng.");
+        }
+        if (input.totalVoters * 3 < input.councilSize * 2) {
+          throw new AppError(
+            400,
+            "INSUFFICIENT_QUORUM",
+            "Cuộc họp Hội đồng chưa đủ túc số (quorum >= 2/3 tổng số thành viên hội đồng)."
+          );
+        }
+      }
 
-    // Rào chắn pháp lý Điều 16 QĐ 37/2018/QĐ-TTg: Phải đạt ít nhất 2/3 tổng số thành viên
-    const isPassed = approvalRatio >= 66.67 && input.foreignLanguagePass !== false;
+      if (!Number.isInteger(input.votesYes) || input.votesYes < 0 || input.votesYes > input.totalVoters) {
+        throw new AppError(400, "INVALID_VOTES", "Số phiếu tán thành không hợp lệ.");
+      }
 
-    const voteRecord = {
-      votesYes: input.votesYes,
-      votesNo,
-      totalVoters: input.totalVoters,
-      approvalRatio,
-      isPassed,
-      votedDate: new Date().toISOString(),
-      councilNotes: input.councilNotes || (isPassed ? "Đạt đủ điều kiện tín nhiệm của Hội đồng." : "Chưa đạt tỷ lệ phiếu tín nhiệm theo quy định."),
-      foreignLanguagePass: input.foreignLanguagePass !== false,
-    };
+      const votesNo = input.totalVoters - input.votesYes;
+      const approvalRatio = Math.round((input.votesYes / input.totalVoters) * 1000) / 10; // Làm tròn 1 chữ số thập phân
 
-    app.councilVote = voteRecord;
-    app.status = isPassed ? "VOTED" : "REJECTED";
-    app.updatedAt = new Date().toISOString();
+      // Rào chắn pháp lý Điều 16 QĐ 37/2018/QĐ-TTg: Phải đạt ít nhất 2/3 tổng số thành viên (tính chính xác nguyên)
+      const isPassed = input.votesYes * 3 >= input.totalVoters * 2 && input.foreignLanguagePass !== false;
 
-    this.applications.set(app.id, app);
-    return app;
+      const voteRecord = {
+        votesYes: input.votesYes,
+        votesNo,
+        totalVoters: input.totalVoters,
+        approvalRatio,
+        isPassed,
+        votedDate: new Date().toISOString(),
+        councilNotes: input.councilNotes || (isPassed ? "Đạt đủ điều kiện tín nhiệm của Hội đồng." : "Chưa đạt tỷ lệ phiếu tín nhiệm theo quy định."),
+        foreignLanguagePass: input.foreignLanguagePass !== false,
+      };
+
+      const updatedApp: TenureApplicationDto = {
+        ...app,
+        councilVote: voteRecord,
+        status: isPassed ? "VOTED" : "REJECTED",
+        updatedAt: new Date().toISOString(),
+      };
+
+      this.applications.set(app.id, updatedApp);
+      return updatedApp;
+    });
   }
 
   /**
@@ -667,128 +866,171 @@ export class TenureService {
     input: AppointTenureWithPkiInput,
     _currentUser: any
   ): Promise<TenureApplicationDto> {
-    if (_currentUser?.roles && !_currentUser.roles.includes("ROLE_RECTOR")) {
+    if (!_currentUser) {
+      throw new AppError(401, "UNAUTHENTICATED", "Vui lòng đăng nhập để phê duyệt bổ nhiệm bằng PKI.");
+    }
+
+    const roles = this.getUserRoles(_currentUser);
+    if (roles.length > 0 && !roles.includes("ROLE_RECTOR")) {
       throw new AppError(403, "FORBIDDEN", "Chỉ Hiệu trưởng mới có quyền phê duyệt bổ nhiệm chức danh bằng PKI.");
     }
 
-    const app = this.applications.get(id);
-    if (!app) {
-      throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ xét chức danh.");
-    }
-
-    if (app.status === "APPOINTED") {
-      throw new AppError(
-        409,
-        "CONFLICT_STATE",
-        "Hồ sơ này đã được Hiệu trưởng phê duyệt bổ nhiệm và ký số PKI trước đó."
-      );
-    }
-
-    if (app.status !== "VOTED" || !app.councilVote || !app.councilVote.isPassed) {
-      throw new AppError(
-        400,
-        "COUNCIL_NOT_PASSED",
-        "Hồ sơ chưa được Hội đồng cơ sở biểu quyết thông qua (yêu cầu tỷ lệ tán thành >= 2/3)."
-      );
-    }
-
-    if (input.newSalaryCoeff !== undefined && (input.newSalaryCoeff < 1.0 || input.newSalaryCoeff > 15.0)) {
-      throw new AppError(400, "INVALID_SALARY_COEFF", "Hệ số lương mới phải nằm trong khoảng 1.0 đến 15.0.");
-    }
-
-    // Xác định hệ số lương mới theo Thông tư 40/2020/TT-BGDĐT
-    let newSalaryCoeff = input.newSalaryCoeff;
-    if (!newSalaryCoeff) {
-      if (app.targetCareerClass === "SENIOR_LECTURER") {
-        // Hạng I: Khởi điểm 6.20 (hoặc nhảy bậc nếu đang ở mức cao)
-        newSalaryCoeff = Math.max(6.20, Math.round((app.currentSalaryCoeff + 0.35) * 100) / 100);
-      } else if (app.targetCareerClass === "PRINCIPAL_LECTURER") {
-        // Hạng II: Khởi điểm 4.40
-        newSalaryCoeff = Math.max(4.40, Math.round((app.currentSalaryCoeff + 0.35) * 100) / 100);
-      } else {
-        newSalaryCoeff = app.currentSalaryCoeff;
+    return this.withLock(`app:${id}`, async () => {
+      const app = this.applications.get(id);
+      if (!app) {
+        throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ xét chức danh.");
       }
-    }
 
-    const resolutionNumber = input.resolutionNumber || `${Math.floor(100 + Math.random() * 900)}/QĐ-ĐHKTĐN`;
-    const signerName = input.signerName || "GS.TS. Nguyễn Hiệu Trưởng";
+      if (this.isTenureOwner(app, _currentUser)) {
+        throw new AppError(403, "FORBIDDEN", "Không được phép tự ký quyết định bổ nhiệm cho chính mình.");
+      }
 
-    // Ký số PKI RSA-2048 bằng PkiService
-    const payloadToSign = [
-      resolutionNumber,
-      app.employeeCode,
-      app.employeeName,
-      app.targetCareerClass,
-      app.targetAcademicRank,
-      newSalaryCoeff.toString(),
-      app.councilVote.approvalRatio.toString(),
-      signerName,
-    ].join("##");
+      if (app.status === "APPOINTED") {
+        throw new AppError(
+          409,
+          "CONFLICT_STATE",
+          "Hồ sơ này đã được Hiệu trưởng phê duyệt bổ nhiệm và ký số PKI trước đó."
+        );
+      }
 
-    const signatureResult = PkiService.signData(payloadToSign);
+      if (app.status !== "VOTED" || !app.councilVote || !app.councilVote.isPassed) {
+        throw new AppError(
+          400,
+          "COUNCIL_NOT_PASSED",
+          "Hồ sơ chưa được Hội đồng cơ sở biểu quyết thông qua (yêu cầu tỷ lệ tán thành >= 2/3)."
+        );
+      }
 
-    // Đồng bộ Employee.academicTitle & EmploymentContract.salaryCoefficient vào Prisma khi DB khả dụng
-    try {
-      await prisma.$transaction(async (tx) => {
-        const dbEmployee = await tx.employee.findUnique({
-          where: { employeeCode: app.employeeCode },
-          select: { id: true },
-        });
-        if (!dbEmployee) return;
+      if (
+        input.newSalaryCoeff !== undefined &&
+        (!Number.isFinite(input.newSalaryCoeff) || input.newSalaryCoeff < 1.0 || input.newSalaryCoeff > 15.0)
+      ) {
+        throw new AppError(400, "INVALID_SALARY_COEFF", "Hệ số lương mới phải nằm trong khoảng 1.0 đến 15.0.");
+      }
 
-        if (app.targetAcademicRank !== "NONE") {
-          await tx.employee.update({
-            where: { id: dbEmployee.id },
-            data: { academicTitle: app.targetAcademicRank },
-          });
+      // Xác định hệ số lương mới theo Thông tư 40/2020/TT-BGDĐT
+      let newSalaryCoeff = input.newSalaryCoeff;
+      if (!newSalaryCoeff) {
+        if (app.targetCareerClass === "SENIOR_LECTURER") {
+          // Hạng I: Khởi điểm 6.20 (hoặc nhảy bậc nếu đang ở mức cao)
+          newSalaryCoeff = Math.max(6.20, Math.round((app.currentSalaryCoeff + 0.35) * 100) / 100);
+        } else if (app.targetCareerClass === "PRINCIPAL_LECTURER") {
+          // Hạng II: Khởi điểm 4.40
+          newSalaryCoeff = Math.max(4.40, Math.round((app.currentSalaryCoeff + 0.35) * 100) / 100);
+        } else {
+          newSalaryCoeff = app.currentSalaryCoeff;
         }
+      }
 
-        await tx.employmentContract.updateMany({
-          where: { employeeId: dbEmployee.id, status: "ACTIVE" },
-          data: { salaryCoefficient: newSalaryCoeff },
-        });
+      let resolutionNumber = input.resolutionNumber?.trim();
+      if (resolutionNumber) {
+        const duplicateResolution = Array.from(this.applications.values()).find(
+          (existing) =>
+            existing.id !== app.id &&
+            existing.appointmentResolutionNumber === resolutionNumber
+        );
+        if (duplicateResolution) {
+          throw new AppError(
+            409,
+            "CONFLICT_STATE",
+            `Số quyết định bổ nhiệm ${resolutionNumber} đã được sử dụng cho hồ sơ khác.`
+          );
+        }
+      } else {
+        do {
+          resolutionNumber = `${crypto.randomInt(100, 999)}/QĐ-ĐHKTĐN`;
+        } while (
+          Array.from(this.applications.values()).some(
+            (existing) => existing.appointmentResolutionNumber === resolutionNumber
+          )
+        );
+      }
+
+      const signerName = input.signerName || "GS.TS. Nguyễn Hiệu Trưởng";
+
+      // Ký số PKI RSA-2048 bằng PkiService (JSON canonical payload + xác thực danh tính người ký)
+      const payloadToSign = JSON.stringify({
+        v: 1,
+        applicationId: app.id,
+        resolutionNumber,
+        employeeCode: app.employeeCode,
+        employeeName: app.employeeName,
+        targetCareerClass: app.targetCareerClass,
+        targetAcademicRank: app.targetAcademicRank,
+        newSalaryCoeff,
+        approvalRatio: app.councilVote.approvalRatio,
+        signerName,
       });
-    } catch (err) {
-      console.warn(
-        "[TenureService] Prisma sync skipped (DB unreachable or offline):",
-        (err as Error)?.message
+
+      const signatureResult = PkiService.signData(payloadToSign, _currentUser, signerName);
+
+      // Đồng bộ Employee.academicTitle & EmploymentContract.salaryCoefficient vào Prisma khi DB khả dụng
+      try {
+        await prisma.$transaction(async (tx) => {
+          const dbEmployee = await tx.employee.findUnique({
+            where: { employeeCode: app.employeeCode },
+            select: { id: true },
+          });
+          if (!dbEmployee) return;
+
+          if (app.targetAcademicRank !== "NONE") {
+            await tx.employee.update({
+              where: { id: dbEmployee.id },
+              data: { academicTitle: app.targetAcademicRank },
+            });
+          }
+
+          await tx.employmentContract.updateMany({
+            where: { employeeId: dbEmployee.id, status: "ACTIVE" },
+            data: { salaryCoefficient: newSalaryCoeff },
+          });
+        });
+      } catch (err) {
+        console.warn(
+          "[TenureService] Prisma sync skipped (DB unreachable or offline):",
+          (err as Error)?.message
+        );
+      }
+
+      const appointedApp: TenureApplicationDto = {
+        ...app,
+        status: "APPOINTED",
+        appointmentResolutionNumber: resolutionNumber,
+        appointedSalaryCoeff: newSalaryCoeff,
+        pkiSignature: signatureResult.signatureValue,
+        pkiSignedAt: signatureResult.signedAt,
+        updatedAt: new Date().toISOString(),
+      };
+
+      this.applications.set(app.id, appointedApp);
+
+      // Phát Domain Event để Decouple sang PayrollService và WorkloadService
+      DomainEventBus.getInstance().publishSync(
+        DomainEventBus.createEvent(
+          DOMAIN_EVENTS.TENURE_APPOINTED,
+          app.id,
+          {
+            employeeId: app.employeeId,
+            employeeCode: app.employeeCode,
+            fullName: app.employeeName,
+            newAcademicTitle: app.targetCareerClass,
+            newSalaryCoefficient: newSalaryCoeff,
+            newTeachingNormHours: 216,
+            overtimeCompRate: 200000,
+            academicRank: app.targetAcademicRank,
+            resolutionNumber,
+            signedAt: signatureResult.signedAt,
+          },
+          {
+            actorId: _currentUser?.id,
+            actorRole: roles[0],
+            source: "BAHAU_TENURE_SERVICE",
+          }
+        )
       );
-    }
 
-    app.status = "APPOINTED";
-    app.appointmentResolutionNumber = resolutionNumber;
-    app.appointedSalaryCoeff = newSalaryCoeff;
-    app.pkiSignature = signatureResult.signatureValue;
-    app.pkiSignedAt = signatureResult.signedAt;
-    app.updatedAt = new Date().toISOString();
-
-    // Phát Domain Event để Decouple sang PayrollService và WorkloadService
-    DomainEventBus.getInstance().publishSync(
-      DomainEventBus.createEvent(
-        DOMAIN_EVENTS.TENURE_APPOINTED,
-        app.id,
-        {
-          employeeId: app.employeeId,
-          employeeCode: app.employeeCode,
-          fullName: app.employeeName,
-          newAcademicTitle: app.targetCareerClass,
-          newSalaryCoefficient: newSalaryCoeff,
-          newTeachingNormHours: 216,
-          overtimeCompRate: 200000,
-          academicRank: app.targetAcademicRank,
-          resolutionNumber,
-          signedAt: signatureResult.signedAt,
-        },
-        {
-          actorId: _currentUser?.id,
-          actorRole: _currentUser?.roles?.[0],
-          source: "BAHAU_TENURE_SERVICE",
-        }
-      )
-    );
-
-    this.applications.set(app.id, app);
-    return app;
+      return appointedApp;
+    });
   }
 
   /**
@@ -803,12 +1045,15 @@ export class TenureService {
       throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ xét chức danh.");
     }
 
-    if (
-      currentUser?.roles &&
-      !this.hasTenureReadRole(currentUser.roles) &&
-      !this.isTenureOwner(app, currentUser)
-    ) {
-      throw new AppError(403, "FORBIDDEN", "Bạn không có quyền tải Quyết định bổ nhiệm của cán bộ khác.");
+    if (currentUser) {
+      const roles = this.getUserRoles(currentUser);
+      if (
+        roles.length > 0 &&
+        !this.hasTenureReadRole(roles) &&
+        !this.isTenureOwner(app, currentUser)
+      ) {
+        throw new AppError(403, "FORBIDDEN", "Bạn không có quyền tải Quyết định bổ nhiệm của cán bộ khác.");
+      }
     }
 
     if (app.status !== "APPOINTED" || !app.pkiSignature) {
@@ -833,6 +1078,7 @@ export class TenureService {
       const candidates = [
         "C:/Windows/Fonts/times.ttf",
         "C:/Windows/Fonts/arial.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
       ];
       for (const fontPath of candidates) {
@@ -855,11 +1101,15 @@ export class TenureService {
 
     const sanitize = (text: string) => {
       if (isUnicode) return text;
-      return text
+      return (text || "")
+        .replace(/✓/g, "[OK]")
+        .replace(/·/g, "-")
+        .replace(/[–—]/g, "-")
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .replace(/đ/g, "d")
-        .replace(/Đ/g, "D");
+        .replace(/Đ/g, "D")
+        .replace(/[^\x20-\xFF]/g, " ");
     };
 
     // Header Quốc huy / Bộ GD&ĐT

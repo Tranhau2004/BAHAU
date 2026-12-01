@@ -92,6 +92,11 @@ export const PendingApprovalAlertSchema = z.object({
 });
 export type PendingApprovalAlert = z.infer<typeof PendingApprovalAlertSchema>;
 
+export const DashboardScopeQuerySchema = z.object({
+  unitId: z.string().uuid("Mã đơn vị lọc không hợp lệ").optional(),
+});
+export type DashboardScopeQuery = z.infer<typeof DashboardScopeQuerySchema>;
+
 export const ExecutiveAlertsDtoSchema = z.object({
   expiringContracts: z.array(ExpiringContractAlertSchema),
   expiringCertificates: z.array(ExpiringCertificateAlertSchema),

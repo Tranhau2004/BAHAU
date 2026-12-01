@@ -1,5 +1,6 @@
 'use client'
 
+import { getAuthHeaders } from '../lib/security'
 import { useCallback, useEffect, useState } from 'react'
 import {
   AlertCircle,
@@ -59,16 +60,6 @@ interface WorkloadSettlementResponse {
   deficitHours: number
   settlementDate: string
   isSettled: boolean
-}
-
-function getAuthHeaders(includeJson = false): Record<string, string> {
-  const headers: Record<string, string> = {}
-  if (includeJson) headers['Content-Type'] = 'application/json'
-  if (typeof window !== 'undefined') {
-    const token = window.localStorage.getItem('bahau_session_id')
-    if (token) headers['Authorization'] = `Bearer ${token}`
-  }
-  return headers
 }
 
 export function WorkloadView() {

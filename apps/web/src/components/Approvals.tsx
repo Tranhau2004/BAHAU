@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { CalendarDays, CheckCircle2, Info, Loader2, RotateCcw, ShieldAlert, UserCheck, X } from 'lucide-react'
 import { Avatar, Badge, Button, Card } from './ui'
+import { authFetch, getAuthHeaders as getSecurityAuthHeaders } from '../lib/security'
 
 interface PendingWorkflowTask {
   stepId: string
@@ -25,15 +26,6 @@ const MODULE_LABELS: Record<string, string> = {
   TRAINING: 'Đào tạo & Bồi dưỡng',
   CONTRACT: 'Hợp đồng',
   SALARY_INCREMENT: 'Nâng bậc lương',
-}
-
-function getAuthHeaders(): HeadersInit {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (typeof window !== 'undefined') {
-    const token = localStorage.getItem('bahau_session_id')
-    if (token) headers['Authorization'] = `Bearer ${token}`
-  }
-  return headers
 }
 
 function formatVnDateTime(iso: string): string {
@@ -61,10 +53,9 @@ export function Approvals() {
     try {
       setLoading(true)
       setLoadError(null)
-      const res = await fetch('/api/v1/workflow/pending', {
+      const res = await authFetch('/api/v1/workflow/pending', {
         method: 'GET',
-        credentials: 'include',
-        headers: getAuthHeaders(),
+        headers: getSecurityAuthHeaders(true),
       })
       const json = await res.json().catch(() => null)
       if (!res.ok || json?.success === false) {
@@ -84,12 +75,12 @@ export function Approvals() {
   }, [])
 
   const handleApprove = async (task: PendingWorkflowTask) => {
+    if (actionId) return
     try {
       setActionId(task.stepId)
-      const res = await fetch(`/api/v1/workflow/steps/${task.stepId}/approve`, {
+      const res = await authFetch(`/api/v1/workflow/steps/${encodeURIComponent(task.stepId)}/approve`, {
         method: 'POST',
-        credentials: 'include',
-        headers: getAuthHeaders(),
+        headers: getSecurityAuthHeaders(true),
         body: JSON.stringify({ comment: 'Đồng ý phê duyệt' }),
       })
       const json = await res.json().catch(() => null)
@@ -114,6 +105,7 @@ export function Approvals() {
   }
 
   const handleActionWithReason = async (task: PendingWorkflowTask, mode: 'reject' | 'return', reason: string) => {
+    if (actionId) return
     const trimmed = reason.trim()
     if (trimmed.length < 3) {
       setToast({ tone: 'danger', message: 'Vui lòng nhập lý do tối thiểu 3 ký tự.' })
@@ -121,14 +113,14 @@ export function Approvals() {
     }
     try {
       setActionId(task.stepId)
+      const encodedStepId = encodeURIComponent(task.stepId)
       const endpoint =
         mode === 'reject'
-          ? `/api/v1/workflow/steps/${task.stepId}/reject`
-          : `/api/v1/workflow/steps/${task.stepId}/return`
-      const res = await fetch(endpoint, {
+          ? `/api/v1/workflow/steps/${encodedStepId}/reject`
+          : `/api/v1/workflow/steps/${encodedStepId}/return`
+      const res = await authFetch(endpoint, {
         method: 'POST',
-        credentials: 'include',
-        headers: getAuthHeaders(),
+        headers: getSecurityAuthHeaders(true),
         body: JSON.stringify({ reason: trimmed }),
       })
       const json = await res.json().catch(() => null)
@@ -350,7 +342,7 @@ function ActionReasonDialog({
   const [reason, setReason] = useState('')
   const isReject = mode === 'reject'
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4" onClick={() => { if (!isSubmitting) onClose() }}>
       <div className="w-full max-w-md rounded-2xl bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2.5 border-b border-line px-6 py-4">
           <div

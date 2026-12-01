@@ -257,6 +257,7 @@ export class KpiService {
   private static accumulatedRdPoints = new Map<string, number>();
 
   public static addResearchKpiPoints(employeeIdOrCode: string, points: number): void {
+    if (!employeeIdOrCode || !Number.isFinite(points) || points <= 0) return;
     const current = this.accumulatedRdPoints.get(employeeIdOrCode) || 0;
     this.accumulatedRdPoints.set(employeeIdOrCode, current + points);
   }
@@ -269,6 +270,7 @@ export class KpiService {
   private static accumulatedSupervisionPoints = new Map<string, number>();
 
   public static addSupervisionKpiPoints(employeeIdOrCode: string, points: number): void {
+    if (!employeeIdOrCode || !Number.isFinite(points) || points <= 0) return;
     const current = this.accumulatedSupervisionPoints.get(employeeIdOrCode) || 0;
     this.accumulatedSupervisionPoints.set(employeeIdOrCode, current + points);
   }
@@ -625,11 +627,21 @@ export class KpiService {
     currentUser: AuthUser
   ): Promise<KpiPeriodDto> {
     const isHR = currentUser.roles.some((r) =>
-      ["ROLE_HR_OFFICER", "ROLE_SYSADMIN"].includes(r)
+      ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
     );
 
     if (!isHR) {
       throw new AppError(403, "FORBIDDEN", "Chỉ Phòng TCHC mới có quyền tạo mới kỳ đánh giá.");
+    }
+
+    const startDate = new Date(input.startDate);
+    const endDate = new Date(input.endDate);
+    if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate < startDate) {
+      throw new AppError(
+        422,
+        "VALIDATION_ERROR",
+        "Ngày kết thúc kỳ đánh giá phải lớn hơn hoặc bằng ngày bắt đầu."
+      );
     }
 
     try {
@@ -647,8 +659,8 @@ export class KpiService {
           name: input.name,
           academicYear: input.academicYear,
           semester: input.semester || null,
-          startDate: new Date(input.startDate),
-          endDate: new Date(input.endDate),
+          startDate,
+          endDate,
           status: KpiPeriodStatus.OPEN,
         },
       });
@@ -819,6 +831,71 @@ export class KpiService {
     }
   }
 
+  private static isSameEmployee(
+    currentUser: AuthUser,
+    evaluation: Pick<KpiEvaluationDto, "employeeId" | "employeeCode">
+  ): boolean {
+    if (currentUser.employeeId && currentUser.employeeId === evaluation.employeeId) {
+      return true;
+    }
+    if (
+      currentUser.employeeCode &&
+      evaluation.employeeCode &&
+      currentUser.employeeCode === evaluation.employeeCode
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Kiểm tra biểu mẫu KPI có tổng trọng số / thang điểm hợp lệ (== 100%) và không âm/NaN.
+   */
+  private static validateTemplateCriteria(template: KpiTemplateDto): void {
+    const criteria = template.criteria || [];
+    if (criteria.length === 0) {
+      throw new AppError(
+        422,
+        "INVALID_CRITERIA_WEIGHT_SUM",
+        `Biểu mẫu KPI "${template.name}" không có tiêu chí đánh giá.`
+      );
+    }
+
+    let weightedSum = 0;
+    let weightSum = 0;
+    let maxScoreSum = 0;
+
+    for (const crit of criteria) {
+      if (
+        !Number.isFinite(crit.maxScore) ||
+        crit.maxScore <= 0 ||
+        !Number.isFinite(crit.weight) ||
+        crit.weight <= 0
+      ) {
+        throw new AppError(
+          422,
+          "INVALID_CRITERIA_WEIGHT_SUM",
+          `Tiêu chí "${crit.name}" có điểm tối đa hoặc trọng số không hợp lệ.`
+        );
+      }
+      weightedSum += crit.maxScore * crit.weight;
+      weightSum += crit.weight;
+      maxScoreSum += crit.maxScore;
+    }
+
+    const isWeighted100 = Math.abs(weightedSum - 100) <= 0.01;
+    const isPercent100 =
+      Math.abs(weightSum - 100) <= 0.01 && Math.abs(maxScoreSum - 100) <= 0.01;
+
+    if (!isWeighted100 && !isPercent100) {
+      throw new AppError(
+        422,
+        "INVALID_CRITERIA_WEIGHT_SUM",
+        `Tổng trọng số/thang điểm biểu mẫu KPI "${template.name}" phải bằng 100% (hiện tại: weighted=${weightedSum.toFixed(2)}, weightSum=${weightSum.toFixed(2)}).`
+      );
+    }
+  }
+
   private static async resolveTemplateForEmployee(
     employeeId: string,
     currentUser: AuthUser,
@@ -882,7 +959,7 @@ export class KpiService {
         },
       });
       if (dbTemplate && dbTemplate.criteria.length > 0) {
-        return {
+        const dto: KpiTemplateDto = {
           id: dbTemplate.id,
           code: dbTemplate.code,
           name: dbTemplate.name,
@@ -905,30 +982,35 @@ export class KpiService {
             weight: Number(c.weight),
           })),
         };
+        this.validateTemplateCriteria(dto);
+        return dto;
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof AppError) throw err;
       // fallback to defaults
     }
 
-    if (targetType === "STAFF") {
-      return {
-        id: "00000000-0000-0000-0000-000000000002",
-        code: "KPI_STAFF_DIGNITY",
-        name: "Bộ Tiêu chuẩn Đánh giá Chuyên viên & Hành chính DAU",
-        targetType: "STAFF",
-        totalMaxScore: 100,
-        criteria: DEFAULT_STAFF_CRITERIA,
-      };
-    }
+    const fallbackTemplate: KpiTemplateDto =
+      targetType === "STAFF"
+        ? {
+            id: "00000000-0000-0000-0000-000000000002",
+            code: "KPI_STAFF_DIGNITY",
+            name: "Bộ Tiêu chuẩn Đánh giá Chuyên viên & Hành chính DAU",
+            targetType: "STAFF",
+            totalMaxScore: 100,
+            criteria: DEFAULT_STAFF_CRITERIA,
+          }
+        : {
+            id: "00000000-0000-0000-0000-000000000001",
+            code: "KPI_LECTURER_3PILLARS",
+            name: "Bộ Tiêu chuẩn 3 Trụ Cột Đánh giá Giảng viên DAU",
+            targetType: "LECTURER",
+            totalMaxScore: 100,
+            criteria: DEFAULT_LECTURER_CRITERIA,
+          };
 
-    return {
-      id: "00000000-0000-0000-0000-000000000001",
-      code: "KPI_LECTURER_3PILLARS",
-      name: "Bộ Tiêu chuẩn 3 Trụ Cột Đánh giá Giảng viên DAU",
-      targetType: "LECTURER",
-      totalMaxScore: 100,
-      criteria: DEFAULT_LECTURER_CRITERIA,
-    };
+    this.validateTemplateCriteria(fallbackTemplate);
+    return fallbackTemplate;
   }
 
   public static async getMyEvaluation(
@@ -1214,6 +1296,7 @@ export class KpiService {
       currentUser,
       existingMem?.targetType as "LECTURER" | "STAFF" | undefined
     );
+    this.validateTemplateCriteria(template);
     const criteriaMap = new Map((template.criteria || []).map((c) => [c.id, c]));
 
     const seenCriteria = new Set<string>();
@@ -1240,7 +1323,7 @@ export class KpiService {
           `Tiêu chí (${item.criterionId}) không thuộc biểu mẫu ${template.name}.`
         );
       }
-      if (item.selfScore < 0 || item.selfScore > crit.maxScore) {
+      if (!Number.isFinite(item.selfScore) || item.selfScore < 0 || item.selfScore > crit.maxScore) {
         throw new AppError(
           422,
           "VALIDATION_ERROR",
@@ -1264,19 +1347,35 @@ export class KpiService {
       else if (crit.pillar === "SERVICE") serviceScore += item.selfScore;
     }
 
+    if (totalSelfScore > 100.001) {
+      throw new AppError(
+        422,
+        "VALIDATION_ERROR",
+        `Tổng điểm tự đánh giá (${totalSelfScore}) vượt quá trần 100 điểm.`
+      );
+    }
+
     let existing = existingMem;
     if (!existing) {
       const detail = await this.getMyEvaluation(periodId, currentUser);
       existing = detail.evaluation;
     }
     if (
+      existing.status === "IN_REVIEW" ||
       (existing.status as string) === "FINALIZED" ||
       (existing.status as string) === "APPROVED"
     ) {
       throw new AppError(
         409,
         "INVALID_STATE_TRANSITION",
-        "Phiếu đánh giá đã được Hội đồng chốt điểm (FINALIZED), không thể chỉnh sửa."
+        `Phiếu đánh giá đang ở trạng thái ${existing.status}, không thể tự chỉnh sửa.`
+      );
+    }
+    if (existing.status === "SUBMITTED" && input.isDraft) {
+      throw new AppError(
+        409,
+        "INVALID_STATE_TRANSITION",
+        "Phiếu đánh giá đã nộp (SUBMITTED), không thể hoàn nguyên về nháp (DRAFT)."
       );
     }
 
@@ -1286,6 +1385,20 @@ export class KpiService {
     const priorItems = new Map<string, any>(
       (this.inMemoryEvaluationItems.get(existing.id) || []).map((it) => [it.criterionId, it])
     );
+
+    if (!input.isDraft) {
+      for (const crit of template.criteria || []) {
+        const hasSubmitted = seenCriteria.has(crit.id);
+        const hasPrevious = priorItems.get(crit.id)?.selfScore != null;
+        if (!hasSubmitted && !hasPrevious) {
+          throw new AppError(
+            422,
+            "VALIDATION_ERROR",
+            `Vui lòng chấm đầy đủ tiêu chí "${crit.name}" trước khi nộp chính thức.`
+          );
+        }
+      }
+    }
     const savedItems = (template.criteria || []).map((crit) => {
       const submitted = input.items.find((i) => i.criterionId === crit.id);
       const prev = priorItems.get(crit.id);
@@ -1505,6 +1618,16 @@ export class KpiService {
     if (query.periodId) {
       evaluations = evaluations.filter((e) => e.periodId === query.periodId);
     }
+    if (query.unitId) {
+      if (!isGlobalHR) {
+        evaluations = await this.filterEvaluationsByManagedUnits(evaluations, [query.unitId]);
+      } else {
+        evaluations = await this.filterEvaluationsByManagedUnits(evaluations, [query.unitId]);
+      }
+    }
+    if (query.targetType) {
+      evaluations = evaluations.filter((e) => e.targetType === query.targetType);
+    }
     if (query.ranking) {
       evaluations = evaluations.filter((e) => e.ranking === query.ranking);
     }
@@ -1540,6 +1663,8 @@ export class KpiService {
       throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy phiếu đánh giá cần chấm điểm.");
     }
 
+    await this.ensurePeriodIsOpen(evaluation.periodId);
+
     if (
       (evaluation.status as string) === "FINALIZED" ||
       (evaluation.status as string) === "APPROVED"
@@ -1558,8 +1683,8 @@ export class KpiService {
       );
     }
 
-    // 1. Anti-Self-Approval
-    if (currentUser.employeeId && currentUser.employeeId === evaluation.employeeId) {
+    // 1. Anti-Self-Approval (theo cả employeeId lẫn employeeCode)
+    if (this.isSameEmployee(currentUser, evaluation)) {
       throw new AppError(
         403,
         "FORBIDDEN",
@@ -1598,6 +1723,7 @@ export class KpiService {
       currentUser,
       evaluation.targetType as "LECTURER" | "STAFF" | undefined
     );
+    this.validateTemplateCriteria(template);
     const criteriaMap = new Map((template.criteria || []).map((c) => [c.id, c]));
 
     let totalManagerScore = 0;
@@ -1612,7 +1738,7 @@ export class KpiService {
       if (!crit) {
         throw new AppError(422, "VALIDATION_ERROR", `Tiêu chí (${item.criterionId}) không hợp lệ.`);
       }
-      if (item.managerScore < 0 || item.managerScore > crit.maxScore) {
+      if (!Number.isFinite(item.managerScore) || item.managerScore < 0 || item.managerScore > crit.maxScore) {
         throw new AppError(
           422,
           "VALIDATION_ERROR",
@@ -1620,6 +1746,14 @@ export class KpiService {
         );
       }
       totalManagerScore += item.managerScore;
+    }
+
+    if (totalManagerScore > 100.001) {
+      throw new AppError(
+        422,
+        "VALIDATION_ERROR",
+        `Tổng điểm quản lý chấm (${totalManagerScore}) vượt quá trần 100 điểm.`
+      );
     }
 
     evaluation.totalManagerScore = totalManagerScore;
@@ -1705,6 +1839,8 @@ export class KpiService {
       throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy phiếu đánh giá để bình bầu.");
     }
 
+    await this.ensurePeriodIsOpen(evaluation.periodId);
+
     if (
       (evaluation.status as string) === "FINALIZED" ||
       (evaluation.status as string) === "APPROVED"
@@ -1713,6 +1849,13 @@ export class KpiService {
         409,
         "INVALID_STATE_TRANSITION",
         "Phiếu đánh giá đã chốt kết quả, không thể bỏ phiếu lại."
+      );
+    }
+    if (evaluation.status === "DRAFT") {
+      throw new AppError(
+        409,
+        "INVALID_STATE_TRANSITION",
+        "Không thể bỏ phiếu bình bầu cho phiếu đánh giá đang ở trạng thái DRAFT."
       );
     }
 
@@ -1820,6 +1963,16 @@ export class KpiService {
       throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy phiếu đánh giá cần phê duyệt.");
     }
 
+    await this.ensurePeriodIsOpen(evaluation.periodId);
+
+    if (this.isSameEmployee(currentUser, evaluation)) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        "Quy tắc chống xung đột lợi ích: Thành viên Hội đồng không được tự chốt điểm cho chính mình."
+      );
+    }
+
     if (
       (evaluation.status as string) === "FINALIZED" ||
       (evaluation.status as string) === "APPROVED"
@@ -1838,12 +1991,59 @@ export class KpiService {
       );
     }
 
+    if (!Number.isFinite(input.finalScore) || input.finalScore < 0 || input.finalScore > 100) {
+      throw new AppError(
+        422,
+        "VALIDATION_ERROR",
+        `Tổng điểm chốt (${input.finalScore}) không hợp lệ (0 - 100).`
+      );
+    }
+
     const expectedRanking = this.calculateRanking(input.finalScore);
     if (input.ranking !== expectedRanking) {
       throw new AppError(
         422,
         "VALIDATION_ERROR",
         `Xếp loại (${input.ranking}) không khớp với tổng điểm (${input.finalScore}, xếp loại đúng: ${expectedRanking}).`
+      );
+    }
+
+    if (input.honorTitle === "CHIEN_SI_THI_DUA_CO_SO") {
+      if (input.finalScore < 90) {
+        throw new AppError(
+          422,
+          "VALIDATION_ERROR",
+          "Danh hiệu Chiến sĩ thi đua cơ sở yêu cầu tổng điểm >= 90."
+        );
+      }
+      const allInPeriod = Array.from(this.inMemoryEvaluations.values()).filter(
+        (e) => e.periodId === evaluation.periodId
+      );
+      const relevantFaculty = evaluation.unitName
+        ? allInPeriod.filter((e) => e.unitName === evaluation.unitName)
+        : allInPeriod;
+      const ldttCount = relevantFaculty.filter((e) => {
+        const sc = e.id === evaluation.id
+          ? input.finalScore
+          : (e.totalFinalScore ?? e.totalManagerScore ?? e.totalSelfScore ?? 0);
+        return sc >= 70;
+      }).length;
+      const currentCstcCount = relevantFaculty.filter(
+        (e) => e.id !== evaluation.id && e.honorTitle === "CHIEN_SI_THI_DUA_CO_SO"
+      ).length;
+      const maxAllowedCstc = Math.max(1, Math.floor(ldttCount * 0.15));
+      if (currentCstcCount + 1 > maxAllowedCstc) {
+        throw new AppError(
+          422,
+          "QUOTA_EXCEEDED",
+          `Tỷ lệ Chiến sĩ thi đua cơ sở vượt quá rào chắn 15% (${currentCstcCount + 1}/${ldttCount}).`
+        );
+      }
+    } else if (input.honorTitle === "LAO_DONG_TIEN_TIEN" && input.finalScore < 70) {
+      throw new AppError(
+        422,
+        "VALIDATION_ERROR",
+        "Danh hiệu Lao động tiên tiến yêu cầu tổng điểm >= 70."
       );
     }
 
@@ -1906,13 +2106,17 @@ export class KpiService {
       );
     }
 
+    await this.ensurePeriodIsOpen(periodId);
+
     const periodEvaluations = Array.from(this.inMemoryEvaluations.values()).filter(
       (e) => e.periodId === periodId
     );
     const signerName = input.signerName || currentUser.fullName || "GS.TS. Nguyễn Hiệu Trưởng";
+    const memPeriod = this.inMemoryPeriods.get(periodId);
+    const academicYear = memPeriod?.academicYear || "2025-2026";
 
     // Ký số PKI RSA-2048
-    const canonicalPayload = `KPI_COUNCIL_RESOLUTION##PERIOD:${periodId}##ACADEMIC_YEAR:2025-2026##TOTAL:${periodEvaluations.length}##SIGNER:${signerName}##TIMESTAMP:${new Date().toISOString()}`;
+    const canonicalPayload = `KPI_COUNCIL_RESOLUTION##PERIOD:${periodId}##ACADEMIC_YEAR:${academicYear}##TOTAL:${periodEvaluations.length}##SIGNER:${signerName}##TIMESTAMP:${new Date().toISOString()}`;
     const pkiResult = PkiService.signData(canonicalPayload);
 
     this.inMemoryPeriodSigned.set(periodId, {
@@ -1920,7 +2124,6 @@ export class KpiService {
       signedAt: pkiResult.signedAt,
     });
 
-    const memPeriod = this.inMemoryPeriods.get(periodId);
     if (memPeriod) {
       this.inMemoryPeriods.set(periodId, {
         ...memPeriod,
@@ -1933,7 +2136,7 @@ export class KpiService {
 
     // Chốt kết quả và đồng bộ Payroll (cô lập theo periodId)
     for (const item of periodEvaluations) {
-      const finalScore = item.totalFinalScore ?? item.totalManagerScore ?? item.totalSelfScore ?? 80;
+      const finalScore = item.totalFinalScore ?? item.totalManagerScore ?? item.totalSelfScore ?? 0;
       item.totalFinalScore = finalScore;
       item.status = "FINALIZED";
       item.finalizedAt = pkiResult.signedAt;
@@ -2031,9 +2234,19 @@ export class KpiService {
    */
   public static async exportCouncilReportPdf(
     periodId: string,
-    unitId?: string
+    unitId?: string,
+    currentUser?: AuthUser
   ): Promise<Uint8Array> {
-    const summary = await this.getCouncilSummary(periodId);
+    const summary = await this.getCouncilSummary(periodId, currentUser);
+    if (unitId || (currentUser && !currentUser.roles.some((r) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)))) {
+      const targetUnits = unitId ? [unitId] : (currentUser?.unitsManaged ?? []);
+      if (targetUnits.length > 0) {
+        summary.evaluations = await this.filterEvaluationsByManagedUnits(summary.evaluations ?? [], targetUnits);
+      } else if (currentUser) {
+        summary.evaluations = [];
+      }
+      summary.totalFaculty = summary.evaluations?.length ?? 0;
+    }
     const pdfDoc = await PDFDocument.create();
     pdfDoc.registerFontkit(fontkit);
 
@@ -2048,6 +2261,7 @@ export class KpiService {
       const candidates = [
         "C:/Windows/Fonts/times.ttf",
         "C:/Windows/Fonts/arial.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
       ];
       for (const fontPath of candidates) {

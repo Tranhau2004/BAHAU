@@ -34,6 +34,7 @@ interface WidgetMessage {
   timestamp: string;
   toolTraces?: AgentToolTraceItem[];
   proposedActions?: AgentProposedAction[];
+  excludeFromHistory?: boolean;
 }
 
 function getVnTime(): string {
@@ -107,6 +108,12 @@ function getPathSuggestions(pathname: string): { title: string; prompts: string[
 
 export function FloatingAiWidget() {
   const { user, isAuthenticated } = useAuth();
+  if (!isAuthenticated || !user) return null;
+  return <FloatingAiConversation key={user.id} userId={user.id} />;
+}
+
+function FloatingAiConversation({ userId }: { userId: string }) {
+  const { user } = useAuth();
   const pathname = usePathname();
 
   const [isOpen, setIsOpen] = useState(false);
@@ -146,7 +153,7 @@ export function FloatingAiWidget() {
   const pathSuggestions = useMemo(() => getPathSuggestions(pathname || "/"), [pathname]);
 
   // Only show when authenticated and not on full /ai-assistant page
-  if (!isAuthenticated || pathname === "/ai-assistant") {
+  if (pathname === "/ai-assistant") {
     return null;
   }
 
@@ -164,7 +171,7 @@ export function FloatingAiWidget() {
     };
 
     const historyPayload = messages
-      .filter((m) => m.id !== "welcome-widget")
+      .filter((m) => !m.excludeFromHistory && m.id !== "welcome-widget")
       .slice(-10)
       .map((m) => ({
         role: m.role,
@@ -183,7 +190,7 @@ export function FloatingAiWidget() {
         {
           message: q.slice(0, 2000),
           history: historyPayload,
-          sessionId: `drawer-${user?.id || "user"}`,
+          sessionId: `drawer-${userId}`,
           currentPath: pathname || "/",
         },
         {
@@ -215,6 +222,7 @@ export function FloatingAiWidget() {
         return;
       }
 
+      const refused = result.data.meta?.modelUsed === "bahau-guardrail";
       const botMsg: WidgetMessage = {
         id: `b-${Date.now()}`,
         role: "assistant",
@@ -222,9 +230,15 @@ export function FloatingAiWidget() {
         timestamp: getVnTime(),
         toolTraces: result.data.toolTraces,
         proposedActions: result.data.proposedActions,
+        excludeFromHistory: refused,
       };
 
-      setMessages((prev) => [...prev, botMsg]);
+      setMessages((prev) => [
+        ...prev.map((message) =>
+          refused && message.id === userMsg.id ? { ...message, excludeFromHistory: true } : message
+        ),
+        botMsg,
+      ]);
     } catch (err) {
       setChatError(err instanceof Error ? err.message : "Lỗi kết nối Trợ lý AI.");
     } finally {
@@ -250,7 +264,7 @@ export function FloatingAiWidget() {
         body: JSON.stringify({
           message: "Xác nhận gửi đơn nghỉ phép",
           history: [],
-          sessionId: `drawer-${user?.id || "user"}`,
+          sessionId: `drawer-${userId}`,
           confirmDraft: true,
           draftPayload: payload,
         }),
@@ -324,7 +338,7 @@ export function FloatingAiWidget() {
         body: JSON.stringify({
           message: "Xác nhận gửi đơn giải trình công",
           history: [],
-          sessionId: `drawer-${user?.id || "user"}`,
+          sessionId: `drawer-${userId}`,
           confirmAction: {
             type: "ATTENDANCE_ADJUSTMENT_DRAFT",
             payload,

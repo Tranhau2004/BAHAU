@@ -35,18 +35,9 @@ import {
 import { AuthGuard } from "../../../components/AuthGuard";
 import { AdminAiControlPanel } from "../../../components/admin/AdminAiControlPanel";
 import { Badge, Button, StatusPill, cx } from "../../../components/ui";
+import { getAuthHeaders } from "../../../lib/security";
 
 type TabType = "probes" | "metrics" | "outbox" | "jobs" | "ai";
-
-function getAuthHeaders(withJson = false): HeadersInit {
-  const headers: Record<string, string> = {};
-  if (withJson) headers["Content-Type"] = "application/json";
-  if (typeof window !== "undefined") {
-    const token = localStorage.getItem("bahau_session_id");
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-  }
-  return headers;
-}
 
 async function sysFetchJson(url: string, init: RequestInit = {}) {
   const res = await fetch(url, {

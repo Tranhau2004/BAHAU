@@ -17,14 +17,27 @@ export function createApp(): Express {
   initEventSubscribers();
 
   const app = express();
-  app.set("trust proxy", 1);
+  const trustProxyEnv = process.env["TRUST_PROXY"]?.trim();
+  app.set(
+    "trust proxy",
+    trustProxyEnv === "true"
+      ? true
+      : trustProxyEnv === "false"
+        ? false
+        : trustProxyEnv && /^\d+$/.test(trustProxyEnv)
+          ? Number.parseInt(trustProxyEnv, 10)
+          : trustProxyEnv || "loopback"
+  );
 
   // Security headers
   app.use(helmet());
 
   // CORS whitelist configuration (OWASP Compliant)
   const allowedOrigins = process.env["CORS_ALLOWED_ORIGINS"]
-    ? process.env["CORS_ALLOWED_ORIGINS"].split(",").map((s) => s.trim())
+    ? process.env["CORS_ALLOWED_ORIGINS"]
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0 && s !== "*")
     : [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
@@ -52,12 +65,33 @@ export function createApp(): Express {
         return callback(null, false);
       },
       credentials: true,
+      methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+      allowedHeaders: [
+        "Content-Type",
+        "Authorization",
+        "X-Request-Id",
+        "X-Trace-Id",
+        "X-Correlation-Id",
+        "X-Session-Id",
+        "X-Kiosk-Key",
+        "Idempotency-Key",
+        "X-Test-Rate-Limit",
+      ],
+      exposedHeaders: [
+        "X-Request-Id",
+        "X-Trace-Id",
+        "X-RateLimit-Limit",
+        "X-RateLimit-Remaining",
+        "X-RateLimit-Reset",
+        "Retry-After",
+      ],
+      maxAge: 600,
     })
   );
 
   // Parsers, Tracing & Observability
-  app.use(express.json());
-  app.use(express.urlencoded({ extended: true }));
+  app.use(express.json({ limit: "2mb" }));
+  app.use(express.urlencoded({ extended: true, limit: "2mb" }));
   app.use(cookieParser());
   app.use(requestIdMiddleware);
   app.use(traceIdMiddleware);

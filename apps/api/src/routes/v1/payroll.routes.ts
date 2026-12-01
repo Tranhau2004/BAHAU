@@ -4,6 +4,7 @@ import {
   SubmitPayrollInputSchema,
   ApprovePayrollInputSchema,
   LockPayrollInputSchema,
+  PayPayrollInputSchema,
   PayrollPeriodQuerySchema,
   PayrollTableQuerySchema,
 } from "@bahau/contracts";
@@ -15,6 +16,7 @@ import {
   submitPayrollPeriod,
   approvePayrollPeriod,
   lockPayrollPeriod,
+  payPayrollPeriod,
   exportPayslipPdf,
 } from "../../controllers/payroll.controller.js";
 import { requireAuth, requireRole } from "../../middlewares/auth.middleware.js";
@@ -86,6 +88,14 @@ router.post(
   requireRole(["ROLE_RECTOR", "ROLE_HR_OFFICER"]),
   validateBody(LockPayrollInputSchema),
   asyncHandler(lockPayrollPeriod)
+);
+
+router.post(
+  "/payroll/pay",
+  requireAuth,
+  requireRole(["ROLE_RECTOR", "ROLE_HR_OFFICER"]),
+  validateBody(PayPayrollInputSchema),
+  asyncHandler(payPayrollPeriod)
 );
 
 export default router;

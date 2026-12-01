@@ -26,20 +26,6 @@ export interface FaceMatchResult {
 }
 
 /**
- * Build auth headers for Kiosk API requests (includes Bearer token if present).
- */
-export function getKioskAuthHeaders(extra?: Record<string, string>): Record<string, string> {
-  const headers: Record<string, string> = { ...(extra || {}) }
-  if (typeof window !== 'undefined') {
-    const token = window.localStorage.getItem('bahau_session_id')
-    if (token) {
-      headers.Authorization = `Bearer ${token}`
-    }
-  }
-  return headers
-}
-
-/**
  * Strip Vietnamese diacritics and normalize whitespace for fast accent-insensitive search.
  */
 export function normalizeVnSearch(str: string): string {

@@ -295,6 +295,7 @@ model User {
   uploadedFiles   FileAsset[]
   notifications   Notification[]
 
+  @@index([status])
   @@map("users")
 }
 
@@ -314,6 +315,7 @@ model Session {
 
   @@index([userId])
   @@index([expiresAt])
+  @@index([userId, expiresAt])
   @@map("sessions")
 }
 
@@ -390,6 +392,7 @@ model RoleAssignment {
   @@index([userId])
   @@index([roleId])
   @@index([scopeUnitId])
+  @@index([userId, roleId])
   @@index([validFrom, validTo])
   @@map("role_assignments")
 }
@@ -421,6 +424,7 @@ model OrganizationalUnit {
   @@index([parentId])
   @@index([managerEmployeeId])
   @@index([isActive])
+  @@index([unitType])
   @@map("organizational_units")
 }
 
@@ -500,6 +504,9 @@ model Employee {
   @@index([employmentStatus])
   @@index([fullName])
   @@index([hireDate])
+  @@index([academicTitle])
+  @@index([academicDegree])
+  @@index([createdAt])
   @@map("employees")
 }
 
@@ -520,7 +527,7 @@ model EmploymentAssignment {
   updatedAt      DateTime         @updatedAt @db.Timestamptz
 
   // Relations
-  employee Employee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee Employee           @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   unit     OrganizationalUnit @relation(fields: [unitId], references: [id], onDelete: Restrict)
   position Position           @relation(fields: [positionId], references: [id], onDelete: Restrict)
 
@@ -528,6 +535,8 @@ model EmploymentAssignment {
   @@index([unitId])
   @@index([positionId])
   @@index([assignmentType, status])
+  @@index([employeeId, assignmentType, status])
+  @@index([unitId, status])
   @@index([status, startDate, endDate])
   @@map("employment_assignments")
 }
@@ -551,15 +560,17 @@ model EmploymentContract {
   updatedAt         DateTime       @updatedAt @db.Timestamptz
 
   // Relations
-  employee         Employee             @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee         Employee             @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   parentContract   EmploymentContract?  @relation("ContractRenewal", fields: [parentContractId], references: [id], onDelete: SetNull)
   renewedContracts EmploymentContract[] @relation("ContractRenewal")
   fileAsset        FileAsset?           @relation(fields: [fileAssetId], references: [id], onDelete: SetNull)
 
   @@index([employeeId])
+  @@index([employeeId, status])
   @@index([status, expiryDate])
   @@index([fileAssetId])
   @@index([parentContractId])
+  @@index([createdAt])
   @@map("employment_contracts")
 }
 
@@ -582,7 +593,7 @@ model EmploymentEvent {
   createdAt      DateTime            @default(now()) @db.Timestamptz
 
   // Relations
-  employee     Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee     Employee            @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   fromUnit     OrganizationalUnit? @relation("EventFromUnit", fields: [fromUnitId], references: [id], onDelete: SetNull)
   toUnit       OrganizationalUnit? @relation("EventToUnit", fields: [toUnitId], references: [id], onDelete: SetNull)
   fromPosition Position?           @relation("EventFromPosition", fields: [fromPositionId], references: [id], onDelete: SetNull)
@@ -590,12 +601,15 @@ model EmploymentEvent {
   fileAsset    FileAsset?          @relation(fields: [fileAssetId], references: [id], onDelete: SetNull)
 
   @@index([employeeId])
+  @@index([employeeId, effectiveDate])
+  @@index([eventType])
   @@index([effectiveDate])
   @@index([fromUnitId])
   @@index([toUnitId])
   @@index([fromPositionId])
   @@index([toPositionId])
   @@index([fileAssetId])
+  @@index([createdAt])
   @@map("employment_events")
 }
 
@@ -621,6 +635,7 @@ model FileAsset {
 
   @@index([uploadedByUserId])
   @@index([sha256Checksum])
+  @@index([createdAt])
   @@map("file_assets")
 }
 
@@ -641,7 +656,9 @@ model OutboxEvent {
   processedAt    DateTime?    @db.Timestamptz
 
   @@index([status, createdAt])
+  @@index([eventType, status])
   @@index([aggregateType, aggregateId])
+  @@index([processedAt])
   @@map("outbox_events")
 }
 
@@ -663,6 +680,7 @@ model AuditEvent {
   user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([entityName, entityId])
+  @@index([entityName, createdAt])
   @@index([userId])
   @@index([createdAt])
   @@index([action])
@@ -683,12 +701,14 @@ model WorkflowInstance {
   updatedAt           DateTime       @updatedAt @db.Timestamptz
 
   // Relations
-  requesterEmployee Employee       @relation("RequesterEmployeeWorkflows", fields: [requesterEmployeeId], references: [id], onDelete: Cascade)
+  requesterEmployee Employee       @relation("RequesterEmployeeWorkflows", fields: [requesterEmployeeId], references: [id], onDelete: Restrict)
   steps             WorkflowStep[]
 
-  @@index([module, recordId])
+  @@unique([module, recordId])
   @@index([requesterEmployeeId])
+  @@index([requesterEmployeeId, status])
   @@index([status])
+  @@index([status, createdAt])
   @@map("workflow_instances")
 }
 
@@ -712,8 +732,10 @@ model WorkflowStep {
   instance         WorkflowInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
   approverEmployee Employee?        @relation("ApproverEmployeeSteps", fields: [approverEmployeeId], references: [id], onDelete: SetNull)
 
-  @@index([instanceId, stepIndex])
+  @@unique([instanceId, stepIndex])
   @@index([approverEmployeeId, status])
+  @@index([approverRoleCode, status])
+  @@index([status])
   @@map("workflow_steps")
 }
 
@@ -735,13 +757,16 @@ model LeaveRequest {
   updatedAt            DateTime       @updatedAt @db.Timestamptz
 
   // Relations
-  employee           Employee      @relation("EmployeeLeaveRequests", fields: [employeeId], references: [id], onDelete: Cascade)
+  employee           Employee      @relation("EmployeeLeaveRequests", fields: [employeeId], references: [id], onDelete: Restrict)
   substituteEmployee Employee?     @relation("SubstituteEmployeeLeaveRequests", fields: [substituteEmployeeId], references: [id], onDelete: SetNull)
   ledgerEntries      LeaveLedger[]
 
   @@index([employeeId])
+  @@index([employeeId, status])
+  @@index([substituteEmployeeId])
   @@index([startDate, endDate])
   @@index([status])
+  @@index([createdAt])
   @@map("leave_requests")
 }
 
@@ -749,22 +774,26 @@ model LeaveRequest {
 // 19. Model LeaveLedger: Sổ cái số dư ngày phép bất biến (Double-entry Ledger)
 // -----------------------------------------------------------------------------
 model LeaveLedger {
-  id                     String            @id @default(uuid()) @db.Uuid
-  employeeId             String            @db.Uuid
-  year                   Int
-  action                 LeaveLedgerAction
-  amount                 Decimal           @db.Decimal(4, 1)
-  balanceAfter           Decimal           @db.Decimal(4, 1)
+  id                      String            @id @default(uuid()) @db.Uuid
+  employeeId              String            @db.Uuid
+  year                    Int
+  action                  LeaveLedgerAction
+  amount                  Decimal           @db.Decimal(4, 1)
+  balanceAfter            Decimal           @db.Decimal(4, 1)
   referenceLeaveRequestId String?           @db.Uuid
-  note                   String?           @db.VarChar(255)
-  createdAt              DateTime          @default(now()) @db.Timestamptz
+  note                    String?           @db.VarChar(255)
+  createdAt               DateTime          @default(now()) @db.Timestamptz
 
   // Relations
-  employee     Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  leaveRequest LeaveRequest? @relation(fields: [referenceLeaveRequestId], references: [id], onDelete: SetNull)
+  employee     Employee      @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  leaveRequest LeaveRequest? @relation(fields: [referenceLeaveRequestId], references: [id], onDelete: Restrict)
 
+  @@unique([referenceLeaveRequestId, action])
   @@index([employeeId, year])
+  @@index([employeeId, year, createdAt])
   @@index([referenceLeaveRequestId])
+  @@index([action])
+  @@index([createdAt])
   @@map("leave_ledgers")
 }
 
@@ -779,7 +808,7 @@ model BusinessTripRequest {
   startDate          DateTime       @db.Date
   endDate            DateTime       @db.Date
   totalDays          Decimal        @db.Decimal(4, 1)
-  budgetEstimate     Decimal?       @db.Decimal(12, 2)
+  budgetEstimate     Decimal?       @db.Decimal(15, 2)
   fundingSource      String?        @db.VarChar(100)
   workflowInstanceId String?        @unique @db.Uuid
   status             WorkflowStatus @default(PENDING)
@@ -787,11 +816,13 @@ model BusinessTripRequest {
   updatedAt          DateTime       @updatedAt @db.Timestamptz
 
   // Relations
-  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
 
   @@index([employeeId])
+  @@index([employeeId, status])
   @@index([startDate, endDate])
   @@index([status])
+  @@index([createdAt])
   @@map("business_trip_requests")
 }
 
@@ -818,6 +849,7 @@ model AttendancePeriod {
 
   @@unique([year, month])
   @@index([isLocked])
+  @@index([startDate, endDate])
   @@map("attendance_periods")
 }
 
@@ -840,14 +872,17 @@ model AttendanceRecord {
   updatedAt           DateTime                     @updatedAt @db.Timestamptz
 
   // Relations
-  employee            Employee                     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  period              AttendancePeriod?            @relation(fields: [periodId], references: [id], onDelete: SetNull)
+  employee            Employee                     @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  period              AttendancePeriod?            @relation(fields: [periodId], references: [id], onDelete: Restrict)
   adjustmentRequest   AttendanceAdjustmentRequest? @relation(fields: [adjustmentRequestId], references: [id], onDelete: SetNull)
 
   @@unique([employeeId, workDate])
   @@index([periodId])
+  @@index([employeeId, periodId])
+  @@index([periodId, status])
   @@index([workDate])
   @@index([status])
+  @@index([createdAt])
   @@map("attendance_records")
 }
 
@@ -869,12 +904,15 @@ model AttendanceAdjustmentRequest {
   updatedAt           DateTime          @updatedAt @db.Timestamptz
 
   // Relations
-  employee            Employee          @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee            Employee          @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   attendanceRecord    AttendanceRecord?
 
   @@index([employeeId])
+  @@index([employeeId, workDate])
+  @@index([employeeId, status])
   @@index([workDate])
   @@index([status])
+  @@index([createdAt])
   @@map("attendance_adjustment_requests")
 }
 
@@ -898,11 +936,13 @@ model MonthlyTimesheetSummary {
   updatedAt           DateTime          @updatedAt @db.Timestamptz
 
   // Relations
-  employee            Employee          @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  period              AttendancePeriod  @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  employee            Employee          @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  period              AttendancePeriod  @relation(fields: [periodId], references: [id], onDelete: Restrict)
 
   @@unique([employeeId, periodId])
+  @@index([employeeId])
   @@index([periodId])
+  @@index([periodId, isFinalized])
   @@map("monthly_timesheet_summaries")
 }
 
@@ -926,6 +966,7 @@ model KpiPeriod {
 
   @@index([status])
   @@index([academicYear])
+  @@index([startDate, endDate])
   @@map("kpi_periods")
 }
 
@@ -996,17 +1037,20 @@ model KpiEvaluation {
   updatedAt         DateTime            @updatedAt @db.Timestamptz
 
   // Relations
-  period          KpiPeriod           @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  period          KpiPeriod           @relation(fields: [periodId], references: [id], onDelete: Restrict)
   template        KpiTemplate         @relation(fields: [templateId], references: [id], onDelete: Restrict)
-  employee        Employee            @relation("EmployeeKpiEvaluations", fields: [employeeId], references: [id], onDelete: Cascade)
+  employee        Employee            @relation("EmployeeKpiEvaluations", fields: [employeeId], references: [id], onDelete: Restrict)
   managerEmployee Employee?           @relation("ManagerKpiEvaluations", fields: [managerEmployeeId], references: [id], onDelete: SetNull)
   items           KpiEvaluationItem[]
 
   @@unique([periodId, employeeId])
   @@index([periodId])
+  @@index([periodId, status])
   @@index([employeeId])
+  @@index([managerEmployeeId, status])
   @@index([status])
   @@index([ranking])
+  @@index([createdAt])
   @@map("kpi_evaluations")
 }
 
@@ -1058,13 +1102,17 @@ model Certificate {
   updatedAt         DateTime          @updatedAt @db.Timestamptz
 
   // Relations
-  employee   Employee  @relation("EmployeeCertificates", fields: [employeeId], references: [id], onDelete: Cascade)
+  employee   Employee  @relation("EmployeeCertificates", fields: [employeeId], references: [id], onDelete: Restrict)
   verifiedBy Employee? @relation("VerifierCertificates", fields: [verifiedById], references: [id], onDelete: SetNull)
 
   @@index([employeeId])
+  @@index([employeeId, status])
   @@index([certificateType])
+  @@index([certificateNumber])
   @@index([status])
+  @@index([verifiedById])
   @@index([expiryDate])
+  @@index([createdAt])
   @@map("certificates")
 }
 
@@ -1092,6 +1140,7 @@ model TrainingCourse {
   @@index([category])
   @@index([status])
   @@index([startDate, endDate])
+  @@index([createdAt])
   @@map("training_courses")
 }
 
@@ -1110,12 +1159,14 @@ model TrainingParticipant {
   updatedAt         DateTime          @updatedAt @db.Timestamptz
 
   // Relations
-  course   TrainingCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  employee Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  course   TrainingCourse @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  employee Employee       @relation(fields: [employeeId], references: [id], onDelete: Restrict)
 
   @@unique([courseId, employeeId])
   @@index([courseId])
+  @@index([courseId, status])
   @@index([employeeId])
+  @@index([employeeId, status])
   @@index([status])
   @@map("training_participants")
 }
@@ -1138,6 +1189,7 @@ model Notification {
 
   @@index([userId, isRead])
   @@index([userId, createdAt])
+  @@index([createdAt])
   @@map("notifications")
 }
 
@@ -1158,6 +1210,7 @@ model PolicyKnowledge {
 
   @@index([category])
   @@index([documentNo])
+  @@index([createdAt])
   @@map("policy_knowledge")
 }
 

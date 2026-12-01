@@ -244,20 +244,25 @@ export type CouncilSummaryReportDto = z.infer<typeof CouncilSummaryReportDtoSche
 // INPUT REQUEST SCHEMAS
 // =============================================================================
 
-export const CreateKpiPeriodSchema = z.object({
-  code: z.string().min(3, "Mã kỳ đánh giá tối thiểu 3 ký tự"),
-  name: z.string().min(5, "Tên kỳ đánh giá tối thiểu 5 ký tự"),
-  academicYear: z.string().regex(/^\d{4}-\d{4}$/, "Năm học phải có định dạng YYYY-YYYY (ví dụ: 2025-2026)"),
-  semester: z.string().optional(),
-  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày bắt đầu không đúng định dạng YYYY-MM-DD"),
-  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày kết thúc không đúng định dạng YYYY-MM-DD"),
-});
+export const CreateKpiPeriodSchema = z
+  .object({
+    code: z.string().min(3, "Mã kỳ đánh giá tối thiểu 3 ký tự"),
+    name: z.string().min(5, "Tên kỳ đánh giá tối thiểu 5 ký tự"),
+    academicYear: z.string().regex(/^\d{4}-\d{4}$/, "Năm học phải có định dạng YYYY-YYYY (ví dụ: 2025-2026)"),
+    semester: z.string().optional(),
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày bắt đầu không đúng định dạng YYYY-MM-DD"),
+    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày kết thúc không đúng định dạng YYYY-MM-DD"),
+  })
+  .refine((data) => new Date(data.endDate).getTime() >= new Date(data.startDate).getTime(), {
+    message: "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu",
+    path: ["endDate"],
+  });
 
 export type CreateKpiPeriodInput = z.infer<typeof CreateKpiPeriodSchema>;
 
 export const SubmitSelfEvaluationItemSchema = z.object({
   criterionId: z.string().uuid("Mã tiêu chí không hợp lệ"),
-  selfScore: z.coerce.number().min(0, "Điểm tự chấm không được âm"),
+  selfScore: z.coerce.number().finite("Điểm tự chấm phải là số hợp lệ").min(0, "Điểm tự chấm không được âm"),
   selfNote: z.string().optional().nullable(),
   evidenceUrl: z.string().optional().nullable(),
 });
@@ -271,7 +276,7 @@ export type SubmitSelfEvaluationInput = z.infer<typeof SubmitSelfEvaluationSchem
 
 export const ScoreManagerEvaluationItemSchema = z.object({
   criterionId: z.string().uuid("Mã tiêu chí không hợp lệ"),
-  managerScore: z.coerce.number().min(0, "Điểm quản lý chấm không được âm"),
+  managerScore: z.coerce.number().finite("Điểm quản lý chấm phải là số hợp lệ").min(0, "Điểm quản lý chấm không được âm"),
   managerNote: z.string().optional().nullable(),
 });
 
@@ -282,18 +287,23 @@ export const ScoreManagerEvaluationSchema = z.object({
 
 export type ScoreManagerEvaluationInput = z.infer<typeof ScoreManagerEvaluationSchema>;
 
-export const CouncilVoteInputSchema = z.object({
-  votesYes: z.coerce.number().int().min(0, "Số phiếu tán thành không được âm"),
-  totalVoters: z.coerce.number().int().min(1, "Tổng số thành viên hội đồng tối thiểu là 1"),
-  proposedHonorTitle: AcademicHonorTitleEnum,
-  initiativeSummary: z.string().optional().nullable(),
-  councilMeetingDate: z.string().optional().nullable(),
-});
+export const CouncilVoteInputSchema = z
+  .object({
+    votesYes: z.coerce.number().int().min(0, "Số phiếu tán thành không được âm"),
+    totalVoters: z.coerce.number().int().min(1, "Tổng số thành viên hội đồng tối thiểu là 1"),
+    proposedHonorTitle: AcademicHonorTitleEnum,
+    initiativeSummary: z.string().optional().nullable(),
+    councilMeetingDate: z.string().optional().nullable(),
+  })
+  .refine((data) => data.votesYes <= data.totalVoters, {
+    message: "Số phiếu tán thành không thể vượt quá tổng số phiếu cử tri",
+    path: ["votesYes"],
+  });
 
 export type CouncilVoteInput = z.infer<typeof CouncilVoteInputSchema>;
 
 export const FinalizeCouncilEvaluationSchema = z.object({
-  finalScore: z.coerce.number().min(0).max(100, "Điểm tổng kết cuối cùng phải từ 0 đến 100"),
+  finalScore: z.coerce.number().finite("Điểm tổng kết phải là số hợp lệ").min(0).max(100, "Điểm tổng kết cuối cùng phải từ 0 đến 100"),
   ranking: KpiRankingEnum,
   honorTitle: AcademicHonorTitleEnum.optional().nullable(),
   councilComment: z.string().optional().nullable(),

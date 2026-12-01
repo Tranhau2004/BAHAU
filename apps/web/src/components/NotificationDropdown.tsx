@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, Loader2 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import apiClient from "../services/api-client";
@@ -21,6 +21,8 @@ export function NotificationDropdown() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const markingAllRef = useRef(false);
+  const markingIdsRef = useRef<Set<string>>(new Set());
 
   const loadNotifications = useCallback(async () => {
     if (!isAuthenticated || !user) {
@@ -70,23 +72,33 @@ export function NotificationDropdown() {
   };
 
   const markAllAsRead = async () => {
-    const res = await apiClient.notifications.markAllAsRead();
-    if (res.ok) {
-      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-      setUnreadCount(0);
+    if (markingAllRef.current || unreadCount === 0) return;
+    markingAllRef.current = true;
+    try {
+      const res = await apiClient.notifications.markAllAsRead();
+      if (res.ok) {
+        setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+        setUnreadCount(0);
+      }
+    } finally {
+      markingAllRef.current = false;
     }
   };
 
   const markAsRead = async (id: string) => {
     const target = notifications.find((n) => n.id === id);
-    if (!target || target.isRead) return;
-
-    const res = await apiClient.notifications.markAsRead(id);
-    if (res.ok) {
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
-      );
-      setUnreadCount((prev) => Math.max(0, prev - 1));
+    if (!target || target.isRead || markingIdsRef.current.has(id)) return;
+    markingIdsRef.current.add(id);
+    try {
+      const res = await apiClient.notifications.markAsRead(id);
+      if (res.ok) {
+        setNotifications((prev) =>
+          prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
+        );
+        setUnreadCount((prev) => Math.max(0, prev - 1));
+      }
+    } finally {
+      markingIdsRef.current.delete(id);
     }
   };
 

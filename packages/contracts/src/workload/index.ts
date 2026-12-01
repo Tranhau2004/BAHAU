@@ -59,11 +59,21 @@ export type CreateAssignmentInput = z.infer<typeof CreateAssignmentInputSchema>;
 
 export const ConvertWorkloadInputSchema = z.object({
   workloadType: WorkloadTypeEnum,
-  rawHours: z.number().min(0, "Số giờ phải lớn hơn hoặc bằng 0").max(10000, "Số giờ không hợp lệ"),
-  studentCount: z.number().int().min(0).max(1000).optional().default(30),
+  rawHours: z.number().finite().min(0, "Số giờ phải lớn hơn hoặc bằng 0").max(10000, "Số giờ không hợp lệ"),
+  studentCount: z.number().finite().int().min(0).max(1000).optional().default(30),
 });
 
 export type ConvertWorkloadInput = z.infer<typeof ConvertWorkloadInputSchema>;
+
+export const WorkloadQuerySchema = z.object({
+  academicYear: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{4}$/, "Định dạng năm học phải là YYYY-YYYY (ví dụ: 2025-2026)")
+    .optional(),
+});
+
+export type WorkloadQuery = z.infer<typeof WorkloadQuerySchema>;
 
 // =============================================================================
 // QUOTA & WORKLOAD SCHEMAS

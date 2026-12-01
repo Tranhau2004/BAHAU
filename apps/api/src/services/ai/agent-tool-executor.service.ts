@@ -14,6 +14,7 @@ import { LeaveLedgerService } from "../leave-ledger.service.js";
 import { PayrollService, DEFAULT_FACULTY_MEMBERS } from "../payroll.service.js";
 import { WorkflowService } from "../workflow.service.js";
 import { normalizeVietnamese, searchPoliciesLocalAndDb } from "./agent-fallback.js";
+import { sanitizeLeaveDraftReason } from "./supervisor-guardrail.js";
 import { isHrOrAdminUser } from "./agent-tool-registry.js";
 
 export interface AgentToolExecutionResult {
@@ -418,11 +419,7 @@ export class AgentToolExecutorService {
           endDate = defaultEndDate;
         }
 
-        const rawReason = typeof args["reason"] === "string" ? args["reason"].trim() : "";
-        const reason =
-          rawReason.length >= 5
-            ? rawReason.slice(0, 1000)
-            : "Nghỉ phép thường niên (Tạo qua Trợ lý ảo AI)";
+        const reason = sanitizeLeaveDraftReason(typeof args["reason"] === "string" ? args["reason"] : "");
 
         const payload = {
           leaveType,

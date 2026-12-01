@@ -1,19 +1,24 @@
-import { prisma } from "@bahau/database";
 import {
   AiLeaveDraftPayloadSchema,
   CreateAttendanceAdjustmentSchema,
   type AiChatRequest,
   type AiChatResponse,
+  type AiLeaveDraftPayload,
   type AuthUser,
 } from "@bahau/contracts";
 import { AppError } from "../../middlewares/error.middleware.js";
 import { AttendanceService } from "../attendance.service.js";
 import { LeaveService } from "../leave.service.js";
+import { OutboxService } from "../outbox.service.js";
 import { agentLoopService, AgentLoopService } from "./agent-loop.service.js";
 import { aiLogService, AiLogService } from "./ai-log.service.js";
 import { aiQuotaService, AiQuotaService } from "./ai-quota.service.js";
 import type { AgentStreamEvent } from "./ai-types.js";
-import { buildSmartFollowUps } from "./supervisor-guardrail.js";
+import {
+  buildSmartFollowUps,
+  getChatSafetyRefusal,
+  sanitizeLeaveDraftReason,
+} from "./supervisor-guardrail.js";
 
 const ESCALATION_PATTERNS = [
   "gặp nhân sự",
@@ -40,11 +45,48 @@ function emitDeltaChunks(text: string, onEvent?: (event: AgentStreamEvent) => vo
 }
 
 export class AiOrchestratorService {
+  private readonly inFlightLeaveConfirmations = new Set<string>();
+
   constructor(
     private readonly loopService: Pick<AgentLoopService, "run"> = agentLoopService,
-    private readonly logService: Pick<AiLogService, "recordTurn" | "markEscalated"> = aiLogService,
+    private readonly logService: Pick<AiLogService, "withChatSession" | "recordTurn" | "markEscalated"> = aiLogService,
     private readonly quotaService: Pick<AiQuotaService, "reserve"> = aiQuotaService
   ) {}
+
+  private async submitLeaveDraft(authUser: AuthUser, draft: AiLeaveDraftPayload) {
+    if (this.inFlightLeaveConfirmations.has(authUser.id)) {
+      throw new AppError(
+        409,
+        "CONFLICT",
+        "Đơn nghỉ phép của bạn đang được xử lý, vui lòng không gửi trùng lặp."
+      );
+    }
+
+    this.inFlightLeaveConfirmations.add(authUser.id);
+    try {
+      const leave = await LeaveService.createLeaveRequest(authUser, draft);
+      try {
+        await OutboxService.createOutboxEvent({
+          aggregateType: "LEAVE_REQUEST",
+          aggregateId: leave.id,
+          eventType: "LEAVE_REQUEST_SUBMITTED",
+          payload: {
+            employeeEmail: authUser.email,
+            employeeName: authUser.fullName || authUser.email,
+            reason: leave.reason,
+            days: leave.totalDays,
+          },
+          idempotencyKey: `AI-LEAVE-${leave.id}`,
+          status: "PENDING",
+        });
+      } catch {
+        // Đơn và quy trình phê duyệt đã được lưu.
+      }
+      return leave;
+    } finally {
+      this.inFlightLeaveConfirmations.delete(authUser.id);
+    }
+  }
 
   async handleChat(
     authUser: AuthUser,
@@ -62,14 +104,40 @@ export class AiOrchestratorService {
   ): Promise<AiChatResponse> {
     const startedAt = Date.now();
     const effectiveSessionId = sessionId?.trim() || input.sessionId?.trim() || `user:${authUser.id}`;
+    const emit = (ev: AgentStreamEvent) => onEvent?.(ev);
+    const refusal = getChatSafetyRefusal(input, authUser);
+    if (refusal) {
+      const response: AiChatResponse = {
+        reply: refusal,
+        meta: {
+          modelUsed: "bahau-guardrail",
+          fallbackTier: 0,
+          latencyMs: Math.max(1, Date.now() - startedAt),
+          provider: "LOCAL_ONLY",
+        },
+      };
+      emitDeltaChunks(refusal, emit);
+      emit({ type: "complete", response });
+      return response;
+    }
+
+    return this.logService.withChatSession(effectiveSessionId, authUser.id, () =>
+      this.runChat(authUser, input, effectiveSessionId, startedAt, emit)
+    );
+  }
+
+  private async runChat(
+    authUser: AuthUser,
+    input: AiChatRequest,
+    effectiveSessionId: string,
+    startedAt: number,
+    emit: (event: AgentStreamEvent) => void
+  ): Promise<AiChatResponse> {
     const userMeta = {
       userId: authUser.id,
       userEmail: authUser.email,
       userName: authUser.fullName ?? authUser.email,
     };
-
-    const emit = (ev: AgentStreamEvent) => onEvent?.(ev);
-
     // 1. Xử lý xác nhận gửi đơn nghỉ phép nháp (Human-in-the-Loop)
     if (input.confirmDraft) {
       if (!authUser.employeeId) {
@@ -93,9 +161,13 @@ export class AiOrchestratorService {
         );
       }
 
+      const draft = {
+        ...parsedDraft.data,
+        reason: sanitizeLeaveDraftReason(parsedDraft.data.reason),
+      };
       let createdLeave;
       try {
-        createdLeave = await LeaveService.createLeaveRequest(authUser, parsedDraft.data);
+        createdLeave = await this.submitLeaveDraft(authUser, draft);
       } catch (err) {
         if (err instanceof AppError && err.code === "INSUFFICIENT_LEAVE_BALANCE") {
           const failResp: AiChatResponse = {
@@ -114,33 +186,13 @@ export class AiOrchestratorService {
         throw err;
       }
 
-      try {
-        await prisma.outboxEvent.create({
-          data: {
-            aggregateType: "LEAVE_REQUEST",
-            aggregateId: createdLeave.id,
-            eventType: "LEAVE_REQUEST_SUBMITTED",
-            payload: {
-              employeeEmail: authUser.email,
-              employeeName: authUser.fullName || authUser.email,
-              reason: createdLeave.reason,
-              days: createdLeave.totalDays,
-            },
-            idempotencyKey: `AI-LEAVE-${createdLeave.id}`,
-            status: "PENDING",
-          },
-        });
-      } catch {
-        // Best-effort outbox event
-      }
-
       const summary = `Đơn nghỉ phép (${createdLeave.leaveType}): ${createdLeave.totalDays} ngày từ ${createdLeave.startDate} đến ${createdLeave.endDate}`;
       const response: AiChatResponse = {
-        reply: `🎉 Đơn xin nghỉ phép của Thầy/Cô đã được khởi tạo thành công vào hệ thống với mã số **${createdLeave.id.slice(0, 8)}**.\n\nHệ thống đã tự động gửi sự kiện phê duyệt đến Trưởng đơn vị của Thầy/Cô. Thầy/Cô có thể theo dõi tiến độ duyệt tại phân hệ **Nghỉ phép & Công tác**.`,
+        reply: `🎉 Đơn xin nghỉ phép của Thầy/Cô đã được khởi tạo thành công vào hệ thống với mã số **${createdLeave.id.slice(0, 8)}**.\n\nĐơn đã được đưa vào quy trình phê duyệt. Thầy/Cô có thể theo dõi tiến độ duyệt tại phân hệ **Nghỉ phép & Công tác**.`,
         draftProposal: {
           type: "LEAVE",
           summary,
-          payload: parsedDraft.data,
+          payload: draft,
           status: "SUBMITTED",
           createdRecordId: createdLeave.id,
         },
@@ -150,7 +202,7 @@ export class AiOrchestratorService {
             title: "Đã gửi đơn xin nghỉ phép",
             subtitle: `Mã đơn ${createdLeave.id.slice(0, 8)} — Chờ phê duyệt`,
             summary,
-            payload: parsedDraft.data,
+            payload: draft,
             status: "SUBMITTED",
             createdRecordId: createdLeave.id,
           },

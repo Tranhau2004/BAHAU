@@ -53,6 +53,7 @@ export function Login({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (loading) return
     setError(null)
 
     const trimmedEmail = email.trim()
@@ -63,7 +64,7 @@ export function Login({
 
     setLoading(true)
     try {
-      const result = await login(trimmedEmail, password)
+      const result = await login(trimmedEmail, password, { remember })
       if (!result.ok || !result.user) {
         setError(result.error || 'Email hoặc mật khẩu không chính xác.')
         return

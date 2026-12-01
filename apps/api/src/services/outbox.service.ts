@@ -13,20 +13,73 @@ import {
 import { AppError } from "../middlewares/error.middleware.js";
 
 export class OutboxService {
+  private static readonly MAX_RETRIES = 3;
+  private static readonly MAX_MEMORY_OUTBOX = 1000;
+  private static readonly MAX_NOTIFS_PER_USER = 200;
+  private static readonly MAX_DISPATCHED_KEYS = 5000;
+
   // In-memory persistent cache đảm bảo Zero-Crash Resilience khi DB không kết nối
   private static memoryOutbox = new Map<string, OutboxEventDto>();
   private static memoryNotifications = new Map<string, any[]>();
   private static customDispatchHandlers = new Map<string, Array<(event: any) => Promise<void> | void>>();
   private static retryAfterMap = new Map<string, number>();
   private static processingStartedAt = new Map<string, number>();
+  private static inFlightEventIds = new Set<string>();
+  private static dispatchedNotificationKeys = new Set<string>();
 
   public static getNextRunAt(id: string): string | null {
     const ts = this.retryAfterMap.get(id);
     return ts ? new Date(ts).toISOString() : null;
   }
 
+  private static evictMemoryOutboxIfNeeded(): void {
+    if (this.memoryOutbox.size <= this.MAX_MEMORY_OUTBOX) return;
+    for (const [id, evt] of this.memoryOutbox.entries()) {
+      if (this.memoryOutbox.size <= this.MAX_MEMORY_OUTBOX) break;
+      if ((evt.status === "PROCESSED" || evt.status === "FAILED") && !this.inFlightEventIds.has(id)) {
+        this.memoryOutbox.delete(id);
+        this.retryAfterMap.delete(id);
+        this.processingStartedAt.delete(id);
+      }
+    }
+  }
+
+  private static rememberDispatchedKey(key: string): boolean {
+    if (this.dispatchedNotificationKeys.has(key)) {
+      return false;
+    }
+    this.dispatchedNotificationKeys.add(key);
+    if (this.dispatchedNotificationKeys.size > this.MAX_DISPATCHED_KEYS) {
+      const oldest = this.dispatchedNotificationKeys.values().next().value;
+      if (oldest !== undefined) {
+        this.dispatchedNotificationKeys.delete(oldest);
+      }
+    }
+    return true;
+  }
+
+  private static mapDbOutboxToDto(e: any): OutboxEventDto {
+    return {
+      id: e.id,
+      aggregateType: e.aggregateType,
+      aggregateId: e.aggregateId,
+      eventType: e.eventType,
+      payload: e.payload as any,
+      idempotencyKey: e.idempotencyKey,
+      status: e.status as any,
+      retryCount: e.retryCount,
+      lastError: e.lastError,
+      createdAt: e.createdAt instanceof Date ? e.createdAt.toISOString() : String(e.createdAt),
+      processedAt: e.processedAt
+        ? e.processedAt instanceof Date
+          ? e.processedAt.toISOString()
+          : String(e.processedAt)
+        : null,
+    };
+  }
+
   /**
-   * Tạo một Transactional Outbox Event mới (hỗ trợ cả DB và In-Memory Fallback)
+   * Tạo một Transactional Outbox Event mới (hỗ trợ cả DB và In-Memory Fallback, đảm bảo idempotency)
    */
   public static async createOutboxEvent(input: {
     aggregateType: string;
@@ -36,6 +89,14 @@ export class OutboxService {
     idempotencyKey?: string;
     status?: "PENDING" | "PROCESSING" | "PROCESSED" | "FAILED";
   }): Promise<OutboxEventDto> {
+    if (input.idempotencyKey) {
+      for (const existing of this.memoryOutbox.values()) {
+        if (existing.idempotencyKey === input.idempotencyKey) {
+          return existing;
+        }
+      }
+    }
+
     const id = `outbox-${Date.now().toString(36)}-${crypto.randomBytes(4).toString("hex")}`;
     const idempotencyKey = input.idempotencyKey || `idem-${id}`;
     const status = input.status || "PENDING";
@@ -74,12 +135,26 @@ export class OutboxService {
       });
       dto.id = created.id;
       dto.createdAt = created.createdAt.toISOString();
-    } catch {
+    } catch (err: any) {
+      // Nếu trùng idempotencyKey trong DB (P2002), trả về bản ghi đã tồn tại
+      if (err?.code === "P2002") {
+        try {
+          const existing = await prisma.outboxEvent.findUnique({
+            where: { idempotencyKey: dto.idempotencyKey },
+          });
+          if (existing) {
+            const existingDto = this.mapDbOutboxToDto(existing);
+            this.memoryOutbox.set(existingDto.id, existingDto);
+            return existingDto;
+          }
+        } catch {}
+      }
       // Resilience fallback khi database offline (Zero-Crash Principle)
     }
 
-    // 2. Lưu vào Memory Cache theo id thực tế
+    // 2. Lưu vào Memory Cache theo id thực tế (có giới hạn bộ nhớ)
     this.memoryOutbox.set(dto.id, dto);
+    this.evictMemoryOutboxIfNeeded();
 
     return dto;
   }
@@ -122,6 +197,7 @@ export class OutboxService {
     options?: { respectBackoff?: boolean }
   ): Promise<ProcessOutboxBatchResponse> {
     const startTime = Date.now();
+    const safeLimit = Math.min(100, Math.max(1, Math.floor(limit || 10)));
     const respectBackoff = Boolean(options?.respectBackoff);
     const staleThresholdMs = 5 * 60 * 1000;
     const results: Array<{
@@ -137,31 +213,48 @@ export class OutboxService {
     let pendingEvents: Array<any> = [];
     let isDbAvailable = false;
 
-    // 1. Thử phục hồi PROCESSING bị kẹt & lấy danh sách PENDING từ DB
+    // 1. Thử phục hồi PROCESSING bị kẹt (loại trừ sự kiện đang chạy in-flight) & lấy danh sách PENDING từ DB
     try {
-      const staleBefore = new Date(Date.now() - staleThresholdMs);
+      const nowMs = Date.now();
+      const staleBefore = new Date(nowMs - staleThresholdMs);
+      const activeLocalIds = new Set<string>(this.inFlightEventIds);
+      for (const [id, startedAt] of this.processingStartedAt.entries()) {
+        if (nowMs - startedAt <= staleThresholdMs) {
+          activeLocalIds.add(id);
+        }
+      }
+      const excludedIds = Array.from(activeLocalIds);
+
       await prisma.outboxEvent.updateMany({
         where: {
           status: "PROCESSING",
           createdAt: { lt: staleBefore },
+          ...(excludedIds.length > 0 ? { id: { notIn: excludedIds } } : {}),
         },
         data: { status: "PENDING" },
       });
 
       const fetched = await prisma.outboxEvent.findMany({
-        where: { status: "PENDING" },
+        where: {
+          status: "PENDING",
+          ...(excludedIds.length > 0 ? { id: { notIn: excludedIds } } : {}),
+        },
         orderBy: { createdAt: "asc" },
-        take: respectBackoff ? Math.max(limit * 3, limit) : limit,
+        take: respectBackoff ? Math.min(200, Math.max(safeLimit * 3, safeLimit)) : safeLimit,
       });
       pendingEvents = fetched
-        .filter((e) => !respectBackoff || (this.retryAfterMap.get(e.id) || 0) <= Date.now())
-        .slice(0, limit);
+        .filter(
+          (e) =>
+            !this.inFlightEventIds.has(e.id) &&
+            (!respectBackoff || (this.retryAfterMap.get(e.id) || 0) <= Date.now())
+        )
+        .slice(0, safeLimit);
       isDbAvailable = true;
     } catch {
-      // Phục hồi PROCESSING bị kẹt trong memory
+      // Phục hồi PROCESSING bị kẹt trong memory (không đụng sự kiện đang chạy in-flight)
       const nowMs = Date.now();
       for (const evt of this.memoryOutbox.values()) {
-        if (evt.status === "PROCESSING") {
+        if (evt.status === "PROCESSING" && !this.inFlightEventIds.has(evt.id)) {
           const startedAt = this.processingStartedAt.get(evt.id);
           if (startedAt && nowMs - startedAt > staleThresholdMs) {
             evt.status = "PENDING";
@@ -174,30 +267,43 @@ export class OutboxService {
         .filter(
           (e) =>
             e.status === "PENDING" &&
+            !this.inFlightEventIds.has(e.id) &&
             (!respectBackoff || (this.retryAfterMap.get(e.id) || 0) <= nowMs)
         )
-        .slice(0, limit);
+        .slice(0, safeLimit);
     }
 
     // 2. Claim nguyên tử và dispatch từng sự kiện trong lô
     for (const event of pendingEvents) {
+      if (this.inFlightEventIds.has(event.id)) {
+        continue;
+      }
+      if (respectBackoff && (this.retryAfterMap.get(event.id) || 0) > Date.now()) {
+        continue;
+      }
+
       if (isDbAvailable) {
+        this.inFlightEventIds.add(event.id);
         try {
           const claim = await prisma.outboxEvent.updateMany({
             where: { id: event.id, status: "PENDING" },
             data: { status: "PROCESSING" },
           });
           if (claim.count === 0) {
+            this.inFlightEventIds.delete(event.id);
             continue; // Worker khác đã claim sự kiện này
           }
         } catch {
+          this.inFlightEventIds.delete(event.id);
           continue;
         }
       } else {
         const memCheck = this.memoryOutbox.get(event.id);
-        if (memCheck && memCheck.status !== "PENDING") {
+        if (!memCheck || memCheck.status !== "PENDING") {
           continue;
         }
+        memCheck.status = "PROCESSING";
+        this.inFlightEventIds.add(event.id);
       }
 
       const memEvt = this.memoryOutbox.get(event.id);
@@ -225,6 +331,7 @@ export class OutboxService {
         }
         this.retryAfterMap.delete(event.id);
         this.processingStartedAt.delete(event.id);
+        this.evictMemoryOutboxIfNeeded();
 
         processedCount++;
         results.push({
@@ -235,8 +342,9 @@ export class OutboxService {
         });
       } catch (err: any) {
         const nextRetry = (event.retryCount || 0) + 1;
-        const isPermanentlyFailed = nextRetry >= 3;
+        const isPermanentlyFailed = nextRetry >= this.MAX_RETRIES;
         const newStatus = isPermanentlyFailed ? "FAILED" : "PENDING";
+        const errorMessage = err?.message || "Outbox dispatch error";
         this.processingStartedAt.delete(event.id);
 
         if (!isPermanentlyFailed) {
@@ -253,7 +361,7 @@ export class OutboxService {
               data: {
                 status: newStatus as any,
                 retryCount: nextRetry,
-                lastError: err.message || "Outbox dispatch error",
+                lastError: errorMessage,
               },
             });
           } catch {}
@@ -262,7 +370,7 @@ export class OutboxService {
         if (memEvt) {
           memEvt.status = newStatus;
           memEvt.retryCount = nextRetry;
-          memEvt.lastError = err.message || "Outbox dispatch error";
+          memEvt.lastError = errorMessage;
         }
 
         if (isPermanentlyFailed) {
@@ -274,8 +382,10 @@ export class OutboxService {
           eventType: event.eventType,
           status: newStatus,
           retryCount: nextRetry,
-          error: err.message,
+          error: errorMessage,
         });
+      } finally {
+        this.inFlightEventIds.delete(event.id);
       }
     }
 
@@ -299,16 +409,17 @@ export class OutboxService {
   }): Promise<void> {
     const payload = event.payload || {};
 
-    // 1. Kích hoạt custom handlers nếu có
-    const customHandlers = this.customDispatchHandlers.get(event.eventType) || [];
+    // 1. Kích hoạt custom handlers nếu có (snapshot array tránh mutation khi chạy)
+    const customHandlers = [...(this.customDispatchHandlers.get(event.eventType) || [])];
     for (const h of customHandlers) {
       await h(event);
     }
 
-    // 2. Dispatch theo loại nghiệp vụ
+    // 2. Dispatch theo loại nghiệp vụ (kèm outboxEventId để đảm bảo idempotency khi tạo thông báo)
     switch (event.eventType) {
       case "LEAVE_REQUEST_SUBMITTED": {
         await this.createSystemNotification({
+          outboxEventId: event.id,
           userId: event.aggregateId,
           title: "Đơn xin nghỉ phép mới cần phê duyệt",
           content: `CBGV đã nộp đơn nghỉ phép: ${payload.reason || "Việc cá nhân"}. Vui lòng xem xét phê duyệt.`,
@@ -319,6 +430,7 @@ export class OutboxService {
 
       case "LEAVE_REQUEST_APPROVED": {
         await this.createSystemNotification({
+          outboxEventId: event.id,
           userId: event.aggregateId,
           title: "Đơn xin nghỉ phép đã được phê duyệt",
           content: "Đơn xin nghỉ phép của bạn đã được Lãnh đạo phê duyệt và cập nhật vào sổ cái nghỉ phép.",
@@ -329,6 +441,7 @@ export class OutboxService {
 
       case "CONTRACT_EXPIRING_WARNING": {
         await this.createSystemNotification({
+          outboxEventId: event.id,
           userId: event.aggregateId,
           title: "Thông báo Hợp đồng lao động sắp hết hạn",
           content: `Hợp đồng số ${payload.contractNumber || "HDLD"} của bạn sắp hết hạn. Vui lòng liên hệ Phòng TCHC.`,
@@ -339,6 +452,7 @@ export class OutboxService {
 
       case DOMAIN_EVENTS.TENURE_APPOINTED: {
         await this.createSystemNotification({
+          outboxEventId: event.id,
           userId: payload.employeeId || event.aggregateId,
           title: "Quyết định Bổ nhiệm chức danh GS/PGS",
           content: `Chúc mừng ${payload.fullName} đã được Hiệu trưởng ký Quyết định ${payload.resolutionNumber} bổ nhiệm chức danh ${payload.newAcademicTitle} (Hệ số lương: ${payload.newSalaryCoefficient}).`,
@@ -349,6 +463,7 @@ export class OutboxService {
 
       case DOMAIN_EVENTS.CANDIDATE_APPOINTED: {
         await this.createSystemNotification({
+          outboxEventId: event.id,
           userId: payload.candidateId || event.aggregateId,
           title: "Quyết định Tuyển dụng & Bổ nhiệm tập sự Giảng viên",
           content: `Chào mừng ${payload.fullName} gia nhập Trường ĐH Kiến trúc Đà Nẵng với Mã CBGV: ${payload.appointedEmployeeCode}. Áp dụng chế độ tập sự theo Nghị định 115/2020/NĐ-CP.`,
@@ -359,6 +474,7 @@ export class OutboxService {
 
       case DOMAIN_EVENTS.RD_PROJECT_APPROVED: {
         await this.createSystemNotification({
+          outboxEventId: event.id,
           userId: event.aggregateId,
           title: "Nghiệm thu Đề tài NCKH & Chi trả Nhuận bút",
           content: `Đề tài/Dự án "${payload.title}" đã được nghiệm thu (Quyết định ${payload.resolutionNumber}). Quỹ nhuận bút: ${Number(payload.royaltyFundAmount || 0).toLocaleString("vi-VN")} VNĐ.`,
@@ -369,6 +485,7 @@ export class OutboxService {
 
       case DOMAIN_EVENTS.POSTGRAD_DEGREE_AWARDED: {
         await this.createSystemNotification({
+          outboxEventId: event.id,
           userId: payload.studentId || event.aggregateId,
           title: "Quyết định Công nhận học vị ThS/TS & Chi trả thù lao Hội đồng",
           content: `Chúc mừng ${payload.fullName} đã được công nhận học vị ${payload.degreeLevel} (Quyết định ${payload.resolutionNumber}). Thù lao Hội đồng chấm bảo vệ đã được phê duyệt.`,
@@ -379,6 +496,7 @@ export class OutboxService {
 
       case DOMAIN_EVENTS.KPI_PERIOD_FINALIZED: {
         await this.createSystemNotification({
+          outboxEventId: event.id,
           userId: event.aggregateId,
           title: "Quyết toán KPI & Xếp loại thi đua CBGV",
           content: `Kỳ đánh giá KPI ${payload.periodName || ""} đã được phê duyệt chính thức theo Quyết định ${payload.resolutionNumber}.`,
@@ -394,21 +512,36 @@ export class OutboxService {
   }
 
   /**
-   * Tạo thông báo hệ thống an toàn (DB + In-memory fallback)
+   * Tạo thông báo hệ thống an toàn & idempotent (DB + In-memory fallback)
    */
   private static async createSystemNotification(notif: {
+    outboxEventId?: string;
     userId: string;
     title: string;
     content: string;
     type: string;
   }): Promise<void> {
+    if (notif.outboxEventId) {
+      const dedupKey = `${notif.outboxEventId}:${notif.userId}:${notif.title}`;
+      if (!this.rememberDispatchedKey(dedupKey)) {
+        return; // Idempotent skip: thông báo cho sự kiện này đã được phát trước đó
+      }
+    }
+
     const list = this.memoryNotifications.get(notif.userId) || [];
-    list.push({
-      id: `notif-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-      ...notif,
+    list.unshift({
+      id: `notif-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`,
+      userId: notif.userId,
+      title: notif.title,
+      content: notif.content,
+      type: notif.type,
+      metadata: notif.outboxEventId ? { outboxEventId: notif.outboxEventId } : null,
       isRead: false,
       createdAt: new Date().toISOString(),
     });
+    if (list.length > this.MAX_NOTIFS_PER_USER) {
+      list.length = this.MAX_NOTIFS_PER_USER;
+    }
     this.memoryNotifications.set(notif.userId, list);
 
     try {
@@ -447,6 +580,7 @@ export class OutboxService {
             title: notif.title,
             content: notif.content,
             type: notif.type as any,
+            metadata: notif.outboxEventId ? { outboxEventId: notif.outboxEventId } : undefined,
             isRead: false,
           },
         });
@@ -548,41 +682,63 @@ export class OutboxService {
   }
 
   /**
-   * Kích hoạt retry một sự kiện Outbox (reset status PENDING)
+   * Kích hoạt retry một sự kiện Outbox (chỉ cho phép khi sự kiện đang ở trạng thái FAILED)
    */
   public static async retryOutboxEvent(id: string): Promise<OutboxEventDto> {
-    this.retryAfterMap.delete(id);
-    this.processingStartedAt.delete(id);
-    const mem = this.memoryOutbox.get(id);
-    if (mem) {
-      mem.status = "PENDING";
-      mem.retryCount = 0;
-      mem.lastError = null;
+    if (this.inFlightEventIds.has(id)) {
+      throw new AppError(409, "CONFLICT_STATE", "Sự kiện đang được xử lý, không thể retry đồng thời.");
     }
 
+    let dbChecked = false;
     try {
-      const updated = await prisma.outboxEvent.update({
-        where: { id },
-        data: { status: "PENDING", retryCount: 0, lastError: null },
-      });
-      return {
-        id: updated.id,
-        aggregateType: updated.aggregateType,
-        aggregateId: updated.aggregateId,
-        eventType: updated.eventType,
-        payload: updated.payload as any,
-        idempotencyKey: updated.idempotencyKey,
-        status: updated.status as any,
-        retryCount: updated.retryCount,
-        lastError: updated.lastError,
-        createdAt: updated.createdAt.toISOString(),
-        processedAt: updated.processedAt ? updated.processedAt.toISOString() : null,
-      };
-    } catch {}
+      const existing = await prisma.outboxEvent.findUnique({ where: { id } });
+      dbChecked = true;
+      if (existing) {
+        if (existing.status !== "FAILED") {
+          throw new AppError(
+            409,
+            "INVALID_STATE",
+            `Chỉ có thể retry sự kiện đã FAILED (Trạng thái hiện tại: ${existing.status}).`
+          );
+        }
+        const updated = await prisma.outboxEvent.update({
+          where: { id },
+          data: { status: "PENDING", retryCount: 0, lastError: null },
+        });
+        this.retryAfterMap.delete(id);
+        this.processingStartedAt.delete(id);
+        const dto = this.mapDbOutboxToDto(updated);
+        this.memoryOutbox.set(id, dto);
+        return dto;
+      }
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+    }
 
+    const mem = this.memoryOutbox.get(id);
     if (!mem) {
       throw new AppError(404, "NOT_FOUND", "Không tìm thấy sự kiện Outbox.");
     }
+    if (dbChecked && mem.status !== "FAILED") {
+      throw new AppError(
+        409,
+        "INVALID_STATE",
+        `Chỉ có thể retry sự kiện đã FAILED (Trạng thái hiện tại: ${mem.status}).`
+      );
+    }
+    if (mem.status !== "FAILED") {
+      throw new AppError(
+        409,
+        "INVALID_STATE",
+        `Chỉ có thể retry sự kiện đã FAILED (Trạng thái hiện tại: ${mem.status}).`
+      );
+    }
+
+    this.retryAfterMap.delete(id);
+    this.processingStartedAt.delete(id);
+    mem.status = "PENDING";
+    mem.retryCount = 0;
+    mem.lastError = null;
     return mem;
   }
 
@@ -710,5 +866,7 @@ export class OutboxService {
     this.customDispatchHandlers.clear();
     this.retryAfterMap.clear();
     this.processingStartedAt.clear();
+    this.inFlightEventIds.clear();
+    this.dispatchedNotificationKeys.clear();
   }
 }

@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Banknote,
@@ -26,40 +26,20 @@ import { Badge, Button, Card } from '../../components/ui'
 import { PayslipModal, type PayslipDto } from '../../components/PayslipModal'
 import { useAuth } from '../../context/AuthContext'
 import { AuthGuard } from '../../components/AuthGuard'
+import type { PayrollPeriodSummaryDto } from '@bahau/contracts'
+import { authFetch, getAuthHeaders as getSecurityAuthHeaders } from '../../lib/security'
 
-interface PayrollPeriodSummary {
-  id: string
-  month: number
-  year: number
-  totalEmployees: number
-  totalGrossPayout: number
-  totalNetPayout: number
-  totalInsurancePayout: number
-  totalTaxWithheld: number
-  status: 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'LOCKED'
-  submittedBy?: string | null
-  submittedAt?: string | null
-  approvedBy?: string | null
-  approvedAt?: string | null
-  pkiSignature?: string | null
-}
-
-function getAuthHeaders(withJson = false): HeadersInit {
-  const headers: Record<string, string> = {}
-  if (withJson) headers['Content-Type'] = 'application/json'
-  if (typeof window !== 'undefined') {
-    const token = localStorage.getItem('bahau_session_id')
-    if (token) headers['Authorization'] = `Bearer ${token}`
-  }
-  return headers
+const FINAL_PERIOD_LABELS = {
+  APPROVED: 'Đã Ký số PKI',
+  LOCKED: 'Đã Khóa Sổ',
+  PAID: 'Đã Chi Trả',
 }
 
 async function authFetchJson(url: string, init: RequestInit = {}) {
-  const res = await fetch(url, {
+  const res = await authFetch(url, {
     ...init,
-    credentials: 'include',
     headers: {
-      ...getAuthHeaders(Boolean(init.body)),
+      ...getSecurityAuthHeaders(Boolean(init.body)),
       ...((init.headers as Record<string, string>) || {}),
     },
   })
@@ -123,37 +103,43 @@ export default function PayrollPage() {
   const [selectedUnit, setSelectedUnit] = useState('ALL')
   const [searchQuery, setSearchQuery] = useState('')
 
-  const [period, setPeriod] = useState<PayrollPeriodSummary | null>(null)
+  const [period, setPeriod] = useState<PayrollPeriodSummaryDto | null>(null)
   const [items, setItems] = useState<PayslipDto[]>([])
   const [myPayslip, setMyPayslip] = useState<PayslipDto | null>(null)
 
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState(false)
+  const [downloadingPdf, setDownloadingPdf] = useState(false)
   const [selectedPayslip, setSelectedPayslip] = useState<PayslipDto | null>(null)
   const [showMyModal, setShowMyModal] = useState(false)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const fetchSeqRef = useRef(0)
 
-  const fetchPersonalPayslip = async () => {
+  const fetchPersonalPayslip = useCallback(async () => {
+    const seq = ++fetchSeqRef.current
     setLoading(true)
     setErrorMessage(null)
     try {
       const json = await authFetchJson(
-        `/api/v1/payroll/my-payslip?month=${month}&year=${year}`
+        `/api/v1/payroll/my-payslip?month=${encodeURIComponent(String(month))}&year=${encodeURIComponent(String(year))}`
       )
+      if (seq !== fetchSeqRef.current) return
       if (!json?.data) {
         throw new Error('Không có dữ liệu phiếu lương cho kỳ đã chọn.')
       }
       setMyPayslip(json.data)
     } catch (e: any) {
+      if (seq !== fetchSeqRef.current) return
       setMyPayslip(null)
       setErrorMessage(e?.message || 'Không thể tải phiếu lương cá nhân.')
     } finally {
-      setLoading(false)
+      if (seq === fetchSeqRef.current) setLoading(false)
     }
-  }
+  }, [month, year])
 
-  const fetchPayrollTable = async (recalculate = false) => {
+  const fetchPayrollTable = useCallback(async (recalculate = false) => {
+    const seq = ++fetchSeqRef.current
     setLoading(true)
     setErrorMessage(null)
     try {
@@ -172,16 +158,18 @@ export default function PayrollPage() {
       if (searchQuery.trim()) params.set('search', searchQuery.trim())
 
       const json = await authFetchJson(`/api/v1/payroll/table?${params.toString()}`)
+      if (seq !== fetchSeqRef.current) return
       setPeriod(json?.data?.period ?? null)
       setItems(Array.isArray(json?.data?.items) ? json.data.items : [])
     } catch (e: any) {
+      if (seq !== fetchSeqRef.current) return
       setPeriod(null)
       setItems([])
       setErrorMessage(e?.message || 'Không thể tải bảng lương từ máy chủ.')
     } finally {
-      setLoading(false)
+      if (seq === fetchSeqRef.current) setLoading(false)
     }
-  }
+  }, [month, year, selectedUnit, searchQuery, canManagePayroll])
 
   useEffect(() => {
     if (canManagePayroll) {
@@ -189,7 +177,7 @@ export default function PayrollPage() {
     } else {
       fetchPersonalPayslip()
     }
-  }, [month, year, selectedUnit, role])
+  }, [month, year, selectedUnit, role, canManagePayroll])
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
@@ -259,14 +247,15 @@ export default function PayrollPage() {
   }
 
   const handleDownloadPayslip = async (empId: string, empCode: string) => {
+    if (downloadingPdf) return
+    setDownloadingPdf(true)
     setErrorMessage(null)
     try {
-      const res = await fetch(
-        `/api/v1/payroll/payslip/${encodeURIComponent(empId || 'my')}/pdf?month=${month}&year=${year}`,
+      const res = await authFetch(
+        `/api/v1/payroll/payslip/${encodeURIComponent(empId || 'my')}/pdf?month=${encodeURIComponent(String(month))}&year=${encodeURIComponent(String(year))}`,
         {
           method: 'GET',
-          credentials: 'include',
-          headers: getAuthHeaders(false),
+          headers: getSecurityAuthHeaders(false),
         }
       )
       if (!res.ok) {
@@ -286,6 +275,8 @@ export default function PayrollPage() {
       window.URL.revokeObjectURL(url)
     } catch (e: any) {
       setErrorMessage(e?.message || 'Không thể tải phiếu lương PDF.')
+    } finally {
+      setDownloadingPdf(false)
     }
   }
 
@@ -759,10 +750,10 @@ export default function PayrollPage() {
               </Button>
             )}
 
-            {(period?.status === 'APPROVED' || period?.status === 'LOCKED') && (
+            {(period?.status === 'APPROVED' || period?.status === 'LOCKED' || period?.status === 'PAID') && (
               <div className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-emerald-700 shadow-xs">
                 <CheckCircle2 size={14} />{' '}
-                {period.status === 'LOCKED' ? 'Đã Khóa Sổ' : 'Đã Ký số PKI'}
+                {FINAL_PERIOD_LABELS[period.status]}
               </div>
             )}
           </div>

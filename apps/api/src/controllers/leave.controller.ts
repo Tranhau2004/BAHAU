@@ -16,8 +16,34 @@ export async function createLeaveRequest(req: Request, res: Response): Promise<v
   });
 }
 
+function parsePaginationQuery(req: Request, maxLimit = 100, defaultLimit = 50): { limit: number; page: number } {
+  let limit = defaultLimit;
+  let page = 1;
+
+  const rawLimit = req.query["limit"];
+  if (rawLimit !== undefined && rawLimit !== "") {
+    const num = Number(rawLimit);
+    if (!Number.isInteger(num) || num < 1 || num > maxLimit) {
+      throw new AppError(422, "VALIDATION_FAILED", `Tham số limit phải là số nguyên từ 1 đến ${maxLimit}.`);
+    }
+    limit = num;
+  }
+
+  const rawPage = req.query["page"];
+  if (rawPage !== undefined && rawPage !== "") {
+    const num = Number(rawPage);
+    if (!Number.isInteger(num) || num < 1 || num > 1000) {
+      throw new AppError(422, "VALIDATION_FAILED", "Tham số page phải là số nguyên từ 1 đến 1000.");
+    }
+    page = num;
+  }
+
+  return { limit, page };
+}
+
 export async function getMyLeaveRequests(req: Request, res: Response): Promise<void> {
-  const list = await LeaveService.getMyLeaveRequests(req.user!);
+  const { limit, page } = parsePaginationQuery(req, 100, 50);
+  const list = await LeaveService.getMyLeaveRequests(req.user!, limit, page);
   const requestId = req.id || "00000000-0000-0000-0000-000000000000";
 
   res.status(200).json({
@@ -85,7 +111,8 @@ export async function getMyLeaveLedger(req: Request, res: Response): Promise<voi
     year = parsedYear;
   }
 
-  const ledger = await LeaveService.getMyLeaveLedger(req.user!, year);
+  const { limit, page } = parsePaginationQuery(req, 200, 100);
+  const ledger = await LeaveService.getMyLeaveLedger(req.user!, year, limit, page);
   const requestId = req.id || "00000000-0000-0000-0000-000000000000";
 
   res.status(200).json({
@@ -113,7 +140,8 @@ export async function createTripRequest(req: Request, res: Response): Promise<vo
 }
 
 export async function getMyTripRequests(req: Request, res: Response): Promise<void> {
-  const list = await LeaveService.getMyTripRequests(req.user!);
+  const { limit, page } = parsePaginationQuery(req, 100, 50);
+  const list = await LeaveService.getMyTripRequests(req.user!, limit, page);
   const requestId = req.id || "00000000-0000-0000-0000-000000000000";
 
   res.status(200).json({

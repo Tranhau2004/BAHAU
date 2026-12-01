@@ -6,7 +6,7 @@ import { Contracts } from '../../components/Contracts'
 export default function ContractsPage() {
   return (
     <AuthGuard
-      allowedRoles={['HR_SPECIALIST', 'SYSTEM_ADMIN']}
+      allowedRoles={['LECTURER', 'DEAN', 'HR_SPECIALIST', 'RECTOR', 'SYSTEM_ADMIN']}
       moduleName="Quản lý Hợp đồng lao động"
     >
       <Contracts />

@@ -85,26 +85,45 @@ export type WorkflowInstanceDetailDto = z.infer<typeof WorkflowInstanceDetailDto
 // LEAVE SCHEMAS
 // =============================================================================
 
+const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidCalendarDate(dateStr: string): boolean {
+  if (!DATE_REGEX.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+const CalendarDateSchema = z
+  .string()
+  .regex(DATE_REGEX, "Ngày không đúng định dạng YYYY-MM-DD")
+  .refine(isValidCalendarDate, "Ngày lịch không tồn tại");
+
 const HalfDayCountSchema = z.coerce
   .number()
+  .finite("Số ngày không hợp lệ")
   .min(0.5, "Số ngày phải từ 0.5 ngày trở lên")
   .max(365, "Số ngày không vượt quá 365 ngày")
   .refine(
-    (v) => Math.abs(v * 2 - Math.round(v * 2)) < 1e-9,
+    (v) => Number.isFinite(v) && Math.abs(v * 2 - Math.round(v * 2)) < 1e-9,
     "Số ngày phải là bội số của 0.5 ngày"
   );
 
 export const CreateLeaveRequestSchema = z
   .object({
     leaveType: LeaveTypeEnum,
-    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày bắt đầu không đúng định dạng YYYY-MM-DD"),
-    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày kết thúc không đúng định dạng YYYY-MM-DD"),
+    startDate: CalendarDateSchema,
+    endDate: CalendarDateSchema,
     totalDays: HalfDayCountSchema,
-    reason: z.string().min(5, "Lý do nghỉ phép tối thiểu 5 ký tự"),
+    reason: z.string().trim().min(5, "Lý do nghỉ phép tối thiểu 5 ký tự").max(2000, "Lý do tối đa 2000 ký tự"),
     substituteEmployeeId: z.string().uuid("Người thay thế không hợp lệ").nullable().optional(),
   })
   .refine((data) => data.endDate >= data.startDate, {
     message: "Ngày kết thúc không được nhỏ hơn ngày bắt đầu",
+    path: ["endDate"],
+  })
+  .refine((data) => data.totalDays !== 0.5 || data.startDate === data.endDate, {
+    message: "Nghỉ nửa ngày (0.5 ngày) phải có ngày bắt đầu và ngày kết thúc trong cùng một ngày",
     path: ["endDate"],
   });
 
@@ -165,16 +184,20 @@ export type LeaveLedgerEntryDto = z.infer<typeof LeaveLedgerEntryDtoSchema>;
 
 export const CreateTripRequestSchema = z
   .object({
-    purpose: z.string().min(5, "Mục đích công tác tối thiểu 5 ký tự"),
-    destination: z.string().min(2, "Địa điểm công tác không được để trống"),
-    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày bắt đầu không đúng định dạng YYYY-MM-DD"),
-    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày kết thúc không đúng định dạng YYYY-MM-DD"),
+    purpose: z.string().trim().min(5, "Mục đích công tác tối thiểu 5 ký tự").max(2000, "Mục đích tối đa 2000 ký tự"),
+    destination: z.string().trim().min(2, "Địa điểm công tác không được để trống").max(255, "Địa điểm tối đa 255 ký tự"),
+    startDate: CalendarDateSchema,
+    endDate: CalendarDateSchema,
     totalDays: HalfDayCountSchema,
-    budgetEstimate: z.coerce.number().nonnegative().optional(),
-    fundingSource: z.string().optional(),
+    budgetEstimate: z.coerce.number().finite("Kinh phí dự kiến không hợp lệ").nonnegative().max(10_000_000_000).optional(),
+    fundingSource: z.string().trim().max(100, "Nguồn kinh phí tối đa 100 ký tự").optional(),
   })
   .refine((data) => data.endDate >= data.startDate, {
     message: "Ngày kết thúc không được nhỏ hơn ngày bắt đầu",
+    path: ["endDate"],
+  })
+  .refine((data) => data.totalDays !== 0.5 || data.startDate === data.endDate, {
+    message: "Công tác nửa ngày (0.5 ngày) phải có ngày bắt đầu và ngày kết thúc trong cùng một ngày",
     path: ["endDate"],
   });
 

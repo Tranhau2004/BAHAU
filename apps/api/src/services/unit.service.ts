@@ -1,6 +1,7 @@
 import { prisma } from "@bahau/database";
 import { AppError } from "../middlewares/error.middleware.js";
 import type {
+  AuthUser,
   OrganizationalUnitDto,
   CreateUnitInput,
   UpdateUnitInput,
@@ -42,12 +43,24 @@ export class UnitService {
     }
 
     const roots: OrganizationalUnitDto[] = [];
+    const parentLookup = new Map<string, string | null>(units.map((u) => [u.id, u.parentId]));
+
+    const wouldCreateCycle = (childId: string, parentId: string): boolean => {
+      const visited = new Set<string>([childId]);
+      let cursor: string | null | undefined = parentId;
+      while (cursor) {
+        if (visited.has(cursor)) return true;
+        visited.add(cursor);
+        cursor = parentLookup.get(cursor) ?? null;
+      }
+      return false;
+    };
 
     for (const u of units) {
       const node = unitMap.get(u.id)!;
       if (u.parentId) {
-        // Chỉ gắn vào cây khi đơn vị cha cũng đang active; không đẩy con của đơn vị đã ngừng hoạt động lên roots
-        if (unitMap.has(u.parentId)) {
+        // Chỉ gắn vào cây khi đơn vị cha cũng đang active và không có vòng lặp
+        if (unitMap.has(u.parentId) && !wouldCreateCycle(u.id, u.parentId)) {
           unitMap.get(u.parentId)!.children!.push(node);
         }
       } else {
@@ -77,22 +90,38 @@ export class UnitService {
   }
 
   /**
-   * Lấy toàn bộ ID của đơn vị và các đơn vị trực thuộc (Descendant Unit IDs)
+   * Lấy toàn bộ ID của nhiều đơn vị gốc và các đơn vị trực thuộc trong 1 truy vấn duy nhất (O(N) BFS, tránh N+1)
    */
-  public static async getDescendantUnitIds(rootUnitId: string): Promise<string[]> {
+  public static async getDescendantUnitIdsForMany(rootUnitIds: string[]): Promise<string[]> {
+    const uniqueRoots = Array.from(new Set(rootUnitIds.filter(Boolean)));
+    if (uniqueRoots.length === 0) return [];
+
     const allUnits = await prisma.organizationalUnit.findMany({
       select: { id: true, parentId: true },
     });
 
-    const result = new Set<string>([rootUnitId]);
-    let added = true;
+    const childrenMap = new Map<string, string[]>();
+    for (const u of allUnits) {
+      if (u.parentId) {
+        let list = childrenMap.get(u.parentId);
+        if (!list) {
+          list = [];
+          childrenMap.set(u.parentId, list);
+        }
+        list.push(u.id);
+      }
+    }
 
-    while (added) {
-      added = false;
-      for (const u of allUnits) {
-        if (u.parentId && result.has(u.parentId) && !result.has(u.id)) {
-          result.add(u.id);
-          added = true;
+    const result = new Set<string>(uniqueRoots);
+    const queue = [...uniqueRoots];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      const children = childrenMap.get(current);
+      if (!children) continue;
+      for (const childId of children) {
+        if (!result.has(childId)) {
+          result.add(childId);
+          queue.push(childId);
         }
       }
     }
@@ -100,8 +129,15 @@ export class UnitService {
     return Array.from(result);
   }
 
-  private static async validateActiveParent(parentId: string): Promise<void> {
-    const parent = await prisma.organizationalUnit.findUnique({
+  /**
+   * Lấy toàn bộ ID của đơn vị và các đơn vị trực thuộc (Descendant Unit IDs)
+   */
+  public static async getDescendantUnitIds(rootUnitId: string): Promise<string[]> {
+    return this.getDescendantUnitIdsForMany([rootUnitId]);
+  }
+
+  private static async validateActiveParent(parentId: string, db: any = prisma): Promise<void> {
+    const parent = await db.organizationalUnit.findUnique({
       where: { id: parentId },
     });
     if (!parent) {
@@ -199,7 +235,10 @@ export class UnitService {
   /**
    * Tạo đơn vị mới
    */
-  public static async createUnit(input: CreateUnitInput): Promise<OrganizationalUnitDto> {
+  public static async createUnit(
+    input: CreateUnitInput,
+    currentUser?: AuthUser
+  ): Promise<OrganizationalUnitDto> {
     const normalizedCode = input.code.trim().toUpperCase();
     const existing = await prisma.organizationalUnit.findUnique({
       where: { code: normalizedCode },
@@ -238,6 +277,24 @@ export class UnitService {
         await this.syncUnitManagerHeadFlag(tx, unit.id, unit.managerEmployeeId);
       }
 
+      await tx.auditEvent.create({
+        data: {
+          userId: currentUser?.id ?? null,
+          action: "UNIT_CREATED",
+          entityName: "OrganizationalUnit",
+          entityId: unit.id,
+          diffData: {
+            after: {
+              code: unit.code,
+              name: unit.name,
+              unitType: unit.unitType,
+              parentId: unit.parentId,
+              managerEmployeeId: unit.managerEmployeeId,
+            },
+          },
+        },
+      });
+
       return unit;
     });
 
@@ -255,70 +312,79 @@ export class UnitService {
   }
 
   /**
-   * Cập nhật thông tin đơn vị (ngăn vòng lặp cây & đồng bộ trưởng đơn vị)
+   * Cập nhật thông tin đơn vị (khóa hàng chống race condition tạo vòng lặp cây & đồng bộ trưởng đơn vị)
    */
   public static async updateUnit(
     id: string,
-    input: UpdateUnitInput
+    input: UpdateUnitInput,
+    currentUser?: AuthUser
   ): Promise<OrganizationalUnitDto> {
-    const existing = await prisma.organizationalUnit.findUnique({
-      where: { id },
-    });
-
-    if (!existing) {
-      throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy đơn vị yêu cầu.");
-    }
-
-    let nextCode = existing.code;
-    if (input.code !== undefined) {
-      nextCode = input.code.trim().toUpperCase();
-      if (nextCode !== existing.code) {
-        const duplicate = await prisma.organizationalUnit.findUnique({
-          where: { code: nextCode },
-        });
-        if (duplicate) {
-          throw new AppError(409, "CONFLICT_STATE", `Mã đơn vị '${nextCode}' đã tồn tại.`);
-        }
-      }
-    }
-
-    if (input.parentId !== undefined && input.parentId !== null) {
-      if (input.parentId === id) {
-        throw new AppError(
-          422,
-          "VALIDATION_FAILED",
-          "Đơn vị không thể tự chọn chính mình làm đơn vị cha."
-        );
-      }
-
-      await this.validateActiveParent(input.parentId);
-
-      // Ngăn vòng lặp cây tổ chức: kiểm tra parentId mới không nằm trong nhánh con cháu của id
-      const allUnits = await prisma.organizationalUnit.findMany({
-        select: { id: true, parentId: true },
-      });
-      const parentLookup = new Map(allUnits.map((u) => [u.id, u.parentId]));
-      const visited = new Set<string>();
-      let cursor: string | null | undefined = input.parentId;
-      while (cursor) {
-        if (cursor === id) {
-          throw new AppError(
-            422,
-            "VALIDATION_FAILED",
-            "Không thể chọn đơn vị trực thuộc làm đơn vị cha (tạo vòng lặp cây tổ chức)."
-          );
-        }
-        if (visited.has(cursor)) break;
-        visited.add(cursor);
-        cursor = parentLookup.get(cursor) ?? null;
-      }
-    }
-
     if (input.managerEmployeeId !== undefined && input.managerEmployeeId !== null) {
       await this.validateActiveManager(input.managerEmployeeId);
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      // Khóa bảng đơn vị trong transaction để ngăn race condition tạo vòng lặp parentId đồng thời
+      await tx.$executeRaw`SELECT id FROM organizational_units FOR UPDATE`;
+
+      const existing = await tx.organizationalUnit.findUnique({
+        where: { id },
+      });
+
+      if (!existing) {
+        throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy đơn vị yêu cầu.");
+      }
+
+      let nextCode = existing.code;
+      if (input.code !== undefined) {
+        nextCode = input.code.trim().toUpperCase();
+        if (nextCode !== existing.code) {
+          const duplicate = await tx.organizationalUnit.findUnique({
+            where: { code: nextCode },
+          });
+          if (duplicate) {
+            throw new AppError(409, "CONFLICT_STATE", `Mã đơn vị '${nextCode}' đã tồn tại.`);
+          }
+        }
+      }
+
+      const nextParentId = input.parentId !== undefined ? input.parentId : existing.parentId;
+      const nextIsActive = input.isActive !== undefined ? input.isActive : existing.isActive;
+
+      if (input.parentId !== undefined && input.parentId !== null) {
+        if (input.parentId === id) {
+          throw new AppError(
+            422,
+            "VALIDATION_FAILED",
+            "Đơn vị không thể tự chọn chính mình làm đơn vị cha."
+          );
+        }
+
+        await this.validateActiveParent(input.parentId, tx);
+
+        // Ngăn vòng lặp cây tổ chức: kiểm tra parentId mới không nằm trong nhánh con cháu của id
+        const allUnits = await tx.organizationalUnit.findMany({
+          select: { id: true, parentId: true },
+        });
+        const parentLookup = new Map(allUnits.map((u) => [u.id, u.parentId]));
+        const visited = new Set<string>();
+        let cursor: string | null | undefined = input.parentId;
+        while (cursor) {
+          if (cursor === id) {
+            throw new AppError(
+              422,
+              "VALIDATION_FAILED",
+              "Không thể chọn đơn vị trực thuộc làm đơn vị cha (tạo vòng lặp cây tổ chức)."
+            );
+          }
+          if (visited.has(cursor)) break;
+          visited.add(cursor);
+          cursor = parentLookup.get(cursor) ?? null;
+        }
+      } else if (nextIsActive && !existing.isActive && nextParentId) {
+        await this.validateActiveParent(nextParentId, tx);
+      }
+
       if (input.isActive === false && existing.isActive) {
         await this.assertCanDeactivateUnit(tx, id);
       }
@@ -346,6 +412,31 @@ export class UnitService {
         await this.syncUnitManagerHeadFlag(tx, id, input.managerEmployeeId ?? null);
       }
 
+      await tx.auditEvent.create({
+        data: {
+          userId: currentUser?.id ?? null,
+          action: "UNIT_UPDATED",
+          entityName: "OrganizationalUnit",
+          entityId: id,
+          diffData: {
+            before: {
+              code: existing.code,
+              name: existing.name,
+              parentId: existing.parentId,
+              managerEmployeeId: existing.managerEmployeeId,
+              isActive: existing.isActive,
+            },
+            after: {
+              code: unit.code,
+              name: unit.name,
+              parentId: unit.parentId,
+              managerEmployeeId: unit.managerEmployeeId,
+              isActive: unit.isActive,
+            },
+          },
+        },
+      });
+
       return unit;
     });
 
@@ -365,7 +456,10 @@ export class UnitService {
   /**
    * Ngừng hoạt động (soft deactivate) một đơn vị nếu không còn nhân sự và đơn vị con hoạt động
    */
-  public static async deleteUnit(id: string): Promise<OrganizationalUnitDto> {
+  public static async deleteUnit(
+    id: string,
+    currentUser?: AuthUser
+  ): Promise<OrganizationalUnitDto> {
     const existing = await prisma.organizationalUnit.findUnique({
       where: { id },
     });
@@ -391,6 +485,20 @@ export class UnitService {
       });
 
       await this.syncUnitManagerHeadFlag(tx, id, null);
+
+      await tx.auditEvent.create({
+        data: {
+          userId: currentUser?.id ?? null,
+          action: "UNIT_DEACTIVATED",
+          entityName: "OrganizationalUnit",
+          entityId: id,
+          diffData: {
+            before: { isActive: existing.isActive, managerEmployeeId: existing.managerEmployeeId },
+            after: { isActive: false, managerEmployeeId: null },
+          },
+        },
+      });
+
       return unit;
     });
 

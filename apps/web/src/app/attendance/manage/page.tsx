@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Lock, Unlock, Upload, X, CheckCircle2, AlertTriangle } from "lucide-react";
 import { AuthGuard } from "../../../components/AuthGuard";
 import { useAuth } from "../../../context/AuthContext";
+import { getAuthHeaders } from "../../../lib/security";
 
 interface MonthlySummaryItem {
   id: string;
@@ -41,16 +42,6 @@ function getVnMonthYear(): { month: number; year: number } {
   }).format(new Date());
   const [y, m] = vnStr.split("-").map(Number);
   return { month: m, year: y };
-}
-
-function getAuthHeaders(includeJson = false): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (includeJson) headers["Content-Type"] = "application/json";
-  if (typeof window !== "undefined") {
-    const token = window.localStorage.getItem("bahau_session_id");
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-  }
-  return headers;
 }
 
 export default function AttendanceManagePage() {

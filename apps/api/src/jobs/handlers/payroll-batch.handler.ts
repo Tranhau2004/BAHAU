@@ -3,6 +3,8 @@ import type { JobHandlerFn } from "../worker-queue.js";
 
 export interface PayrollBatchPayload {
   period?: string; // YYYY-MM
+  month?: number;
+  year?: number;
   departmentId?: string;
   applyOverloadBonus?: boolean;
 }
@@ -22,10 +24,13 @@ export const payrollBatchHandler: JobHandlerFn<PayrollBatchPayload, PayrollBatch
   payload,
   updateProgress
 ) => {
-  const period = payload?.period || new Date().toISOString().slice(0, 7);
-  const [yearStr, monthStr] = period.split("-");
-  const year = Number(yearStr) || new Date().getFullYear();
-  const month = Number(monthStr) || new Date().getMonth() + 1;
+  const now = new Date();
+  const [parsedYearStr, parsedMonthStr] = (payload?.period || "").split("-");
+  const rawYear = Number(payload?.year ?? parsedYearStr) || now.getFullYear();
+  const rawMonth = Number(payload?.month ?? parsedMonthStr) || now.getMonth() + 1;
+  const year = Math.min(2100, Math.max(2000, Math.floor(rawYear)));
+  const month = Math.min(12, Math.max(1, Math.floor(rawMonth)));
+  const period = payload?.period || `${year}-${String(month).padStart(2, "0")}`;
 
   await updateProgress(10, `Bắt đầu tính toán bảng lương kỳ ${period}...`);
   await updateProgress(30, "Đang trích xuất dữ liệu định mức giờ giảng, chấm công và thâm niên nghề...");

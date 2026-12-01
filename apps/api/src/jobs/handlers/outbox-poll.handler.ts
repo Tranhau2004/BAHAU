@@ -15,10 +15,10 @@ export const outboxPollHandler: JobHandlerFn<OutboxPollPayload, OutboxPollResult
   payload,
   updateProgress
 ) => {
-  const limit = payload?.batchLimit || 50;
+  const limit = Math.min(100, Math.max(1, Math.floor(payload?.batchLimit || 50)));
   await updateProgress(20, "Đang truy vấn sự kiện Outbox đang chờ xử lý...");
 
-  const batchResult = await OutboxService.processBatch(limit);
+  const batchResult = await OutboxService.processBatch(limit, { respectBackoff: true });
   const processedCount = batchResult.processedCount;
   await updateProgress(80, `Đã xử lý ${processedCount} sự kiện Outbox thành công`);
 

@@ -16,9 +16,9 @@ import {
   averageDescriptors,
   captureVideoSnapshot,
   getDefaultEmployeePin,
-  getKioskAuthHeaders,
   playKioskChime,
 } from './kiosk-biometrics'
+import { getAuthHeaders } from '../../lib/security'
 
 export interface KioskEnrollEmployee {
   id: string
@@ -262,7 +262,7 @@ export default function KioskEnrollModal({
       const res = await fetch('/api/v1/attendance/kiosk-enroll', {
         method: 'POST',
         credentials: 'include',
-        headers: getKioskAuthHeaders({ 'Content-Type': 'application/json' }),
+        headers: getAuthHeaders(true),
         body: JSON.stringify({
           employeeId: employee.id,
           employeeCode: employee.employeeCode,

@@ -279,6 +279,9 @@ export function getMockPayrollData(
   unitName?: string,
   searchQuery?: string
 ) {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Mock payroll data is disabled in production builds.')
+  }
   let items = RAW_FACULTY_LIST.map((m) => computeMockMember(m, month, year))
 
   if (unitName && unitName !== 'ALL') {

@@ -1,6 +1,7 @@
 import { prisma, Prisma } from "@bahau/database";
 import { AppError } from "../middlewares/error.middleware.js";
 import { LeaveLedgerService } from "./leave-ledger.service.js";
+import { UnitService } from "./unit.service.js";
 import { WorkflowService } from "./workflow.service.js";
 import type {
   AuthUser,
@@ -15,6 +16,9 @@ import type {
 } from "@bahau/contracts";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Các ngày lễ cố định theo Bộ luật Lao động Việt Nam (MM-DD)
+const FIXED_VN_HOLIDAYS = new Set(["01-01", "04-30", "05-01", "09-02"]);
 
 function isDbConnectionError(err: any): boolean {
   return Boolean(
@@ -53,12 +57,23 @@ function parseCalendarDate(dateStr: string): Date {
   return date;
 }
 
-function validateDaysAgainstRange(startDate: Date, endDate: Date, totalDays: number): void {
+function formatMonthDayUtc(date: Date): string {
+  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(date.getUTCDate()).padStart(2, "0");
+  return `${m}-${d}`;
+}
+
+function validateBaseDays(startDate: Date, endDate: Date, totalDays: number): number {
   if (endDate < startDate) {
     throw new AppError(422, "INVALID_DATE_RANGE", "Ngày kết thúc không được nhỏ hơn ngày bắt đầu.");
   }
-  if (!Number.isFinite(totalDays) || totalDays < 0.5 || Math.abs(totalDays * 2 - Math.round(totalDays * 2)) >= 1e-9) {
-    throw new AppError(422, "VALIDATION_FAILED", "Số ngày đăng ký phải từ 0.5 ngày và là bội số của 0.5.");
+  if (
+    !Number.isFinite(totalDays) ||
+    totalDays < 0.5 ||
+    totalDays > 365 ||
+    Math.abs(totalDays * 2 - Math.round(totalDays * 2)) >= 1e-9
+  ) {
+    throw new AppError(422, "VALIDATION_FAILED", "Số ngày đăng ký phải từ 0.5 đến 365 và là bội số của 0.5.");
   }
   const calendarDays = Math.floor((endDate.getTime() - startDate.getTime()) / (24 * 60 * 60 * 1000)) + 1;
   if (totalDays > calendarDays) {
@@ -68,11 +83,90 @@ function validateDaysAgainstRange(startDate: Date, endDate: Date, totalDays: num
       `Số ngày đăng ký (${totalDays}) không được vượt quá số ngày lịch trong khoảng đã chọn (${calendarDays} ngày).`
     );
   }
+  if (totalDays === 0.5 && calendarDays !== 1) {
+    throw new AppError(
+      422,
+      "INVALID_TOTAL_DAYS",
+      "Nghỉ/công tác nửa ngày (0.5 ngày) phải có ngày bắt đầu và ngày kết thúc trong cùng một ngày."
+    );
+  }
+  return calendarDays;
+}
+
+async function validateLeaveDaysAgainstWorkingCalendar(
+  tx: Prisma.TransactionClient,
+  employeeId: string,
+  leaveType: string,
+  startDate: Date,
+  endDate: Date,
+  totalDays: number
+): Promise<void> {
+  validateBaseDays(startDate, endDate, totalDays);
+
+  // Nghỉ thai sản theo luật BHXH tính theo ngày lịch; các loại phép còn lại tính theo ngày làm việc
+  if (leaveType === "MATERNITY") {
+    return;
+  }
+
+  const holidayRecords = await tx.attendanceRecord.findMany({
+    where: {
+      employeeId,
+      status: "HOLIDAY",
+      workDate: { gte: startDate, lte: endDate },
+    },
+    select: { workDate: true },
+  });
+
+  const holidayDates = new Set(holidayRecords.map((r) => r.workDate.toISOString().split("T")[0]));
+
+  let workingDays = 0;
+  const cursor = new Date(startDate.getTime());
+  while (cursor <= endDate) {
+    const dow = cursor.getUTCDay();
+    const iso = cursor.toISOString().split("T")[0];
+    const mmdd = formatMonthDayUtc(cursor);
+    const isWeekend = dow === 0 || dow === 6;
+    const isHoliday = FIXED_VN_HOLIDAYS.has(mmdd) || holidayDates.has(iso);
+    if (!isWeekend && !isHoliday) {
+      workingDays++;
+    }
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+
+  if (workingDays === 0) {
+    throw new AppError(
+      422,
+      "INVALID_DATE_RANGE",
+      "Khoảng thời gian chọn chỉ bao gồm ngày cuối tuần hoặc ngày lễ theo quy định, không thể tạo đơn nghỉ phép."
+    );
+  }
+
+  if (totalDays > workingDays) {
+    throw new AppError(
+      422,
+      "INVALID_TOTAL_DAYS",
+      `Số ngày nghỉ (${totalDays}) không được vượt quá số ngày làm việc thực tế trong khoảng đã chọn (${workingDays} ngày).`
+    );
+  }
+
+  if (totalDays < Math.max(0.5, workingDays - 1)) {
+    throw new AppError(
+      422,
+      "INVALID_TOTAL_DAYS",
+      `Số ngày nghỉ (${totalDays}) không khớp với số ngày làm việc trong khoảng thời gian đã chọn (${workingDays} ngày).`
+    );
+  }
 }
 
 async function lockEmployeeInTx(tx: Prisma.TransactionClient, employeeId: string): Promise<void> {
   if (UUID_REGEX.test(employeeId) && typeof (tx as any).$executeRaw === "function") {
     await tx.$executeRaw`SELECT id FROM employees WHERE id = ${employeeId}::uuid FOR UPDATE`;
+  }
+}
+
+async function lockWorkflowInstanceInTx(tx: Prisma.TransactionClient, instanceId: string): Promise<void> {
+  if (UUID_REGEX.test(instanceId) && typeof (tx as any).$executeRaw === "function") {
+    await tx.$executeRaw`SELECT id FROM workflow_instances WHERE id = ${instanceId}::uuid FOR UPDATE`;
   }
 }
 
@@ -112,6 +206,34 @@ async function assertNoOverlappingRequests(
   }
 }
 
+async function isUnitHeadManagingEmployee(
+  currentUser: AuthUser,
+  targetEmployeeId: string
+): Promise<boolean> {
+  if (!currentUser.roles.includes("ROLE_UNIT_HEAD") || !currentUser.unitsManaged?.length) {
+    return false;
+  }
+
+  const [unitTrees, assignments] = await Promise.all([
+    Promise.all(Array.from(new Set(currentUser.unitsManaged)).map((uid) => UnitService.getDescendantUnitIds(uid))),
+    prisma.employmentAssignment.findMany({
+      where: {
+        employeeId: targetEmployeeId,
+        assignmentType: { in: ["PRIMARY", "CONCURRENT"] },
+        status: "ACTIVE",
+      },
+      select: { unitId: true },
+    }),
+  ]);
+
+  const managedSet = new Set<string>();
+  for (const tree of unitTrees) {
+    for (const id of tree) managedSet.add(id);
+  }
+
+  return assignments.some((a) => managedSet.has(a.unitId));
+}
+
 export class LeaveService {
   /**
    * Tạo đơn xin nghỉ phép mới kèm tạm giữ phép trên Sổ cái và kích hoạt Workflow
@@ -132,7 +254,7 @@ export class LeaveService {
 
     const startDate = parseCalendarDate(input.startDate);
     const endDate = parseCalendarDate(input.endDate);
-    validateDaysAgainstRange(startDate, endDate, input.totalDays);
+    validateBaseDays(startDate, endDate, input.totalDays);
 
     const targetYear = getVnYearFromDate(startDate);
 
@@ -140,20 +262,41 @@ export class LeaveService {
       return await prisma.$transaction(async (tx) => {
         await lockEmployeeInTx(tx, employeeId);
 
+        const applicant = await tx.employee.findUnique({
+          where: { id: employeeId },
+          select: { id: true, employmentStatus: true },
+        });
+        if (!applicant || ["RESIGNED", "RETIRED"].includes(applicant.employmentStatus)) {
+          throw new AppError(403, "FORBIDDEN", "Hồ sơ nhân sự không ở trạng thái đang công tác.");
+        }
+
         if (input.substituteEmployeeId) {
           const substitute = await tx.employee.findUnique({
             where: { id: input.substituteEmployeeId },
-            select: { id: true },
+            select: { id: true, employmentStatus: true },
           });
           if (!substitute) {
             throw new AppError(422, "INVALID_SUBSTITUTE", "Người thay thế được chọn không tồn tại.");
           }
+          if (["RESIGNED", "RETIRED"].includes(substitute.employmentStatus)) {
+            throw new AppError(422, "INVALID_SUBSTITUTE", "Người thay thế đã nghỉ việc/nghỉ hưu.");
+          }
         }
 
-        // 1. Kiểm tra trùng lặp thời gian với đơn nghỉ phép / công tác PENDING hoặc APPROVED
+        // 1. Kiểm tra ngày làm việc thực tế, ngày lễ, nửa ngày
+        await validateLeaveDaysAgainstWorkingCalendar(
+          tx,
+          employeeId,
+          input.leaveType,
+          startDate,
+          endDate,
+          input.totalDays
+        );
+
+        // 2. Kiểm tra trùng lặp thời gian với đơn nghỉ phép / công tác PENDING hoặc APPROVED
         await assertNoOverlappingRequests(tx, employeeId, startDate, endDate);
 
-        // 2. Kiểm tra số dư phép trong transaction nếu là nghỉ phép năm
+        // 3. Kiểm tra số dư phép trong transaction nếu là nghỉ phép năm
         if (input.leaveType === "ANNUAL") {
           const balance = await LeaveLedgerService.getBalance(employeeId, targetYear, tx);
           if (balance.remaining < input.totalDays) {
@@ -165,7 +308,7 @@ export class LeaveService {
           }
         }
 
-        // 3. Tạo bản ghi đơn nghỉ phép
+        // 4. Tạo bản ghi đơn nghỉ phép
         const leave = await tx.leaveRequest.create({
           data: {
             employeeId,
@@ -183,12 +326,12 @@ export class LeaveService {
           },
         });
 
-        // 4. Nếu là phép năm -> Ghi nhận TẠM GIỮ trên Sổ cái (HOLD) trong cùng transaction
+        // 5. Nếu là phép năm -> Ghi nhận TẠM GIỮ trên Sổ cái (HOLD) trong cùng transaction
         if (input.leaveType === "ANNUAL") {
           await LeaveLedgerService.recordHold(employeeId, input.totalDays, leave.id, targetYear, tx);
         }
 
-        // 5. Kích hoạt chuỗi Workflow phê duyệt phân cấp trong cùng transaction
+        // 6. Kích hoạt chuỗi Workflow phê duyệt phân cấp trong cùng transaction
         const wfInstanceId = await WorkflowService.startLeaveWorkflow(employeeId, leave.id, input.totalDays, tx);
 
         return {
@@ -217,17 +360,27 @@ export class LeaveService {
   }
 
   /**
-   * Lấy danh sách các đơn nghỉ phép của bản thân
+   * Lấy danh sách các đơn nghỉ phép của bản thân (giới hạn phân trang an toàn)
    */
-  public static async getMyLeaveRequests(currentUser: AuthUser): Promise<LeaveRequestDto[]> {
+  public static async getMyLeaveRequests(
+    currentUser: AuthUser,
+    limit = 50,
+    page = 1
+  ): Promise<LeaveRequestDto[]> {
     if (!currentUser.employeeId) {
       throw new AppError(403, "FORBIDDEN", "Tài khoản hiện tại chưa được gán hồ sơ nhân sự.");
     }
+
+    const safeLimit = Math.min(100, Math.max(1, Math.floor(limit || 50)));
+    const safePage = Math.min(1000, Math.max(1, Math.floor(page || 1)));
+    const skip = (safePage - 1) * safeLimit;
 
     try {
       const leaves = await prisma.leaveRequest.findMany({
         where: { employeeId: currentUser.employeeId },
         orderBy: { createdAt: "desc" },
+        skip,
+        take: safeLimit,
         include: {
           employee: { select: { fullName: true, employeeCode: true } },
           substituteEmployee: { select: { fullName: true } },
@@ -279,20 +432,14 @@ export class LeaveService {
       }
 
       // Kiểm tra quyền xem (Chống IDOR & Cross-Unit Data Exposure)
-      const isOwner = leave.employeeId === currentUser.employeeId;
+      const isOwner = Boolean(currentUser.employeeId && leave.employeeId === currentUser.employeeId);
       const isGlobalHR = currentUser.roles.some((r) =>
         ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
       );
 
-      let isUnitHeadOfEmployee = false;
-      if (currentUser.roles.includes("ROLE_UNIT_HEAD") && currentUser.unitsManaged && currentUser.unitsManaged.length > 0) {
-        const assignment = await prisma.employmentAssignment.findFirst({
-          where: { employeeId: leave.employeeId, assignmentType: "PRIMARY", status: "ACTIVE" },
-        });
-        if (assignment?.unitId && currentUser.unitsManaged.includes(assignment.unitId)) {
-          isUnitHeadOfEmployee = true;
-        }
-      }
+      const isUnitHeadOfEmployee = !isOwner && !isGlobalHR
+        ? await isUnitHeadManagingEmployee(currentUser, leave.employeeId)
+        : false;
 
       if (!isOwner && !isGlobalHR && !isUnitHeadOfEmployee) {
         throw new AppError(403, "FORBIDDEN", "Bạn không có quyền xem thông tin đơn này.");
@@ -321,7 +468,7 @@ export class LeaveService {
       };
     } catch (err: any) {
       if (err instanceof AppError) throw err;
-      if (err.code === "P1001" || err.message?.includes("connect") || err.message?.includes("Can't reach database")) {
+      if (isDbConnectionError(err)) {
         throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể kết nối cơ sở dữ liệu.");
       }
       throw err;
@@ -329,50 +476,102 @@ export class LeaveService {
   }
 
   /**
-   * Hủy đơn xin nghỉ phép (chỉ khi đang ở trạng thái PENDING)
+   * Hủy đơn xin nghỉ phép (PENDING hoặc APPROVED) nguyên tử & hoàn phép Idempotent (chống hoàn phép 2 lần)
    */
   public static async cancelLeaveRequest(id: string, currentUser: AuthUser): Promise<void> {
-    const leave = await prisma.leaveRequest.findUnique({
-      where: { id },
-    });
-
-    if (!leave) {
-      throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy đơn nghỉ phép cần hủy.");
-    }
-
-    const isOwner = currentUser.employeeId === leave.employeeId;
-    const isHR = currentUser.roles.some((r) =>
-      ["ROLE_HR_OFFICER", "ROLE_SYSADMIN"].includes(r)
-    );
-    if (!isOwner && !isHR) {
-      throw new AppError(403, "FORBIDDEN", "Bạn không có quyền hủy đơn nghỉ phép của cán bộ khác.");
-    }
-
-    if (leave.status !== "PENDING") {
-      throw new AppError(422, "INVALID_STATE", "Chỉ có thể hủy đơn khi đang chờ phê duyệt (PENDING).");
-    }
-
-    if (leave.workflowInstanceId) {
-      await WorkflowService.cancelWorkflow(leave.workflowInstanceId, currentUser);
-    } else {
+    try {
       await prisma.$transaction(async (tx) => {
+        const initial = await tx.leaveRequest.findUnique({
+          where: { id },
+          select: { id: true, employeeId: true, workflowInstanceId: true },
+        });
+
+        if (!initial) {
+          throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy đơn nghỉ phép cần hủy.");
+        }
+
+        // Tuần tự hóa lock order: workflow_instances -> employees
+        if (initial.workflowInstanceId) {
+          await lockWorkflowInstanceInTx(tx, initial.workflowInstanceId);
+        }
+        await lockEmployeeInTx(tx, initial.employeeId);
+
+        const leave = await tx.leaveRequest.findUnique({
+          where: { id },
+        });
+
+        if (!leave) {
+          throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy đơn nghỉ phép cần hủy.");
+        }
+
+        const isOwner = Boolean(currentUser.employeeId && currentUser.employeeId === leave.employeeId);
+        const isHR = currentUser.roles.some((r) =>
+          ["ROLE_HR_OFFICER", "ROLE_SYSADMIN"].includes(r)
+        );
+        if (!isOwner && !isHR) {
+          throw new AppError(403, "FORBIDDEN", "Bạn không có quyền hủy đơn nghỉ phép của cán bộ khác.");
+        }
+
+        if (leave.status === "CANCELLED") {
+          throw new AppError(409, "CONFLICT_STATE", "Đơn nghỉ phép đã được hủy trước đó.");
+        }
+
+        if (leave.status !== "PENDING" && leave.status !== "APPROVED") {
+          throw new AppError(
+            422,
+            "INVALID_STATE",
+            "Chỉ có thể hủy đơn khi đang chờ phê duyệt (PENDING) hoặc đã duyệt (APPROVED)."
+          );
+        }
+
+        const previousStatus = leave.status;
+
         const updated = await tx.leaveRequest.updateMany({
-          where: { id, status: "PENDING" },
+          where: { id, status: previousStatus },
           data: { status: "CANCELLED" },
         });
         if (updated.count === 0) {
           throw new AppError(409, "CONFLICT_STATE", "Đơn nghỉ phép đã được xử lý trước đó.");
         }
+
+        if (leave.workflowInstanceId) {
+          await tx.workflowInstance.updateMany({
+            where: { id: leave.workflowInstanceId, status: { in: ["PENDING", "APPROVED"] } },
+            data: { status: "CANCELLED" },
+          });
+          await tx.workflowStep.updateMany({
+            where: { instanceId: leave.workflowInstanceId, status: "WAITING" },
+            data: { status: "SKIPPED", comment: "Đơn nghỉ phép đã bị hủy" },
+          });
+        }
+
         if (leave.leaveType === "ANNUAL") {
-          await LeaveLedgerService.releaseHold(
-            leave.employeeId,
-            Number(leave.totalDays),
-            leave.id,
-            getVnYearFromDate(leave.startDate),
-            tx
-          );
+          const targetYear = getVnYearFromDate(leave.startDate);
+          if (previousStatus === "PENDING") {
+            await LeaveLedgerService.releaseHold(
+              leave.employeeId,
+              Number(leave.totalDays),
+              leave.id,
+              targetYear,
+              tx
+            );
+          } else {
+            await LeaveLedgerService.reverseApprovedUse(
+              leave.employeeId,
+              Number(leave.totalDays),
+              leave.id,
+              targetYear,
+              tx
+            );
+          }
         }
       });
+    } catch (err: any) {
+      if (err instanceof AppError) throw err;
+      if (isDbConnectionError(err)) {
+        throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể kết nối cơ sở dữ liệu.");
+      }
+      throw err;
     }
   }
 
@@ -391,12 +590,14 @@ export class LeaveService {
    */
   public static async getMyLeaveLedger(
     currentUser: AuthUser,
-    year = getCurrentVnYear()
+    year = getCurrentVnYear(),
+    limit = 100,
+    page = 1
   ): Promise<LeaveLedgerEntryDto[]> {
     if (!currentUser.employeeId) {
       throw new AppError(403, "FORBIDDEN", "Tài khoản hiện tại chưa được gán hồ sơ nhân sự.");
     }
-    return await LeaveLedgerService.getLedgerHistory(currentUser.employeeId, year);
+    return await LeaveLedgerService.getLedgerHistory(currentUser.employeeId, year, prisma, limit, page);
   }
 
   /**
@@ -412,13 +613,26 @@ export class LeaveService {
 
     const startDate = parseCalendarDate(input.startDate);
     const endDate = parseCalendarDate(input.endDate);
-    validateDaysAgainstRange(startDate, endDate, input.totalDays);
+    validateBaseDays(startDate, endDate, input.totalDays);
+
+    if (input.budgetEstimate !== undefined && (!Number.isFinite(input.budgetEstimate) || input.budgetEstimate < 0)) {
+      throw new AppError(422, "VALIDATION_FAILED", "Kinh phí dự kiến không hợp lệ.");
+    }
 
     const employeeId = currentUser.employeeId;
 
     try {
       return await prisma.$transaction(async (tx) => {
         await lockEmployeeInTx(tx, employeeId);
+
+        const applicant = await tx.employee.findUnique({
+          where: { id: employeeId },
+          select: { id: true, employmentStatus: true },
+        });
+        if (!applicant || ["RESIGNED", "RETIRED"].includes(applicant.employmentStatus)) {
+          throw new AppError(403, "FORBIDDEN", "Hồ sơ nhân sự không ở trạng thái đang công tác.");
+        }
+
         await assertNoOverlappingRequests(tx, employeeId, startDate, endDate);
 
         const trip = await tx.businessTripRequest.create({
@@ -429,7 +643,7 @@ export class LeaveService {
             startDate,
             endDate,
             totalDays: input.totalDays,
-            budgetEstimate: input.budgetEstimate || null,
+            budgetEstimate: input.budgetEstimate ?? null,
             fundingSource: input.fundingSource || null,
             status: "PENDING",
           },
@@ -466,17 +680,27 @@ export class LeaveService {
   }
 
   /**
-   * Lấy danh sách các chuyến công tác của bản thân
+   * Lấy danh sách các chuyến công tác của bản thân (giới hạn phân trang an toàn)
    */
-  public static async getMyTripRequests(currentUser: AuthUser): Promise<BusinessTripDto[]> {
+  public static async getMyTripRequests(
+    currentUser: AuthUser,
+    limit = 50,
+    page = 1
+  ): Promise<BusinessTripDto[]> {
     if (!currentUser.employeeId) {
       throw new AppError(403, "FORBIDDEN", "Tài khoản hiện tại chưa được gán hồ sơ nhân sự.");
     }
+
+    const safeLimit = Math.min(100, Math.max(1, Math.floor(limit || 50)));
+    const safePage = Math.min(1000, Math.max(1, Math.floor(page || 1)));
+    const skip = (safePage - 1) * safeLimit;
 
     try {
       const trips = await prisma.businessTripRequest.findMany({
         where: { employeeId: currentUser.employeeId },
         orderBy: { createdAt: "desc" },
+        skip,
+        take: safeLimit,
         include: {
           employee: { select: { fullName: true } },
         },
@@ -525,20 +749,14 @@ export class LeaveService {
         throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy chuyến công tác yêu cầu.");
       }
 
-      const isOwner = trip.employeeId === currentUser.employeeId;
+      const isOwner = Boolean(currentUser.employeeId && trip.employeeId === currentUser.employeeId);
       const isGlobalHR = currentUser.roles.some((r) =>
         ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
       );
 
-      let isUnitHeadOfEmployee = false;
-      if (currentUser.roles.includes("ROLE_UNIT_HEAD") && currentUser.unitsManaged && currentUser.unitsManaged.length > 0) {
-        const assignment = await prisma.employmentAssignment.findFirst({
-          where: { employeeId: trip.employeeId, assignmentType: "PRIMARY", status: "ACTIVE" },
-        });
-        if (assignment?.unitId && currentUser.unitsManaged.includes(assignment.unitId)) {
-          isUnitHeadOfEmployee = true;
-        }
-      }
+      const isUnitHeadOfEmployee = !isOwner && !isGlobalHR
+        ? await isUnitHeadManagingEmployee(currentUser, trip.employeeId)
+        : false;
 
       if (!isOwner && !isGlobalHR && !isUnitHeadOfEmployee) {
         throw new AppError(403, "FORBIDDEN", "Bạn không có quyền xem thông tin chuyến công tác này.");
@@ -567,7 +785,7 @@ export class LeaveService {
       };
     } catch (err: any) {
       if (err instanceof AppError) throw err;
-      if (err.code === "P1001" || err.message?.includes("connect") || err.message?.includes("Can't reach database")) {
+      if (isDbConnectionError(err)) {
         throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể kết nối cơ sở dữ liệu.");
       }
       throw err;
@@ -586,12 +804,16 @@ export class LeaveService {
       throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy đơn công tác cần hủy.");
     }
 
-    const isOwner = currentUser.employeeId === trip.employeeId;
+    const isOwner = Boolean(currentUser.employeeId && currentUser.employeeId === trip.employeeId);
     const isHR = currentUser.roles.some((r) =>
       ["ROLE_HR_OFFICER", "ROLE_SYSADMIN"].includes(r)
     );
     if (!isOwner && !isHR) {
       throw new AppError(403, "FORBIDDEN", "Bạn không có quyền hủy đơn công tác của cán bộ khác.");
+    }
+
+    if (trip.status === "CANCELLED") {
+      throw new AppError(409, "CONFLICT_STATE", "Đơn công tác đã được hủy trước đó.");
     }
 
     if (trip.status !== "PENDING") {

@@ -6,6 +6,7 @@ import { MetricsService } from "../metrics/metrics.service.js";
 export type DomainEventHandler<T = any> = (event: DomainEvent<T>) => Promise<void> | void;
 
 export class DomainEventBus {
+  private static readonly MAX_LISTENERS_PER_EVENT = 50;
   private static instance: DomainEventBus | null = null;
   private handlers = new Map<string, Array<DomainEventHandler>>();
   private eventStore: DomainEvent[] = [];
@@ -43,13 +44,40 @@ export class DomainEventBus {
   }
 
   /**
-   * Đăng ký một Subscriber lắng nghe sự kiện
+   * Đăng ký một Subscriber lắng nghe sự kiện (chống trùng lặp & rò rỉ listener)
+   * Trả về hàm hủy đăng ký (unsubscribe).
    */
-  public subscribe<T = any>(eventName: string, handler: DomainEventHandler<T>): void {
+  public subscribe<T = any>(eventName: string, handler: DomainEventHandler<T>): () => void {
     if (!this.handlers.has(eventName)) {
       this.handlers.set(eventName, []);
     }
-    this.handlers.get(eventName)!.push(handler);
+    const list = this.handlers.get(eventName)!;
+    if (!list.includes(handler)) {
+      if (list.length >= DomainEventBus.MAX_LISTENERS_PER_EVENT) {
+        const msg = `[DomainEventBus] Listener leak detected for "${eventName}" (max=${DomainEventBus.MAX_LISTENERS_PER_EVENT})`;
+        console.error(msg);
+        throw new Error(msg);
+      }
+      list.push(handler);
+    }
+    return () => {
+      this.unsubscribe(eventName, handler);
+    };
+  }
+
+  /**
+   * Hủy đăng ký một Subscriber khỏi sự kiện
+   */
+  public unsubscribe<T = any>(eventName: string, handler: DomainEventHandler<T>): boolean {
+    const list = this.handlers.get(eventName);
+    if (!list) return false;
+    const idx = list.indexOf(handler);
+    if (idx === -1) return false;
+    list.splice(idx, 1);
+    if (list.length === 0) {
+      this.handlers.delete(eventName);
+    }
+    return true;
   }
 
   /**
@@ -63,11 +91,7 @@ export class DomainEventBus {
     return count;
   }
 
-  /**
-   * Phát sự kiện (Publish Event) tới toàn bộ các Subscribers
-   * Tự động lưu vào Event Store để phục vụ Audit Trail và Event Replay
-   */
-  public async publish<T = any>(event: DomainEvent<T>): Promise<void> {
+  private recordEventAndAudit<T>(event: DomainEvent<T>): void {
     // 0. Ghi nhận Metrics
     try {
       MetricsService.getInstance().recordEventPublished(
@@ -94,9 +118,17 @@ export class DomainEventBus {
         err
       );
     }
+  }
 
-    // 2. Kích hoạt toàn bộ Subscribers đã đăng ký
-    const registeredHandlers = this.handlers.get(event.name) || [];
+  /**
+   * Phát sự kiện (Publish Event) tới toàn bộ các Subscribers
+   * Tự động lưu vào Event Store để phục vụ Audit Trail và Event Replay
+   */
+  public async publish<T = any>(event: DomainEvent<T>): Promise<void> {
+    this.recordEventAndAudit(event);
+
+    // 2. Kích hoạt toàn bộ Subscribers đã đăng ký (cô lập lỗi từng subscriber)
+    const registeredHandlers = [...(this.handlers.get(event.name) || [])];
     const asyncPromises: Promise<void>[] = [];
 
     for (const handler of registeredHandlers) {
@@ -129,35 +161,10 @@ export class DomainEventBus {
    * Phát sự kiện đồng bộ hoàn toàn (Sync Publish)
    */
   public publishSync<T = any>(event: DomainEvent<T>): void {
-    // 0. Ghi nhận Metrics
-    try {
-      MetricsService.getInstance().recordEventPublished(
-        event.name,
-        event.metadata?.source || "BAHAU_HRMS_CORE"
-      );
-    } catch {}
+    this.recordEventAndAudit(event);
 
-    // 1. Lưu vào Event Store & Persistent Outbox Audit
-    this.eventStore.push(event);
-    if (this.eventStore.length > this.maxStoreSize) {
-      this.eventStore.shift();
-    }
-    try {
-      OutboxService.recordDomainEvent(event).catch((err) => {
-        console.error(
-          `[DomainEventBus] Async outbox audit error for event "${event.name}" (Event ID: ${event.id}):`,
-          err
-        );
-      });
-    } catch (err) {
-      console.error(
-        `[DomainEventBus] Outbox audit error for event "${event.name}" (Event ID: ${event.id}):`,
-        err
-      );
-    }
-
-    // 2. Kích hoạt toàn bộ Subscribers đã đăng ký
-    const registeredHandlers = this.handlers.get(event.name) || [];
+    // 2. Kích hoạt toàn bộ Subscribers đã đăng ký (cô lập lỗi từng subscriber)
+    const registeredHandlers = [...(this.handlers.get(event.name) || [])];
     for (const handler of registeredHandlers) {
       try {
         const result = handler(event);
@@ -209,7 +216,7 @@ export class DomainEventBus {
       : [...this.eventStore];
 
     for (const event of toReplay) {
-      const registeredHandlers = this.handlers.get(event.name) || [];
+      const registeredHandlers = [...(this.handlers.get(event.name) || [])];
       for (const handler of registeredHandlers) {
         try {
           await handler(event);

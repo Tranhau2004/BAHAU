@@ -6,10 +6,20 @@ import { AppError } from "../middlewares/error.middleware.js";
 import { kioskBiometricService } from "../services/kiosk-biometric.service.js";
 
 /** Schema kiểm tra dữ liệu đầu vào hợp lệ cho điểm danh khuôn mặt (bỏ qua employeeId/timestamp từ client). */
+const SNAPSHOT_DATA_URI_REGEX = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
+
 export const FaceAttendanceSchema = z.preprocess(
   (val) => (val == null ? {} : val),
   z.object({
-    snapshot: z.string().max(5_000_000, "Ảnh khuôn mặt vượt quá kích thước cho phép").optional(),
+    snapshot: z
+      .string()
+      .trim()
+      .min(1, "Thiếu dữ liệu ảnh khuôn mặt điểm danh.")
+      .max(5_000_000, "Ảnh khuôn mặt vượt quá kích thước cho phép")
+      .refine(
+        (val) => !val.startsWith("data:") || SNAPSHOT_DATA_URI_REGEX.test(val),
+        "Định dạng ảnh khuôn mặt phải là JPEG, PNG hoặc WEBP hợp lệ."
+      ),
     deviceSource: z.string().trim().min(1).max(100).optional(),
     deviceInfo: z
       .union([

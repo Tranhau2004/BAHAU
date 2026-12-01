@@ -141,9 +141,10 @@ export const CreatePostgradStudentInputSchema = z
   })
   .superRefine((data, ctx) => {
     const seen = new Set<string>();
+    const seenCodes = new Set<string>();
     let hasPrimary = false;
     for (const s of data.supervisors) {
-      if (seen.has(s.employeeId)) {
+      if (seen.has(s.employeeId) || seenCodes.has(s.employeeCode)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["supervisors"],
@@ -151,6 +152,7 @@ export const CreatePostgradStudentInputSchema = z
         });
       }
       seen.add(s.employeeId);
+      seenCodes.add(s.employeeCode);
       if (s.role === "PRIMARY_SUPERVISOR") {
         hasPrimary = true;
       }
@@ -168,7 +170,9 @@ export type CreatePostgradStudentInput = z.infer<typeof CreatePostgradStudentInp
 
 export const ScheduleDefenseCouncilInputSchema = z
   .object({
-    defenseDate: z.string(),
+    defenseDate: z.string().refine((val) => !Number.isNaN(Date.parse(val)), {
+      message: "Ngày bảo vệ không hợp lệ",
+    }),
     councilMembers: z
       .array(
         z.object({
@@ -182,9 +186,10 @@ export const ScheduleDefenseCouncilInputSchema = z
   })
   .superRefine((data, ctx) => {
     const memberIds = new Set<string>();
+    const memberCodes = new Set<string>();
     const roles = new Set<string>();
     for (const m of data.councilMembers) {
-      if (memberIds.has(m.employeeId)) {
+      if (memberIds.has(m.employeeId) || memberCodes.has(m.employeeCode)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["councilMembers"],
@@ -192,6 +197,7 @@ export const ScheduleDefenseCouncilInputSchema = z
         });
       }
       memberIds.add(m.employeeId);
+      memberCodes.add(m.employeeCode);
       roles.add(m.role);
     }
     if (roles.size !== 5) {
@@ -211,7 +217,7 @@ export const ScoreThesisDefenseInputSchema = z
       .array(
         z.object({
           employeeId: z.string().min(1),
-          score: z.coerce.number().min(0).max(100),
+          score: z.coerce.number().finite().min(0).max(100),
           isApproved: z.boolean(),
         })
       )

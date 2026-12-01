@@ -1,10 +1,7 @@
-import { getMockPayrollData } from './payroll-mock'
 /**
- * BAHAU Hybrid Data Adapter & API Client
+ * BAHAU API Client
  * Kết nối giữa Next.js UI và Backend API (Port 4000 hoặc same-origin rewrite /api/v1/*)
  */
-
-import { EMPLOYEES, MY_REQUESTS, PENDING, type Employee, type LeaveRequest } from '../data'
 
 const DEFAULT_SERVER_API_URL = 'http://127.0.0.1:4000'
 const SESSION_KEY = 'bahau_session_id'
@@ -78,22 +75,29 @@ class ApiClient {
   public getSessionId(): string | null {
     if (typeof window === 'undefined') return null
     try {
-      return localStorage.getItem(SESSION_KEY)
+      return sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY)
     } catch {
       return null
     }
   }
 
-  public setSessionId(sessionId: string | null): void {
+  public setSessionId(sessionId: string | null, remember = true): void {
     if (typeof window === 'undefined') return
     try {
       if (sessionId) {
-        localStorage.setItem(SESSION_KEY, sessionId)
+        if (remember) {
+          localStorage.setItem(SESSION_KEY, sessionId)
+          sessionStorage.removeItem(SESSION_KEY)
+        } else {
+          sessionStorage.setItem(SESSION_KEY, sessionId)
+          localStorage.removeItem(SESSION_KEY)
+        }
       } else {
         localStorage.removeItem(SESSION_KEY)
+        sessionStorage.removeItem(SESSION_KEY)
       }
     } catch (e) {
-      console.warn('[ApiClient] Failed to access localStorage', e)
+      console.warn('[ApiClient] Failed to access web storage', e)
     }
   }
 
@@ -102,6 +106,7 @@ class ApiClient {
     if (typeof window !== 'undefined') {
       try {
         localStorage.removeItem('bahau_auth_user')
+        sessionStorage.removeItem('bahau_auth_user')
       } catch {
         // ignore storage cleanup errors
       }
@@ -138,6 +143,42 @@ class ApiClient {
     } finally {
       clearTimeout(timeoutId)
     }
+  }
+
+  /**
+   * Thực hiện HTTP fetch thô (dùng cho stream/PDF/text hoặc caller tự parse JSON)
+   * kèm session Bearer token, credentials và tự động xóa phiên khi gặp 401.
+   */
+  public async rawFetch(
+    path: string,
+    options: ApiRequestOptions = {}
+  ): Promise<Response> {
+    const normalizedPath = path.startsWith('/') ? path : `/${path}`
+    const url = `${this.getBaseUrl()}${normalizedPath}`
+    const { _retried, ...fetchOptions } = options
+    const headers = new Headers(fetchOptions.headers || {})
+
+    const sessionId = this.getSessionId()
+    if (sessionId && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${sessionId}`)
+    }
+
+    const response = await fetch(url, {
+      ...fetchOptions,
+      headers,
+      credentials: fetchOptions.credentials ?? 'include',
+    })
+
+    if (
+      response.status === 401 &&
+      !_retried &&
+      sessionId === this.getSessionId() &&
+      !normalizedPath.startsWith('/api/v1/auth/login')
+    ) {
+      this.clearSessionOnUnauthorized()
+    }
+
+    return response
   }
 
   /**
@@ -193,6 +234,7 @@ class ApiClient {
       if (
         response.status === 401 &&
         !_retried &&
+        sessionId === this.getSessionId() &&
         !normalizedPath.startsWith('/api/v1/auth/login')
       ) {
         this.clearSessionOnUnauthorized()
@@ -300,21 +342,21 @@ class ApiClient {
   }
 
   public auth = {
-    login: async (email: string, password: string) => {
+    login: async (email: string, password: string, remember = true) => {
       const res = await this.request('/api/v1/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, remember }),
         _retried: true,
       })
       if (res.ok && res.data?.sessionId) {
-        this.setSessionId(res.data.sessionId)
+        this.setSessionId(res.data.sessionId, remember)
         return res
       }
       if (process.env.NODE_ENV !== 'production' && (res.status === 0 || res.status >= 500) && password === 'Admin@123456') {
         const seedUser = this.getDevSeedUser(email)
         if (seedUser) {
           const sessionId = `dev-local-${Date.now()}`
-          this.setSessionId(sessionId)
+          this.setSessionId(sessionId, remember)
           return {
             ok: true,
             status: 200,
@@ -326,8 +368,9 @@ class ApiClient {
     },
 
     logout: async () => {
-      await this.request('/api/v1/auth/logout', { method: 'POST', _retried: true }).catch(() => {})
+      const logoutRequest = this.request('/api/v1/auth/logout', { method: 'POST', _retried: true })
       this.setSessionId(null)
+      await logoutRequest
     },
 
     getMe: async () => {
@@ -447,46 +490,11 @@ class ApiClient {
   // ===========================================================================
   public leave = {
     getMyBalance: async () => {
-      const res = await this.request('/api/v1/leave/balance/my', { method: 'GET' })
-      if (res.ok && res.data) {
-        return res.data
-      }
-      return {
-        year: 2026,
-        totalGranted: 12,
-        carriedForward: 2.0,
-        used: 1.5,
-        pendingHold: 1.0,
-        remaining: 10.5,
-      }
+      return await this.request('/api/v1/leave/balance/my', { method: 'GET' })
     },
 
-    getMyRequests: async (): Promise<LeaveRequest[]> => {
-      const res = await this.request('/api/v1/leave/requests/my', { method: 'GET' })
-      if (res.ok && Array.isArray(res.data)) {
-        return res.data.map((r: any) => ({
-          id: r.id,
-          requester: r.employeeName || 'Cán bộ giảng viên',
-          position: 'Giảng viên',
-          unit: 'Khoa Kiến trúc',
-          type: r.leaveType === 'ANNUAL' ? 'Nghỉ phép năm' : r.leaveType === 'SICK' ? 'Nghỉ ốm' : 'Nghỉ việc riêng',
-          from: r.startDate,
-          to: r.endDate,
-          days: Number(r.totalDays),
-          reason: r.reason || '',
-          substitute: r.substituteEmployeeName || 'Chưa chỉ định',
-          substituteOk: true,
-          status:
-            r.status === 'APPROVED'
-              ? 'done'
-              : r.status === 'REJECTED'
-              ? 'rejected'
-              : r.status === 'PENDING'
-              ? 'approving'
-              : 'submitted',
-        }))
-      }
-      return MY_REQUESTS
+    getMyRequests: async () => {
+      return await this.request('/api/v1/leave/requests/my', { method: 'GET' })
     },
 
     createRequest: async (data: {
@@ -514,25 +522,8 @@ class ApiClient {
   // WORKFLOW & APPROVALS SERVICE
   // ===========================================================================
   public workflow = {
-    getPending: async (): Promise<LeaveRequest[]> => {
-      const res = await this.request('/api/v1/workflow/pending', { method: 'GET' })
-      if (res.ok && Array.isArray(res.data)) {
-        return res.data.map((task: any) => ({
-          id: task.stepId,
-          requester: task.requesterName || 'CBGV Trường ĐH Kiến trúc',
-          position: 'Giảng viên',
-          unit: 'Khoa Kiến trúc',
-          type: task.module === 'LEAVE' ? 'Nghỉ phép năm' : 'Đi công tác',
-          from: new Date().toLocaleDateString('vi-VN'),
-          to: new Date(Date.now() + 86400000 * 2).toLocaleDateString('vi-VN'),
-          days: 2,
-          reason: task.summary || 'Đơn trình phê duyệt công tác',
-          substitute: 'Chưa chỉ định',
-          substituteOk: true,
-          status: 'submitted',
-        }))
-      }
-      return PENDING
+    getPending: async () => {
+      return await this.request('/api/v1/workflow/pending', { method: 'GET' })
     },
 
     approveStep: async (stepId: string, comment = 'Đồng ý phê duyệt') => {
@@ -554,30 +545,8 @@ class ApiClient {
   // EMPLOYEES & DIRECTORY SERVICE
   // ===========================================================================
   public employees = {
-    getAll: async (): Promise<Employee[]> => {
-      const res = await this.request('/api/v1/employees', { method: 'GET' })
-      const list = Array.isArray(res.data) ? res.data : Array.isArray(res.data?.items) ? res.data.items : null
-      if (res.ok && list) {
-        return list.map((emp: any) => ({
-          code: emp.employeeCode,
-          name: emp.fullName,
-          degree: emp.academicDegree || 'ThS',
-          unit: emp.primaryUnitName || emp.assignments?.[0]?.unit?.name || 'Chưa phân đơn vị',
-          position: emp.primaryPositionName || emp.assignments?.[0]?.position?.name || 'Cán bộ / Giảng viên',
-          concurrent: emp.assignments?.find((a: any) => a.isHeadOfUnit)?.unit?.name
-            ? `Kiêm Lãnh đạo ${emp.assignments?.find((a: any) => a.isHeadOfUnit)?.unit?.name}`
-            : undefined,
-          email: emp.workEmail || emp.user?.email || `${String(emp.employeeCode || '').toLowerCase()}@dau.edu.vn`,
-          phone: emp.phoneNumber || '—',
-          status:
-            emp.employmentStatus === 'ACTIVE'
-              ? 'active'
-              : emp.employmentStatus === 'RESIGNED' || emp.employmentStatus === 'RETIRED'
-              ? 'terminated'
-              : 'leave',
-        }))
-      }
-      return EMPLOYEES
+    getAll: async () => {
+      return await this.request('/api/v1/employees', { method: 'GET' })
     },
 
     getById: async (id: string) => {
@@ -641,54 +610,26 @@ class ApiClient {
   // ===========================================================================
   public payroll = {
     getMyPayslip: async (month = 9, year = 2026) => {
-      try {
-        const res = await this.request(`/api/v1/payroll/my-payslip?month=${month}&year=${year}`, {
-          method: 'GET',
-        })
-        if (res.ok && res.data) return res
-      } catch {
-        // fallback
-      }
-      const allMock = getMockPayrollData(month, year)
-      const myItem = allMock.items.find((i) => i.employeeCode === 'DAU260003') || allMock.items[0]
-      return { ok: true, status: 200, data: myItem }
+      return await this.request(`/api/v1/payroll/my-payslip?month=${encodeURIComponent(String(month))}&year=${encodeURIComponent(String(year))}`, {
+        method: 'GET',
+      })
     },
 
     getPeriodSummary: async (month = 9, year = 2026) => {
-      try {
-        const res = await this.request(`/api/v1/payroll/period-summary?month=${month}&year=${year}`, {
-          method: 'GET',
-        })
-        if (res.ok && res.data) return res
-      } catch {
-        // fallback
-      }
-      const allMock = getMockPayrollData(month, year)
-      return { ok: true, status: 200, data: allMock.period }
+      return await this.request(`/api/v1/payroll/period-summary?month=${encodeURIComponent(String(month))}&year=${encodeURIComponent(String(year))}`, {
+        method: 'GET',
+      })
     },
 
     getPayrollTable: async (params?: { month?: number; year?: number; unitName?: string; search?: string }) => {
       const month = params?.month || 9
       const year = params?.year || 2026
-      let query = `month=${month}&year=${year}`
-      if (params?.unitName) query += `&unitName=${encodeURIComponent(params.unitName)}`
-      if (params?.search) query += `&search=${encodeURIComponent(params.search)}`
-      try {
-        const res = await this.request(`/api/v1/payroll/table?${query}`, {
-          method: 'GET',
-        })
-        if (res.ok && res.data && Array.isArray(res.data.items) && res.data.items.length > 0) {
-          return res
-        }
-      } catch {
-        // fallback
-      }
-      const fallback = getMockPayrollData(month, year, params?.unitName, params?.search)
-      return {
-        ok: true,
-        status: 200,
-        data: fallback,
-      }
+      const q = new URLSearchParams({ month: String(month), year: String(year) })
+      if (params?.unitName) q.set('unitName', params.unitName)
+      if (params?.search) q.set('search', params.search)
+      return await this.request(`/api/v1/payroll/table?${q.toString()}`, {
+        method: 'GET',
+      })
     },
 
     calculatePeriod: async (month = 9, year = 2026, recalculate = false) => {
@@ -714,17 +655,10 @@ class ApiClient {
 
     exportPayslipPdf: async (employeeId = 'my', month = 9, year = 2026): Promise<Blob | null> => {
       try {
-        const url = `${this.getBaseUrl()}/api/v1/payroll/payslip/${encodeURIComponent(employeeId)}/pdf?month=${month}&year=${year}`
-        const headers = new Headers()
-        const sessionId = this.getSessionId()
-        if (sessionId) {
-          headers.set('Authorization', `Bearer ${sessionId}`)
-        }
-        const res = await fetch(url, {
-          method: 'GET',
-          headers,
-          credentials: 'include',
-        })
+        const res = await this.rawFetch(
+          `/api/v1/payroll/payslip/${encodeURIComponent(employeeId)}/pdf?month=${encodeURIComponent(String(month))}&year=${encodeURIComponent(String(year))}`,
+          { method: 'GET' }
+        )
         if (!res.ok) return null
         return await res.blob()
       } catch (e) {
@@ -767,18 +701,9 @@ class ApiClient {
 
     exportPdf: async (resolution: any): Promise<Blob | null> => {
       try {
-        const url = `${this.getBaseUrl()}/api/v1/executive/export-pdf`
-        const headers = new Headers({
-          'Content-Type': 'application/json',
-        })
-        const sessionId = this.getSessionId()
-        if (sessionId) {
-          headers.set('Authorization', `Bearer ${sessionId}`)
-        }
-        const res = await fetch(url, {
+        const res = await this.rawFetch('/api/v1/executive/export-pdf', {
           method: 'POST',
-          headers,
-          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(resolution),
         })
         if (!res.ok) return null
@@ -818,16 +743,7 @@ class ApiClient {
 
     getMetricsText: async (): Promise<string | null> => {
       try {
-        const headers = new Headers()
-        const sessionId = this.getSessionId()
-        if (sessionId) {
-          headers.set('Authorization', `Bearer ${sessionId}`)
-        }
-        const res = await fetch(`${this.getBaseUrl()}/api/v1/metrics`, {
-          method: 'GET',
-          headers,
-          credentials: 'include',
-        })
+        const res = await this.rawFetch('/api/v1/metrics', { method: 'GET' })
         if (!res.ok) return null
         return await res.text()
       } catch {
@@ -869,13 +785,15 @@ class ApiClient {
 
     getJobs: async (params?: {
       status?: string
+      type?: string
       jobType?: string
       page?: number
       limit?: number
     }) => {
       const q = new URLSearchParams()
       if (params?.status && params.status !== 'ALL') q.set('status', params.status)
-      if (params?.jobType) q.set('jobType', params.jobType)
+      const jobType = params?.type || params?.jobType
+      if (jobType) q.set('type', jobType)
       if (params?.page) q.set('page', String(params.page))
       if (params?.limit) q.set('limit', String(params.limit))
       const queryStr = q.toString()
@@ -886,10 +804,14 @@ class ApiClient {
       return await this.request(`/api/v1/jobs/${encodeURIComponent(id)}`, { method: 'GET' })
     },
 
-    enqueueJob: async (jobType: string, payload: Record<string, any> = {}, priority?: number) => {
+    enqueueJob: async (
+      type: string,
+      payload: Record<string, any> = {},
+      priority: 'LOW' | 'NORMAL' | 'HIGH' | 'CRITICAL' = 'NORMAL'
+    ) => {
       return await this.request('/api/v1/jobs/enqueue', {
         method: 'POST',
-        body: JSON.stringify({ jobType, payload, priority }),
+        body: JSON.stringify({ type, payload, priority }),
       })
     },
 

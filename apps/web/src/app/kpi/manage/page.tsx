@@ -1,5 +1,6 @@
 "use client";
 
+import { getAuthHeaders } from "../../../lib/security";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -18,17 +19,6 @@ import {
   X,
 } from "lucide-react";
 import { AuthGuard } from "../../../components/AuthGuard";
-
-function getAuthHeaders(extra?: Record<string, string>): Record<string, string> {
-  const headers: Record<string, string> = { ...(extra || {}) };
-  if (typeof window !== "undefined") {
-    const token = localStorage.getItem("bahau_session_id");
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-  }
-  return headers;
-}
 
 async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
   try {

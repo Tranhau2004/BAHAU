@@ -1,4 +1,4 @@
-import { prisma, ContractStatus, ContractType } from "@bahau/database";
+import { prisma, ContractStatus, ContractType, EmploymentEventType, Prisma } from "@bahau/database";
 import { AppError } from "../middlewares/error.middleware.js";
 import { UnitService } from "./unit.service.js";
 import type {
@@ -7,12 +7,138 @@ import type {
   ContractAlertSummaryDto,
   ContractFilterQuery,
   CreateContractInput,
+  UpdateContractInput,
+  SignContractInput,
+  TerminateContractInput,
   RenewContractInput,
   ContractAlertLevel,
   AuthUser,
 } from "@bahau/contracts";
 
 export class ContractService {
+  private static readonly MANAGE_ROLES = ["ROLE_HR_OFFICER", "ROLE_RECTOR"];
+
+  private static assertAuthenticated(currentUser?: AuthUser): AuthUser {
+    if (!currentUser) {
+      throw new AppError(401, "UNAUTHENTICATED", "Vui lòng đăng nhập để thực hiện thao tác này.");
+    }
+    return currentUser;
+  }
+
+  private static assertCanManageContracts(currentUser?: AuthUser): AuthUser {
+    const user = this.assertAuthenticated(currentUser);
+    if (!user.roles.some((r) => this.MANAGE_ROLES.includes(r))) {
+      throw new AppError(403, "FORBIDDEN", "Bạn không có quyền tạo, chỉnh sửa hoặc ký duyệt hợp đồng lao động.");
+    }
+    return user;
+  }
+
+  private static async acquireEmployeeContractLock(
+    tx: Prisma.TransactionClient,
+    employeeId: string
+  ): Promise<void> {
+    const lockKey = `contract:${employeeId}`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey})::bigint)`;
+  }
+
+  private static validateContractDates(
+    contractType: string,
+    effectiveDateObj: Date,
+    expiryDateObj: Date | null
+  ): void {
+    if (Number.isNaN(effectiveDateObj.getTime())) {
+      throw new AppError(422, "VALIDATION_FAILED", "Ngày hiệu lực hợp đồng không hợp lệ.");
+    }
+    if (contractType === "INDEFINITE_TERM") {
+      if (expiryDateObj !== null) {
+        throw new AppError(
+          422,
+          "VALIDATION_FAILED",
+          "Hợp đồng không xác định thời hạn không được có ngày kết thúc."
+        );
+      }
+      return;
+    }
+    if (!expiryDateObj || Number.isNaN(expiryDateObj.getTime()) || expiryDateObj <= effectiveDateObj) {
+      throw new AppError(
+        422,
+        "VALIDATION_FAILED",
+        "Hợp đồng có thời hạn bắt buộc có ngày kết thúc sau ngày hiệu lực."
+      );
+    }
+  }
+
+  private static async findOverlappingActiveContract(
+    tx: Prisma.TransactionClient,
+    employeeId: string,
+    effectiveDateObj: Date,
+    expiryDateObj: Date | null,
+    excludeContractId?: string
+  ) {
+    return tx.employmentContract.findFirst({
+      where: {
+        employeeId,
+        ...(excludeContractId ? { id: { not: excludeContractId } } : {}),
+        status: "ACTIVE",
+        AND: [
+          {
+            OR: [{ expiryDate: null }, { expiryDate: { gte: effectiveDateObj } }],
+          },
+          ...(expiryDateObj ? [{ effectiveDate: { lte: expiryDateObj } }] : []),
+        ],
+      },
+      select: { id: true, contractNumber: true },
+    });
+  }
+
+  private static toContractDto(
+    contract: {
+      id: string;
+      employeeId: string;
+      contractNumber: string;
+      contractType: string;
+      signedDate: Date;
+      effectiveDate: Date;
+      expiryDate: Date | null;
+      salaryCoefficient: unknown;
+      status: string;
+      parentContractId: string | null;
+      createdAt: Date;
+    },
+    employee: {
+      employeeCode: string;
+      fullName: string;
+      assignments: Array<{ unit?: { name: string } | null; position?: { name: string } | null }>;
+    },
+    now: Date = new Date()
+  ): ContractDto {
+    const primaryAssignment = employee.assignments[0];
+    const { daysRemaining, alertLevel } = this.calculateExpiryAlert(
+      contract.contractType,
+      contract.expiryDate,
+      now
+    );
+
+    return {
+      id: contract.id,
+      employeeId: contract.employeeId,
+      employeeCode: employee.employeeCode,
+      employeeName: employee.fullName,
+      unitName: primaryAssignment?.unit?.name || null,
+      positionName: primaryAssignment?.position?.name || null,
+      contractNumber: contract.contractNumber,
+      contractType: contract.contractType as any,
+      signedDate: contract.signedDate.toISOString().split("T")[0],
+      effectiveDate: contract.effectiveDate.toISOString().split("T")[0],
+      expiryDate: contract.expiryDate ? contract.expiryDate.toISOString().split("T")[0] : null,
+      salaryCoefficient: Number(contract.salaryCoefficient),
+      status: contract.status as any,
+      daysRemaining,
+      alertLevel,
+      parentContractId: contract.parentContractId,
+      createdAt: contract.createdAt.toISOString(),
+    };
+  }
   private static getVnTodayUtcDate(now: Date = new Date()): Date {
     const vnNow = new Date(now.getTime() + 7 * 60 * 60 * 1000);
     return new Date(Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate()));
@@ -75,21 +201,21 @@ export class ContractService {
       hasPreviousPage: boolean;
     };
   }> {
-    const page = query.page || 1;
-    const pageSize = query.pageSize || 20;
+    const user = this.assertAuthenticated(currentUser);
+    const page = Math.max(1, Math.floor(Number(query.page) || 1));
+    const pageSize = Math.min(100, Math.max(1, Math.floor(Number(query.pageSize) || 20)));
     const skip = (page - 1) * pageSize;
     const now = new Date();
 
     const where: any = {};
+    const andConditions: any[] = [];
 
     // 1. Phân quyền dữ liệu (Scope) - ROLE_SYSADMIN không có quyền truy cập hợp đồng
-    const isGlobalHR = Boolean(
-      currentUser?.roles.some((r) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r))
-    );
+    const isGlobalHR = user.roles.some((r) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r));
     const isUnitHeadWithUnits = Boolean(
-      currentUser?.roles.includes("ROLE_UNIT_HEAD") &&
-        currentUser.unitsManaged &&
-        currentUser.unitsManaged.length > 0
+      user.roles.includes("ROLE_UNIT_HEAD") &&
+        user.unitsManaged &&
+        user.unitsManaged.length > 0
     );
 
     if (isGlobalHR) {
@@ -110,7 +236,7 @@ export class ContractService {
     } else if (isUnitHeadWithUnits) {
       // Quản lý đơn vị: Chỉ xem hợp đồng thuộc đơn vị mình hoặc đơn vị con
       const unitLists = await Promise.all(
-        currentUser!.unitsManaged.map((unitId) => UnitService.getDescendantUnitIds(unitId))
+        user.unitsManaged.map((unitId) => UnitService.getDescendantUnitIds(unitId))
       );
       const allAllowedUnitIds = new Set(unitLists.flat());
 
@@ -142,17 +268,17 @@ export class ContractService {
       }
     } else {
       const isPureSysAdmin =
-        currentUser?.roles.includes("ROLE_SYSADMIN") &&
-        !currentUser.roles.some((r) => ["ROLE_EMPLOYEE", "ROLE_UNIT_HEAD"].includes(r));
+        user.roles.includes("ROLE_SYSADMIN") &&
+        !user.roles.some((r) => ["ROLE_EMPLOYEE", "ROLE_UNIT_HEAD"].includes(r));
       if (isPureSysAdmin) {
         throw new AppError(403, "FORBIDDEN", "Bạn không có quyền truy cập phân hệ hợp đồng.");
       }
 
       // Cán bộ thông thường (hoặc Trưởng đơn vị chưa có đơn vị quản lý): Chỉ xem hợp đồng của chính mình
-      if (query.employeeId && query.employeeId !== currentUser?.employeeId) {
+      if (query.employeeId && query.employeeId !== user.employeeId) {
         throw new AppError(403, "FORBIDDEN", "Bạn không có quyền xem hợp đồng của nhân sự khác.");
       }
-      if (!currentUser?.employeeId) {
+      if (!user.employeeId) {
         return {
           items: [],
           pagination: {
@@ -165,28 +291,34 @@ export class ContractService {
           },
         };
       }
-      where.employeeId = currentUser.employeeId;
+      where.employeeId = user.employeeId;
     }
 
     if (query.status) {
-      where.status = query.status as ContractStatus;
+      andConditions.push({ status: query.status as ContractStatus });
     }
 
     if (query.contractType) {
-      where.contractType = query.contractType as ContractType;
+      andConditions.push({ contractType: query.contractType as ContractType });
     }
 
     // 3. Lọc theo thời hạn cảnh báo hết hạn (expiringInDays = 30 | 60 | 90) theo ranh giới ngày dương lịch
     if (query.expiringInDays) {
       const todayUtc = this.getVnTodayUtcDate(now);
       const targetDate = this.addDaysUtc(todayUtc, query.expiringInDays);
-      where.status = "ACTIVE";
-      where.contractType = { not: "INDEFINITE_TERM" };
-      where.expiryDate = {
-        not: null,
-        gte: todayUtc,
-        lte: targetDate,
-      };
+      andConditions.push({ status: "ACTIVE" });
+      andConditions.push({ contractType: { not: "INDEFINITE_TERM" } });
+      andConditions.push({
+        expiryDate: {
+          not: null,
+          gte: todayUtc,
+          lte: targetDate,
+        },
+      });
+    }
+
+    if (andConditions.length > 0) {
+      where.AND = andConditions;
     }
 
     // 4. Tìm kiếm từ khóa
@@ -276,6 +408,7 @@ export class ContractService {
   public static async getContractAlertSummary(
     currentUser?: AuthUser
   ): Promise<ContractAlertSummaryDto> {
+    const user = this.assertAuthenticated(currentUser);
     const todayUtc = this.getVnTodayUtcDate(new Date());
     const date30 = this.addDaysUtc(todayUtc, 30);
     const date31 = this.addDaysUtc(todayUtc, 31);
@@ -284,17 +417,15 @@ export class ContractService {
     const date90 = this.addDaysUtc(todayUtc, 90);
 
     const baseWhere: any = {};
-    const isGlobalHR = Boolean(
-      currentUser?.roles.some((r) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r))
-    );
-    const isUnitHead = Boolean(currentUser?.roles.includes("ROLE_UNIT_HEAD"));
+    const isGlobalHR = user.roles.some((r) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r));
+    const isUnitHead = user.roles.includes("ROLE_UNIT_HEAD");
 
     if (!isGlobalHR && !isUnitHead) {
       throw new AppError(403, "FORBIDDEN", "Bạn không có quyền xem thống kê cảnh báo hợp đồng.");
     }
 
     if (!isGlobalHR) {
-      if (!currentUser?.unitsManaged || currentUser.unitsManaged.length === 0) {
+      if (!user.unitsManaged || user.unitsManaged.length === 0) {
         return {
           totalActive: 0,
           totalDefinite: 0,
@@ -306,7 +437,7 @@ export class ContractService {
       }
 
       const unitLists = await Promise.all(
-        currentUser.unitsManaged.map((unitId) => UnitService.getDescendantUnitIds(unitId))
+        user.unitsManaged.map((unitId) => UnitService.getDescendantUnitIds(unitId))
       );
       const allAllowedUnitIds = Array.from(new Set(unitLists.flat()));
 
@@ -384,6 +515,7 @@ export class ContractService {
     id: string,
     currentUser?: AuthUser
   ): Promise<ContractDetailDto> {
+    const user = this.assertAuthenticated(currentUser);
     const c = await prisma.employmentContract.findUnique({
       where: { id },
       include: {
@@ -394,6 +526,7 @@ export class ContractService {
             fullName: true,
             assignments: {
               orderBy: { startDate: "desc" },
+              take: 50,
               include: {
                 unit: { select: { name: true } },
                 position: { select: { name: true } },
@@ -413,13 +546,11 @@ export class ContractService {
     }
 
     // Kiểm tra quyền (ROLE_SYSADMIN không có quyền truy cập phân hệ hợp đồng)
-    const isGlobalHR = Boolean(
-      currentUser?.roles.some((r) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r))
-    );
+    const isGlobalHR = user.roles.some((r) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r));
     const isSelf = Boolean(
-      currentUser?.employeeId &&
-        currentUser.employeeId === c.employeeId &&
-        currentUser.roles.some((r) =>
+      user.employeeId &&
+        user.employeeId === c.employeeId &&
+        user.roles.some((r) =>
           ["ROLE_EMPLOYEE", "ROLE_UNIT_HEAD", "ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)
         )
     );
@@ -427,12 +558,12 @@ export class ContractService {
     if (!isSelf && !isGlobalHR) {
       let hasUnitAccess = false;
       if (
-        currentUser?.roles.includes("ROLE_UNIT_HEAD") &&
-        currentUser.unitsManaged &&
-        currentUser.unitsManaged.length > 0
+        user.roles.includes("ROLE_UNIT_HEAD") &&
+        user.unitsManaged &&
+        user.unitsManaged.length > 0
       ) {
         const unitLists = await Promise.all(
-          currentUser.unitsManaged.map((unitId) => UnitService.getDescendantUnitIds(unitId))
+          user.unitsManaged.map((unitId) => UnitService.getDescendantUnitIds(unitId))
         );
         const allAllowedUnitIds = new Set(unitLists.flat());
         const activeAssignments = c.employee.assignments.filter((a) => a.status === "ACTIVE");
@@ -502,11 +633,14 @@ export class ContractService {
 
   /**
    * Tạo hợp đồng lao động mới (chặn nhân sự đã nghỉ việc & chặn hợp đồng hiệu lực chồng chéo)
+   * Hỗ trợ tạo ở trạng thái DRAFT hoặc ACTIVE (mặc định ACTIVE).
    */
   public static async createContract(
     input: CreateContractInput,
     currentUser?: AuthUser
   ): Promise<ContractDto> {
+    const user = this.assertCanManageContracts(currentUser);
+    const targetStatus: ContractStatus = input.status === "DRAFT" ? "DRAFT" : "ACTIVE";
     const signedDateObj = new Date(`${input.signedDate}T00:00:00.000Z`);
     const effectiveDateObj = new Date(`${input.effectiveDate}T00:00:00.000Z`);
     const expiryDateObj =
@@ -514,7 +648,11 @@ export class ContractService {
         ? null
         : new Date(`${input.expiryDate}T00:00:00.000Z`);
 
+    this.validateContractDates(input.contractType, effectiveDateObj, expiryDateObj);
+
     const { emp, contract } = await prisma.$transaction(async (tx) => {
+      await this.acquireEmployeeContractLock(tx, input.employeeId);
+
       // 1. Kiểm tra tồn tại và trạng thái nhân sự
       const employee = await tx.employee.findUnique({
         where: { id: input.employeeId },
@@ -538,7 +676,7 @@ export class ContractService {
         throw new AppError(
           409,
           "CONFLICT_STATE",
-          "Không thể tạo hợp đồng hiệu lực cho nhân sự đã thôi việc hoặc nghỉ hưu."
+          "Không thể tạo hợp đồng cho nhân sự đã thôi việc hoặc nghỉ hưu."
         );
       }
 
@@ -555,26 +693,22 @@ export class ContractService {
         );
       }
 
-      // 3. Kiểm tra trùng lặp khoảng thời gian với hợp đồng ACTIVE hiện có của nhân sự
-      const overlapping = await tx.employmentContract.findFirst({
-        where: {
-          employeeId: input.employeeId,
-          status: "ACTIVE",
-          AND: [
-            {
-              OR: [{ expiryDate: null }, { expiryDate: { gte: effectiveDateObj } }],
-            },
-            ...(expiryDateObj ? [{ effectiveDate: { lte: expiryDateObj } }] : []),
-          ],
-        },
-      });
-
-      if (overlapping) {
-        throw new AppError(
-          409,
-          "CONFLICT_STATE",
-          `Nhân sự đã có hợp đồng đang hiệu lực (${overlapping.contractNumber}) trong khoảng thời gian này.`
+      // 3. Kiểm tra trùng lặp khoảng thời gian với hợp đồng ACTIVE hiện có (khi tạo hợp đồng ACTIVE)
+      if (targetStatus === "ACTIVE") {
+        const overlapping = await this.findOverlappingActiveContract(
+          tx,
+          input.employeeId,
+          effectiveDateObj,
+          expiryDateObj
         );
+
+        if (overlapping) {
+          throw new AppError(
+            409,
+            "CONFLICT_STATE",
+            `Nhân sự đã có hợp đồng đang hiệu lực (${overlapping.contractNumber}) trong khoảng thời gian này.`
+          );
+        }
       }
 
       if (input.fileAssetId) {
@@ -598,13 +732,37 @@ export class ContractService {
           expiryDate: expiryDateObj,
           salaryCoefficient: input.salaryCoefficient,
           fileAssetId: input.fileAssetId || null,
-          status: "ACTIVE",
+          status: targetStatus,
         },
       });
 
+      // 5. Nếu tạo hợp đồng ACTIVE cho nhân sự chưa có sự kiện HIRED, đồng bộ tạo EmploymentEvent nguyên tử
+      if (targetStatus === "ACTIVE") {
+        const hasHiredEvent = await tx.employmentEvent.findFirst({
+          where: { employeeId: input.employeeId, eventType: "HIRED" },
+          select: { id: true },
+        });
+        if (!hasHiredEvent) {
+          const primaryAssignment = employee.assignments[0];
+          await tx.employmentEvent.create({
+            data: {
+              employeeId: input.employeeId,
+              eventType: EmploymentEventType.HIRED,
+              decisionNumber: created.contractNumber,
+              decisionDate: signedDateObj,
+              effectiveDate: effectiveDateObj,
+              toUnitId: primaryAssignment?.unitId ?? null,
+              toPositionId: primaryAssignment?.positionId ?? null,
+              note: `Ký kết hợp đồng lao động ${created.contractNumber} (${created.contractType})`,
+              fileAssetId: input.fileAssetId || null,
+            },
+          });
+        }
+      }
+
       await tx.auditEvent.create({
         data: {
-          userId: currentUser?.id ?? null,
+          userId: user.id,
           action: "CONTRACT_CREATED",
           entityName: "EmploymentContract",
           entityId: created.id,
@@ -612,6 +770,7 @@ export class ContractService {
             employeeId: input.employeeId,
             contractNumber: created.contractNumber,
             contractType: created.contractType,
+            status: created.status,
             effectiveDate: input.effectiveDate,
             expiryDate: input.expiryDate ?? null,
           },
@@ -621,32 +780,393 @@ export class ContractService {
       return { emp: employee, contract: created };
     });
 
-    const primaryAssignment = emp.assignments[0];
-    const { daysRemaining, alertLevel } = this.calculateExpiryAlert(
-      contract.contractType,
-      contract.expiryDate,
-      new Date()
-    );
+    return this.toContractDto(contract, emp);
+  }
 
-    return {
-      id: contract.id,
-      employeeId: contract.employeeId,
-      employeeCode: emp.employeeCode,
-      employeeName: emp.fullName,
-      unitName: primaryAssignment?.unit?.name || null,
-      positionName: primaryAssignment?.position?.name || null,
-      contractNumber: contract.contractNumber,
-      contractType: contract.contractType as any,
-      signedDate: contract.signedDate.toISOString().split("T")[0],
-      effectiveDate: contract.effectiveDate.toISOString().split("T")[0],
-      expiryDate: contract.expiryDate ? contract.expiryDate.toISOString().split("T")[0] : null,
-      salaryCoefficient: Number(contract.salaryCoefficient),
-      status: contract.status as any,
-      daysRemaining,
-      alertLevel,
-      parentContractId: contract.parentContractId,
-      createdAt: contract.createdAt.toISOString(),
-    };
+  /**
+   * Chỉnh sửa hợp đồng ở trạng thái DRAFT (chặn sửa hợp đồng đã ký ACTIVE / RENEWED / TERMINATED / EXPIRED)
+   */
+  public static async updateContract(
+    id: string,
+    input: UpdateContractInput,
+    currentUser?: AuthUser
+  ): Promise<ContractDto> {
+    const user = this.assertCanManageContracts(currentUser);
+
+    const { emp, contract } = await prisma.$transaction(async (tx) => {
+      const existing = await tx.employmentContract.findUnique({
+        where: { id },
+        select: { id: true, employeeId: true },
+      });
+
+      if (!existing) {
+        throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy hợp đồng lao động.");
+      }
+
+      await this.acquireEmployeeContractLock(tx, existing.employeeId);
+
+      const current = await tx.employmentContract.findUnique({
+        where: { id },
+        include: {
+          employee: {
+            select: {
+              id: true,
+              employeeCode: true,
+              fullName: true,
+              employmentStatus: true,
+              assignments: {
+                where: { assignmentType: "PRIMARY", status: "ACTIVE" },
+                include: {
+                  unit: { select: { name: true } },
+                  position: { select: { name: true } },
+                },
+                take: 1,
+              },
+            },
+          },
+        },
+      });
+
+      if (!current) {
+        throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy hợp đồng lao động.");
+      }
+
+      if (current.status !== "DRAFT") {
+        throw new AppError(
+          409,
+          "CONFLICT_STATE",
+          `Không thể chỉnh sửa hợp đồng đang ở trạng thái ${current.status}. Chỉ hợp đồng DRAFT mới được phép chỉnh sửa.`
+        );
+      }
+
+      const nextContractType = (input.contractType ?? current.contractType) as ContractType;
+      const nextSignedDate = input.signedDate
+        ? new Date(`${input.signedDate}T00:00:00.000Z`)
+        : current.signedDate;
+      const nextEffectiveDate = input.effectiveDate
+        ? new Date(`${input.effectiveDate}T00:00:00.000Z`)
+        : current.effectiveDate;
+      const nextExpiryDate =
+        nextContractType === "INDEFINITE_TERM" && input.expiryDate === undefined
+          ? null
+          : input.expiryDate === undefined
+          ? current.expiryDate
+          : input.expiryDate === null
+          ? null
+          : new Date(`${input.expiryDate}T00:00:00.000Z`);
+
+      this.validateContractDates(nextContractType, nextEffectiveDate, nextExpiryDate);
+
+      if (input.contractNumber && input.contractNumber !== current.contractNumber) {
+        const dup = await tx.employmentContract.findUnique({
+          where: { contractNumber: input.contractNumber },
+          select: { id: true },
+        });
+        if (dup) {
+          throw new AppError(
+            409,
+            "CONFLICT_STATE",
+            `Số hợp đồng ${input.contractNumber} đã tồn tại.`
+          );
+        }
+      }
+
+      if (input.fileAssetId) {
+        const asset = await tx.fileAsset.findUnique({
+          where: { id: input.fileAssetId },
+          select: { id: true },
+        });
+        if (!asset) {
+          throw new AppError(422, "VALIDATION_FAILED", "Tệp đính kèm (fileAssetId) không tồn tại.");
+        }
+      }
+
+      const updatedCount = await tx.employmentContract.updateMany({
+        where: { id, status: "DRAFT" },
+        data: {
+          ...(input.contractNumber !== undefined ? { contractNumber: input.contractNumber } : {}),
+          ...(input.contractType !== undefined ? { contractType: nextContractType } : {}),
+          ...(input.signedDate !== undefined ? { signedDate: nextSignedDate } : {}),
+          ...(input.effectiveDate !== undefined ? { effectiveDate: nextEffectiveDate } : {}),
+          expiryDate: nextExpiryDate,
+          ...(input.salaryCoefficient !== undefined
+            ? { salaryCoefficient: input.salaryCoefficient }
+            : {}),
+          ...(input.fileAssetId !== undefined ? { fileAssetId: input.fileAssetId } : {}),
+        },
+      });
+
+      if (updatedCount.count !== 1) {
+        throw new AppError(
+          409,
+          "CONFLICT_STATE",
+          "Hợp đồng đã thay đổi trạng thái bởi giao dịch khác, không thể chỉnh sửa."
+        );
+      }
+
+      const updated = await tx.employmentContract.findUniqueOrThrow({ where: { id } });
+
+      await tx.auditEvent.create({
+        data: {
+          userId: user.id,
+          action: "CONTRACT_UPDATED",
+          entityName: "EmploymentContract",
+          entityId: id,
+          diffData: {
+            contractNumber: updated.contractNumber,
+            contractType: updated.contractType,
+            effectiveDate: updated.effectiveDate.toISOString().split("T")[0],
+            expiryDate: updated.expiryDate ? updated.expiryDate.toISOString().split("T")[0] : null,
+          },
+        },
+      });
+
+      return { emp: current.employee, contract: updated };
+    });
+
+    return this.toContractDto(contract, emp);
+  }
+
+  /**
+   * Ký duyệt & kích hoạt hợp đồng (DRAFT -> ACTIVE) và tạo EmploymentEvent nguyên tử trong cùng transaction
+   */
+  public static async signContract(
+    id: string,
+    input: SignContractInput = {},
+    currentUser?: AuthUser
+  ): Promise<ContractDto> {
+    const user = this.assertCanManageContracts(currentUser);
+
+    const { emp, contract } = await prisma.$transaction(async (tx) => {
+      const existing = await tx.employmentContract.findUnique({
+        where: { id },
+        select: { id: true, employeeId: true },
+      });
+
+      if (!existing) {
+        throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy hợp đồng lao động.");
+      }
+
+      await this.acquireEmployeeContractLock(tx, existing.employeeId);
+
+      const current = await tx.employmentContract.findUnique({
+        where: { id },
+        include: {
+          employee: {
+            select: {
+              id: true,
+              employeeCode: true,
+              fullName: true,
+              employmentStatus: true,
+              assignments: {
+                where: { assignmentType: "PRIMARY", status: "ACTIVE" },
+                include: {
+                  unit: { select: { id: true, name: true } },
+                  position: { select: { id: true, name: true } },
+                },
+                take: 1,
+              },
+            },
+          },
+        },
+      });
+
+      if (!current) {
+        throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy hợp đồng lao động.");
+      }
+
+      if (current.status !== "DRAFT") {
+        throw new AppError(
+          409,
+          "CONFLICT_STATE",
+          `Không thể ký hợp đồng đang ở trạng thái ${current.status}. Chỉ hợp đồng DRAFT mới được phép ký kích hoạt.`
+        );
+      }
+
+      if (["RESIGNED", "RETIRED"].includes(current.employee.employmentStatus)) {
+        throw new AppError(
+          409,
+          "CONFLICT_STATE",
+          "Không thể ký kích hoạt hợp đồng cho nhân sự đã thôi việc hoặc nghỉ hưu."
+        );
+      }
+
+      this.validateContractDates(current.contractType, current.effectiveDate, current.expiryDate);
+
+      const overlapping = await this.findOverlappingActiveContract(
+        tx,
+        current.employeeId,
+        current.effectiveDate,
+        current.expiryDate,
+        id
+      );
+
+      if (overlapping) {
+        throw new AppError(
+          409,
+          "CONFLICT_STATE",
+          `Nhân sự đã có hợp đồng đang hiệu lực (${overlapping.contractNumber}) trong khoảng thời gian này.`
+        );
+      }
+
+      const finalSignedDate = input.signedDate
+        ? new Date(`${input.signedDate}T00:00:00.000Z`)
+        : current.signedDate;
+
+      const updatedCount = await tx.employmentContract.updateMany({
+        where: { id, status: "DRAFT" },
+        data: {
+          status: "ACTIVE",
+          signedDate: finalSignedDate,
+        },
+      });
+
+      if (updatedCount.count !== 1) {
+        throw new AppError(
+          409,
+          "CONFLICT_STATE",
+          "Hợp đồng đã được ký hoặc thay đổi trạng thái bởi giao dịch khác."
+        );
+      }
+
+      const updated = await tx.employmentContract.findUniqueOrThrow({ where: { id } });
+
+      const hasHiredEvent = await tx.employmentEvent.findFirst({
+        where: { employeeId: current.employeeId, eventType: "HIRED" },
+        select: { id: true },
+      });
+
+      const resolvedEventType: EmploymentEventType =
+        input.eventType ?? (hasHiredEvent ? EmploymentEventType.PROMOTED : EmploymentEventType.HIRED);
+      const primaryAssignment = current.employee.assignments[0];
+
+      const createdEvent = await tx.employmentEvent.create({
+        data: {
+          employeeId: current.employeeId,
+          eventType: resolvedEventType,
+          decisionNumber: input.decisionNumber || updated.contractNumber,
+          decisionDate: finalSignedDate,
+          effectiveDate: updated.effectiveDate,
+          toUnitId: primaryAssignment?.unitId ?? null,
+          toPositionId: primaryAssignment?.positionId ?? null,
+          note:
+            input.note ||
+            `Ký kết và kích hoạt hợp đồng ${updated.contractNumber} (${updated.contractType})`,
+          fileAssetId: updated.fileAssetId,
+        },
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          userId: user.id,
+          action: "CONTRACT_SIGNED",
+          entityName: "EmploymentContract",
+          entityId: id,
+          diffData: {
+            previousStatus: "DRAFT",
+            newStatus: "ACTIVE",
+            contractNumber: updated.contractNumber,
+            employmentEventId: createdEvent.id,
+            employmentEventType: resolvedEventType,
+          },
+        },
+      });
+
+      return { emp: current.employee, contract: updated };
+    });
+
+    return this.toContractDto(contract, emp);
+  }
+
+  /**
+   * Chấm dứt hợp đồng đang hiệu lực (ACTIVE -> TERMINATED)
+   */
+  public static async terminateContract(
+    id: string,
+    input: TerminateContractInput = {},
+    currentUser?: AuthUser
+  ): Promise<ContractDto> {
+    const user = this.assertCanManageContracts(currentUser);
+
+    const { emp, contract } = await prisma.$transaction(async (tx) => {
+      const existing = await tx.employmentContract.findUnique({
+        where: { id },
+        select: { id: true, employeeId: true },
+      });
+
+      if (!existing) {
+        throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy hợp đồng lao động.");
+      }
+
+      await this.acquireEmployeeContractLock(tx, existing.employeeId);
+
+      const current = await tx.employmentContract.findUnique({
+        where: { id },
+        include: {
+          employee: {
+            select: {
+              id: true,
+              employeeCode: true,
+              fullName: true,
+              assignments: {
+                where: { assignmentType: "PRIMARY", status: "ACTIVE" },
+                include: {
+                  unit: { select: { name: true } },
+                  position: { select: { name: true } },
+                },
+                take: 1,
+              },
+            },
+          },
+        },
+      });
+
+      if (!current) {
+        throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy hợp đồng lao động.");
+      }
+
+      if (current.status !== "ACTIVE") {
+        throw new AppError(
+          409,
+          "CONFLICT_STATE",
+          `Chỉ hợp đồng đang ở trạng thái ACTIVE mới có thể chấm dứt (trạng thái hiện tại: ${current.status}).`
+        );
+      }
+
+      const updatedCount = await tx.employmentContract.updateMany({
+        where: { id, status: "ACTIVE" },
+        data: { status: "TERMINATED" },
+      });
+
+      if (updatedCount.count !== 1) {
+        throw new AppError(
+          409,
+          "CONFLICT_STATE",
+          "Hợp đồng đã thay đổi trạng thái bởi giao dịch khác."
+        );
+      }
+
+      const updated = await tx.employmentContract.findUniqueOrThrow({ where: { id } });
+
+      await tx.auditEvent.create({
+        data: {
+          userId: user.id,
+          action: "CONTRACT_TERMINATED",
+          entityName: "EmploymentContract",
+          entityId: id,
+          diffData: {
+            previousStatus: "ACTIVE",
+            newStatus: "TERMINATED",
+            contractNumber: updated.contractNumber,
+            reason: input.reason || null,
+          },
+        },
+      });
+
+      return { emp: current.employee, contract: updated };
+    });
+
+    return this.toContractDto(contract, emp);
   }
 
   /**
@@ -657,6 +1177,7 @@ export class ContractService {
     input: RenewContractInput,
     currentUser?: AuthUser
   ): Promise<ContractDto> {
+    const user = this.assertCanManageContracts(currentUser);
     const signedDateObj = new Date(`${input.signedDate}T00:00:00.000Z`);
     const effectiveDateObj = new Date(`${input.effectiveDate}T00:00:00.000Z`);
     const expiryDateObj =
@@ -664,8 +1185,21 @@ export class ContractService {
         ? null
         : new Date(`${input.expiryDate}T00:00:00.000Z`);
 
-    // Toàn bộ kiểm tra trạng thái + cập nhật có điều kiện + tạo hợp đồng mới chạy nguyên tử trong $transaction
+    this.validateContractDates(input.contractType, effectiveDateObj, expiryDateObj);
+
+    // Toàn bộ kiểm tra trạng thái + khóa theo employeeId + cập nhật có điều kiện + tạo hợp đồng mới chạy nguyên tử trong $transaction
     const { parentContract, newContract } = await prisma.$transaction(async (tx) => {
+      const parentSeed = await tx.employmentContract.findUnique({
+        where: { id: parentContractId },
+        select: { id: true, employeeId: true },
+      });
+
+      if (!parentSeed) {
+        throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy hợp đồng gốc cần gia hạn.");
+      }
+
+      await this.acquireEmployeeContractLock(tx, parentSeed.employeeId);
+
       const parent = await tx.employmentContract.findUnique({
         where: { id: parentContractId },
         include: {
@@ -739,6 +1273,23 @@ export class ContractService {
         }
       }
 
+      // Chặn trường hợp nhân sự còn hợp đồng ACTIVE khác chồng chéo thời gian
+      const overlappingOther = await this.findOverlappingActiveContract(
+        tx,
+        parent.employeeId,
+        effectiveDateObj,
+        expiryDateObj,
+        parentContractId
+      );
+
+      if (overlappingOther) {
+        throw new AppError(
+          409,
+          "CONFLICT_STATE",
+          `Nhân sự đã có hợp đồng hiệu lực khác (${overlappingOther.contractNumber}) trùng thời gian.`
+        );
+      }
+
       // Cập nhật có điều kiện chống race-condition khi 2 request gia hạn cùng lúc
       const updatedParent = await tx.employmentContract.updateMany({
         where: {
@@ -753,29 +1304,6 @@ export class ContractService {
           409,
           "CONFLICT_STATE",
           "Hợp đồng gốc đã được gia hạn hoặc thay đổi trạng thái bởi giao dịch khác."
-        );
-      }
-
-      // Chặn trường hợp nhân sự còn hợp đồng ACTIVE khác chồng chéo thời gian
-      const overlappingOther = await tx.employmentContract.findFirst({
-        where: {
-          employeeId: parent.employeeId,
-          id: { not: parentContractId },
-          status: "ACTIVE",
-          AND: [
-            {
-              OR: [{ expiryDate: null }, { expiryDate: { gte: effectiveDateObj } }],
-            },
-            ...(expiryDateObj ? [{ effectiveDate: { lte: expiryDateObj } }] : []),
-          ],
-        },
-      });
-
-      if (overlappingOther) {
-        throw new AppError(
-          409,
-          "CONFLICT_STATE",
-          `Nhân sự đã có hợp đồng hiệu lực khác (${overlappingOther.contractNumber}) trùng thời gian.`
         );
       }
 
@@ -797,7 +1325,7 @@ export class ContractService {
 
       await tx.auditEvent.create({
         data: {
-          userId: currentUser?.id ?? null,
+          userId: user.id,
           action: "CONTRACT_RENEWED",
           entityName: "EmploymentContract",
           entityId: created.id,
@@ -816,31 +1344,6 @@ export class ContractService {
       return { parentContract: parent, newContract: created };
     });
 
-    const primaryAssignment = parentContract.employee.assignments[0];
-    const { daysRemaining, alertLevel } = this.calculateExpiryAlert(
-      newContract.contractType,
-      newContract.expiryDate,
-      new Date()
-    );
-
-    return {
-      id: newContract.id,
-      employeeId: newContract.employeeId,
-      employeeCode: parentContract.employee.employeeCode,
-      employeeName: parentContract.employee.fullName,
-      unitName: primaryAssignment?.unit?.name || null,
-      positionName: primaryAssignment?.position?.name || null,
-      contractNumber: newContract.contractNumber,
-      contractType: newContract.contractType as any,
-      signedDate: newContract.signedDate.toISOString().split("T")[0],
-      effectiveDate: newContract.effectiveDate.toISOString().split("T")[0],
-      expiryDate: newContract.expiryDate ? newContract.expiryDate.toISOString().split("T")[0] : null,
-      salaryCoefficient: Number(newContract.salaryCoefficient),
-      status: newContract.status as any,
-      daysRemaining,
-      alertLevel,
-      parentContractId: newContract.parentContractId,
-      createdAt: newContract.createdAt.toISOString(),
-    };
+    return this.toContractDto(newContract, parentContract.employee);
   }
 }

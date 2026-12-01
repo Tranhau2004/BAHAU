@@ -18,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
+import { authFetch, getAuthHeaders } from '../lib/security'
 
 interface FaceCheckInModalProps {
   isOpen: boolean
@@ -45,6 +46,7 @@ export function FaceCheckInModal({
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const animFrameRef = useRef<number | null>(null)
   const autoTriggeredRef = useRef<boolean>(false)
+  const submittingRef = useRef<boolean>(false)
 
   // Strict shift action:
   // If already checked in and not checked out -> strictly 'checkout'
@@ -92,7 +94,9 @@ export function FaceCheckInModal({
   useEffect(() => {
     if (!isOpen) return
 
+    let cancelled = false
     autoTriggeredRef.current = false
+    submittingRef.current = false
     setScanProgress(0)
     setIsVirtualTerminal(false)
     setResultMessage(null)
@@ -111,6 +115,10 @@ export function FaceCheckInModal({
           },
           audio: false,
         })
+        if (cancelled) {
+          mediaStream.getTracks().forEach((track) => track.stop())
+          return
+        }
         currentStream = mediaStream
         setStream(mediaStream)
         if (videoRef.current) {
@@ -118,6 +126,7 @@ export function FaceCheckInModal({
           videoRef.current.play().catch(() => {})
         }
       } catch (err: any) {
+        if (cancelled) return
         console.warn('Physical camera unavailable, activating Virtual Biometric Terminal:', err)
         setIsVirtualTerminal(true)
       }
@@ -126,9 +135,11 @@ export function FaceCheckInModal({
     initCamera()
 
     return () => {
+      cancelled = true
       if (currentStream) {
         currentStream.getTracks().forEach((track) => track.stop())
       }
+      setStream(null)
       if (animFrameRef.current) {
         cancelAnimationFrame(animFrameRef.current)
       }
@@ -338,7 +349,8 @@ export function FaceCheckInModal({
   }, [isOpen, resultMessage, activeAction, processingAction, isVirtualTerminal, stream])
 
   const handleCaptureAndSubmit = async (type: 'checkin' | 'checkout') => {
-    if (processingAction) return
+    if (submittingRef.current || processingAction) return
+    submittingRef.current = true
     setProcessingAction(type)
 
     // Flash camera shutter effect
@@ -386,17 +398,9 @@ export function FaceCheckInModal({
     const vnHour = Number(vnHourStr) || 0
 
     try {
-      const token =
-        typeof window !== 'undefined' ? localStorage.getItem('bahau_session_id') : null
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`
-      }
-
-      const res = await fetch(endpoint, {
+      const res = await authFetch(endpoint, {
         method: 'POST',
-        credentials: 'include',
-        headers,
+        headers: getAuthHeaders(true),
         body: JSON.stringify({
           snapshot: snapshotBase64 || 'virtual_biometric_data',
           deviceSource: stream ? 'WEBCAM_BIOMETRIC_TERMINAL' : 'AI_VIRTUAL_BIOMETRIC_TERMINAL',
@@ -485,6 +489,7 @@ export function FaceCheckInModal({
         statusBadge: 'NETWORK_ERROR',
       })
     } finally {
+      submittingRef.current = false
       setProcessingAction(null)
     }
   }
@@ -646,7 +651,11 @@ export function FaceCheckInModal({
               <div className="mt-6 flex gap-3">
                 {resultMessage.type === 'error' && (
                   <button
-                    onClick={() => setResultMessage(null)}
+                    onClick={() => {
+                      autoTriggeredRef.current = false
+                      setScanProgress(0)
+                      setResultMessage(null)
+                    }}
                     className="rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 px-5 py-2.5 text-xs font-bold text-white transition cursor-pointer"
                   >
                     Thử lại
