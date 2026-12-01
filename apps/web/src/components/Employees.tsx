@@ -1,5 +1,6 @@
 'use client'
 
+import { getAuthHeaders } from '../lib/security'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { AlertCircle, ArrowRight, Loader2, RefreshCw, Search, Stamp, X } from 'lucide-react'
@@ -61,15 +62,6 @@ function mapUiStatus(status: ApiEmployee['employmentStatus']): 'active' | 'on_le
   if (status === 'ON_LEAVE') return 'on_leave'
   if (status === 'RESIGNED' || status === 'RETIRED') return 'pending'
   return 'active'
-}
-
-function getAuthHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {}
-  if (typeof window !== 'undefined') {
-    const token = window.localStorage.getItem('bahau_session_id')
-    if (token) headers['Authorization'] = `Bearer ${token}`
-  }
-  return headers
 }
 
 export function Employees() {

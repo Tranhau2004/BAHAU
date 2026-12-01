@@ -17,6 +17,28 @@ import { UnitService } from "./unit.service.js";
 
 export class TrainingService {
   private static courseMaxParticipants = new Map<string, number>();
+  private static courseCommitmentMonths = new Map<string, number>();
+  private static courseLocks = new Map<string, Promise<void>>();
+
+  private static async withCourseLock<T>(courseId: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.courseLocks.get(courseId) || Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chained = previous.then(() => gate, () => gate);
+    this.courseLocks.set(courseId, chained);
+
+    await previous.catch(() => undefined);
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.courseLocks.get(courseId) === chained) {
+        this.courseLocks.delete(courseId);
+      }
+    }
+  }
 
   /**
    * Tính toán tình trạng cảnh báo hạn sử dụng của chứng chỉ (so sánh ngày lịch theo UTC+7)
@@ -133,34 +155,6 @@ export class TrainingService {
     }
 
     const certNumber = input.certificateNumber.trim();
-
-    // Kiểm tra trùng số hiệu chứng chỉ trên toàn hệ thống (ngoại trừ các chứng chỉ đã REJECTED)
-    const existingActive = await prisma.certificate.findFirst({
-      where: {
-        certificateNumber: certNumber,
-        status: { not: "REJECTED" },
-      },
-    });
-
-    if (existingActive) {
-      throw new AppError(
-        409,
-        "DUPLICATE_ENTRY",
-        existingActive.employeeId === employeeId
-          ? `Số hiệu chứng chỉ '${input.certificateNumber}' đã được bạn khai báo trước đó`
-          : `Số hiệu chứng chỉ '${input.certificateNumber}' đã được khai báo trên hệ thống`
-      );
-    }
-
-    // Cho phép CBGV nộp lại chứng chỉ nếu bản ghi trước đó của chính họ bị REJECTED
-    const existingRejected = await prisma.certificate.findFirst({
-      where: {
-        employeeId,
-        certificateNumber: certNumber,
-        status: "REJECTED",
-      },
-    });
-
     const certInclude = {
       employee: {
         include: {
@@ -172,39 +166,81 @@ export class TrainingService {
       },
     };
 
-    const created = existingRejected
-      ? await prisma.certificate.update({
-          where: { id: existingRejected.id },
-          data: {
-            certificateType: input.certificateType,
-            name: input.name.trim(),
-            issuedBy: input.issuedBy.trim(),
-            issuedDate: new Date(input.issuedDate),
-            expiryDate: input.expiryDate ? new Date(input.expiryDate) : null,
-            score: input.score ? input.score.trim() : null,
-            fileUrl: input.fileUrl || null,
-            status: "PENDING",
-            verifiedById: null,
-            verifiedAt: null,
-            rejectionReason: null,
-          },
-          include: certInclude,
-        })
-      : await prisma.certificate.create({
-          data: {
-            employeeId,
-            certificateType: input.certificateType,
-            name: input.name.trim(),
+    let created;
+    try {
+      created = await prisma.$transaction(async (tx) => {
+        // Kiểm tra trùng số hiệu chứng chỉ trên toàn hệ thống (ngoại trừ các chứng chỉ đã REJECTED)
+        const existingActive = await tx.certificate.findFirst({
+          where: {
             certificateNumber: certNumber,
-            issuedBy: input.issuedBy.trim(),
-            issuedDate: new Date(input.issuedDate),
-            expiryDate: input.expiryDate ? new Date(input.expiryDate) : null,
-            score: input.score ? input.score.trim() : null,
-            fileUrl: input.fileUrl || null,
-            status: "PENDING",
+            status: { not: "REJECTED" },
           },
-          include: certInclude,
         });
+
+        if (existingActive) {
+          throw new AppError(
+            409,
+            "DUPLICATE_ENTRY",
+            existingActive.employeeId === employeeId
+              ? `Số hiệu chứng chỉ '${input.certificateNumber}' đã được bạn khai báo trước đó`
+              : `Số hiệu chứng chỉ '${input.certificateNumber}' đã được khai báo trên hệ thống`
+          );
+        }
+
+        // Cho phép CBGV nộp lại chứng chỉ nếu bản ghi trước đó của chính họ bị REJECTED
+        const existingRejected = await tx.certificate.findFirst({
+          where: {
+            employeeId,
+            certificateNumber: certNumber,
+            status: "REJECTED",
+          },
+        });
+
+        return existingRejected
+          ? await tx.certificate.update({
+              where: { id: existingRejected.id },
+              data: {
+                certificateType: input.certificateType,
+                name: input.name.trim(),
+                issuedBy: input.issuedBy.trim(),
+                issuedDate: new Date(input.issuedDate),
+                expiryDate: input.expiryDate ? new Date(input.expiryDate) : null,
+                score: input.score ? input.score.trim() : null,
+                fileUrl: input.fileUrl || null,
+                status: "PENDING",
+                verifiedById: null,
+                verifiedAt: null,
+                rejectionReason: null,
+              },
+              include: certInclude,
+            })
+          : await tx.certificate.create({
+              data: {
+                employeeId,
+                certificateType: input.certificateType,
+                name: input.name.trim(),
+                certificateNumber: certNumber,
+                issuedBy: input.issuedBy.trim(),
+                issuedDate: new Date(input.issuedDate),
+                expiryDate: input.expiryDate ? new Date(input.expiryDate) : null,
+                score: input.score ? input.score.trim() : null,
+                fileUrl: input.fileUrl || null,
+                status: "PENDING",
+              },
+              include: certInclude,
+            });
+      });
+    } catch (err: any) {
+      if (err instanceof AppError) throw err;
+      if (err?.code === "P2002") {
+        throw new AppError(
+          409,
+          "DUPLICATE_ENTRY",
+          `Số hiệu chứng chỉ '${input.certificateNumber}' đã được khai báo trên hệ thống`
+        );
+      }
+      throw err;
+    }
 
     const primaryAssignment = created.employee.assignments[0];
     const { daysUntilExpiry, alertStatus } = this.calculateExpiryAlert(created.expiryDate);

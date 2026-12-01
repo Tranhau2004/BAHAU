@@ -82,9 +82,12 @@ export default function DocumentVerificationPage() {
 
   const handleCopyHash = () => {
     if (data?.documentHash) {
-      navigator.clipboard.writeText(data.documentHash)
-      setCopiedHash(true)
-      setTimeout(() => setCopiedHash(false), 2500)
+      navigator.clipboard?.writeText(data.documentHash)
+        ?.then(() => {
+          setCopiedHash(true)
+          setTimeout(() => setCopiedHash(false), 2500)
+        })
+        .catch(() => {})
     }
   }
 

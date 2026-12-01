@@ -37,14 +37,34 @@ export type ResolutionType = z.infer<typeof ResolutionTypeEnum>;
 
 export const GenerateResolutionInputSchema = z.object({
   type: ResolutionTypeEnum,
-  recipientName: z.string().min(2),
-  recipientCode: z.string().min(2),
-  unitName: z.string().min(2),
-  contentTitle: z.string().min(5),
-  details: z.record(z.any()).optional(),
+  recipientName: z.string().trim().min(2).max(255),
+  recipientCode: z.string().trim().min(2).max(50),
+  unitName: z.string().trim().min(2).max(255),
+  contentTitle: z.string().trim().min(5).max(1000),
+  quorumRequired: z.number().int().min(1).max(15).optional(),
+  details: z
+    .record(
+      z.string().max(64),
+      z.union([z.string().max(500), z.number().finite(), z.boolean(), z.null()])
+    )
+    .optional(),
 });
 
 export type GenerateResolutionInput = z.infer<typeof GenerateResolutionInputSchema>;
+
+export const VoteExecutiveResolutionSchema = z.object({
+  resolutionNumber: z.string().trim().min(3).max(128),
+  decision: z.enum(["APPROVE", "REJECT"]),
+  comment: z.string().trim().max(1000).optional(),
+});
+
+export type VoteExecutiveResolutionInput = z.infer<typeof VoteExecutiveResolutionSchema>;
+
+export const ApproveExecutiveResolutionSchema = z.object({
+  resolutionNumber: z.string().trim().min(3).max(128),
+});
+
+export type ApproveExecutiveResolutionInput = z.infer<typeof ApproveExecutiveResolutionSchema>;
 
 export const ResolutionArticleSchema = z.object({
   articleNumber: z.number().int(),

@@ -1,10 +1,119 @@
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import QRCode from "qrcode";
+import { AppError } from "../middlewares/error.middleware.js";
 import type { SignedResolutionResponse } from "@bahau/contracts";
 
 export class PdfExportService {
+  private static getDefaultExportDir(): string {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    return path.resolve(currentDir, "../../../../storage/exports");
+  }
+
+  /**
+   * Chuẩn hóa và kiểm tra an toàn đường dẫn xuất file PDF (Chống Path Traversal & Symlink Escape)
+   */
+  public static resolveSafeExportPath(
+    targetPath: string,
+    baseDir: string = this.getDefaultExportDir()
+  ): string {
+    if (!targetPath || typeof targetPath !== "string" || targetPath.includes("\0")) {
+      throw new AppError(400, "BAD_REQUEST", "Đường dẫn xuất file PDF không hợp lệ.");
+    }
+    const decoded = (() => {
+      try {
+        return decodeURIComponent(targetPath);
+      } catch {
+        return targetPath;
+      }
+    })();
+    if (decoded.includes("\0") || /(^|[\\/])\.\.([\\/]|$)/.test(decoded)) {
+      throw new AppError(403, "FORBIDDEN", "Đường dẫn chứa ký tự điều hướng thư mục không được phép.");
+    }
+
+    const resolvedBase = path.resolve(baseDir);
+    const resolvedTarget = path.resolve(resolvedBase, targetPath);
+    if (
+      resolvedTarget !== resolvedBase &&
+      !resolvedTarget.startsWith(`${resolvedBase}${path.sep}`)
+    ) {
+      throw new AppError(403, "FORBIDDEN", "Đường dẫn xuất file PDF vượt ra ngoài thư mục cho phép.");
+    }
+
+    if (path.extname(resolvedTarget).toLowerCase() !== ".pdf") {
+      throw new AppError(422, "VALIDATION_FAILED", "File xuất ra bắt buộc có phần mở rộng .pdf.");
+    }
+
+    // Kiểm tra symlink ở thư mục gốc và các thư mục cha đang tồn tại
+    if (fs.existsSync(resolvedBase)) {
+      const realBase = fs.realpathSync(resolvedBase);
+      let cursor = path.dirname(resolvedTarget);
+      while (!fs.existsSync(cursor) && cursor !== path.dirname(cursor)) {
+        cursor = path.dirname(cursor);
+      }
+      if (fs.existsSync(cursor)) {
+        const realParent = fs.realpathSync(cursor);
+        if (realParent !== realBase && !realParent.startsWith(`${realBase}${path.sep}`)) {
+          throw new AppError(403, "FORBIDDEN", "Phát hiện liên kết tượng trưng (symlink) ra ngoài thư mục cho phép.");
+        }
+      }
+    }
+
+    return resolvedTarget;
+  }
+
+  /**
+   * Tạo tên file PDF an toàn từ số quyết định hoặc mã hồ sơ
+   */
+  public static sanitizePdfFilename(rawName: string): string {
+    const cleaned = (rawName || "document")
+      .replace(/[\\/\0\r\n"<>|:*?]+/g, "-")
+      .replace(/\.\.+/g, "-")
+      .replace(/[^a-zA-Z0-9._-]/g, "-")
+      .replace(/^-+|-+$/g, "");
+    return cleaned || "document";
+  }
+
+  /**
+   * Xuất và lưu file PDF vào thư mục an toàn trên đĩa (chống path traversal)
+   */
+  public static async exportResolutionPdfToFile(
+    doc: SignedResolutionResponse,
+    relativeOutputPath: string,
+    baseDir?: string
+  ): Promise<{ filePath: string; size: number }> {
+    const safePath = this.resolveSafeExportPath(relativeOutputPath, baseDir);
+    const pdfBytes = await this.generateResolutionPdf(doc);
+    fs.mkdirSync(path.dirname(safePath), { recursive: true });
+    fs.writeFileSync(safePath, pdfBytes, { mode: 0o600 });
+    return { filePath: safePath, size: pdfBytes.length };
+  }
+
+  private static resolveSafeVerificationUrl(doc: SignedResolutionResponse): string {
+    const baseUrl = (process.env.WEB_BASE_URL || "http://localhost:3000").replace(/\/+$/, "");
+    const canonicalUrl = `${baseUrl}/verify/${encodeURIComponent(doc.resolutionNumber)}`;
+    if (!doc.verificationUrl) {
+      return canonicalUrl;
+    }
+    try {
+      const expectedOrigin = new URL(baseUrl).origin;
+      const provided = new URL(doc.verificationUrl);
+      if (
+        provided.origin === expectedOrigin &&
+        provided.pathname.startsWith("/verify/") &&
+        (provided.protocol === "http:" || provided.protocol === "https:")
+      ) {
+        return provided.toString();
+      }
+    } catch {
+      // Fallback to canonicalUrl if invalid URL
+    }
+    return canonicalUrl;
+  }
+
   /**
    * Sinh mã QR Code dạng Data URL (base64) để hiển thị trên Web
    */
@@ -35,11 +144,15 @@ export class PdfExportService {
    * Chuyển đổi chuỗi tiếng Việt sang ASCII an toàn khi không tìm thấy TrueType font
    */
   private static sanitizeText(text: string): string {
-    return text
+    return (text || "")
+      .replace(/✓/g, "[OK]")
+      .replace(/·/g, "-")
+      .replace(/[–—]/g, "-")
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .replace(/đ/g, "d")
-      .replace(/Đ/g, "D");
+      .replace(/Đ/g, "D")
+      .replace(/[^\x20-\xFF]/g, " ");
   }
 
   /**
@@ -63,6 +176,7 @@ export class PdfExportService {
     const fontPaths = [
       { regular: "C:/Windows/Fonts/times.ttf", bold: "C:/Windows/Fonts/timesbd.ttf" },
       { regular: "C:/Windows/Fonts/arial.ttf", bold: "C:/Windows/Fonts/arialbd.ttf" },
+      { regular: "/System/Library/Fonts/Supplemental/Arial.ttf", bold: "/System/Library/Fonts/Supplemental/Arial Bold.ttf" },
       { regular: "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", bold: "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" },
     ];
 
@@ -431,9 +545,7 @@ export class PdfExportService {
     // =========================================================================
     // 6. NHÚNG MÃ QR CODE XÁC THỰC VĂN BẢN TRÊN TRANG ĐẦU
     // =========================================================================
-    const verifyUrl =
-      doc.verificationUrl ||
-      `${(process.env.WEB_BASE_URL || "http://localhost:3000").replace(/\/+$/, "")}/verify/${encodeURIComponent(doc.resolutionNumber)}`;
+    const verifyUrl = this.resolveSafeVerificationUrl(doc);
 
     try {
       const qrPngBuffer = await this.generateQrBuffer(verifyUrl);

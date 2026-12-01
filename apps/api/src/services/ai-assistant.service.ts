@@ -14,16 +14,25 @@ export class AiAssistantService {
    * Giải quyết AuthUser đầy đủ từ DB nếu caller chỉ truyền userId
    */
   private static async resolveAuthUser(userId: string): Promise<AuthUser> {
+    const now = new Date();
+    const todayStartUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
     try {
       const user = await prisma.user.findUnique({
         where: { id: userId },
         include: {
-          roleAssignments: { include: { role: { select: { code: true } } } },
+          roleAssignments: {
+            where: {
+              validFrom: { lte: now },
+              OR: [{ validTo: null }, { validTo: { gte: todayStartUtc } }],
+            },
+            include: { role: { select: { code: true } } },
+          },
           employee: {
             select: {
               id: true,
               employeeCode: true,
               fullName: true,
+              employmentStatus: true,
               assignments: {
                 where: { status: "ACTIVE", isHeadOfUnit: true },
                 select: { unitId: true },
@@ -33,8 +42,11 @@ export class AiAssistantService {
         },
       });
 
-      if (!user) {
-        throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy tài khoản người dùng.");
+      if (!user || user.status !== "ACTIVE") {
+        throw new AppError(403, "FORBIDDEN", "Tài khoản không hoạt động hoặc không có quyền sử dụng Trợ lý AI.");
+      }
+      if (user.employee?.employmentStatus === "RESIGNED" || user.employee?.employmentStatus === "RETIRED") {
+        throw new AppError(403, "FORBIDDEN", "Hồ sơ nhân sự đã ngừng công tác, không thể thao tác qua Trợ lý AI.");
       }
 
       return {
@@ -49,16 +61,7 @@ export class AiAssistantService {
       };
     } catch (err) {
       if (err instanceof AppError) throw err;
-      return {
-        id: userId,
-        email: "",
-        employeeId: null,
-        employeeCode: null,
-        fullName: null,
-        roles: ["ROLE_EMPLOYEE"],
-        permissions: [],
-        unitsManaged: [],
-      };
+      throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể xác thực tài khoản Trợ lý AI.");
     }
   }
 

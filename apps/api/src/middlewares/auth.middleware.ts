@@ -12,18 +12,23 @@ declare global {
   }
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function authenticate(
   req: Request,
   _res: Response,
   next: NextFunction
 ): Promise<void> {
   const authHeader = req.headers.authorization;
-  const bearerToken = authHeader?.startsWith("Bearer ")
-    ? authHeader.slice(7).trim()
-    : undefined;
-  const sessionId = bearerToken || req.cookies?.["bahau_session"];
+  const bearerMatch = typeof authHeader === "string" ? /^Bearer\s+(\S+)$/i.exec(authHeader.trim()) : null;
+  const bearerToken = bearerMatch ? bearerMatch[1] : undefined;
+  const cookieToken =
+    typeof req.cookies?.["bahau_session"] === "string"
+      ? req.cookies["bahau_session"].trim()
+      : undefined;
+  const sessionId = bearerToken || cookieToken;
 
-  if (!sessionId) {
+  if (!sessionId || !UUID_REGEX.test(sessionId)) {
     return next();
   }
 
@@ -34,7 +39,7 @@ export async function authenticate(
       req.sessionId = sessionId;
     }
   } catch (err) {
-    console.error("[Auth Middleware] Error resolving session:", err);
+    console.error("[Auth Middleware] Error resolving session:", err instanceof Error ? err.message : "Unknown error");
   }
 
   next();

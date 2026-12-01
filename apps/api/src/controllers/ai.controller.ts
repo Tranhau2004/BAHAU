@@ -29,9 +29,13 @@ export class AiController {
    */
   static async chat(req: Request, res: Response, next: NextFunction) {
     try {
-      const authUser = req.user!;
+      const authUser = req.user;
+      if (!authUser) {
+        throw new AppError(401, "UNAUTHENTICATED", "Vui lòng đăng nhập để sử dụng Trợ lý ảo AI.");
+      }
       const validated = AiChatRequestSchema.parse(req.body);
       const sessionId = resolveEffectiveSessionId(req, validated.sessionId);
+      aiLogService.assertCanChat(sessionId, authUser.id);
       const data = await AiAssistantService.chat(authUser.id, validated, authUser, sessionId);
       res.status(200).json({
         success: true,
@@ -47,14 +51,18 @@ export class AiController {
    */
   static async chatStream(req: Request, res: Response, next: NextFunction) {
     let validated;
+    let sessionId: string;
+    const authUser = req.user;
     try {
+      if (!authUser) {
+        throw new AppError(401, "UNAUTHENTICATED", "Vui lòng đăng nhập để sử dụng Trợ lý ảo AI.");
+      }
       validated = AiChatRequestSchema.parse(req.body);
+      sessionId = resolveEffectiveSessionId(req, validated.sessionId);
+      aiLogService.assertCanChat(sessionId, authUser.id);
     } catch (error) {
       return next(error);
     }
-
-    const authUser = req.user!;
-    const sessionId = resolveEffectiveSessionId(req, validated.sessionId);
 
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
     res.setHeader("Cache-Control", "private, no-store, no-transform");
@@ -63,7 +71,7 @@ export class AiController {
     res.flushHeaders?.();
 
     let closed = false;
-    req.on("close", () => {
+    res.once("close", () => {
       closed = true;
     });
 
@@ -116,20 +124,25 @@ export class AiController {
       const authUser = req.user!;
       const validated = AiEscalationRequestSchema.parse(req.body);
       const effectiveId = resolveEffectiveSessionId(req, validated.sessionId);
-      const existing = aiLogService.getSession(effectiveId);
+      const ownerId = aiLogService.getSessionOwner(effectiveId);
+      const isOtherSession = ownerId !== null && ownerId !== authUser.id;
+      const mayEscalateOtherSession =
+        aiLogService.getSession(effectiveId) && canAccessSession(ownerId, req);
 
-      if (existing && !canAccessSession(existing.userId, req)) {
+      if (isOtherSession && !mayEscalateOtherSession) {
         throw new AppError(403, "FORBIDDEN", "Bạn không có quyền chuyển hỗ trợ phiên hội thoại này.");
       }
 
       const session = aiLogService.markEscalated(effectiveId, {
-        customerContact: validated.contact || authUser.email,
+        customerContact: validated.contact || (isOtherSession ? undefined : authUser.email),
         reason: validated.reason || "Người dùng yêu cầu Phòng TCHC hỗ trợ trực tiếp",
-        userMeta: {
-          userId: authUser.id,
-          userEmail: authUser.email,
-          userName: authUser.fullName ?? authUser.email,
-        },
+        userMeta: isOtherSession
+          ? undefined
+          : {
+              userId: authUser.id,
+              userEmail: authUser.email,
+              userName: authUser.fullName ?? authUser.email,
+            },
       });
 
       res.status(200).json({

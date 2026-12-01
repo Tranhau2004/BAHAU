@@ -34,12 +34,12 @@ import {
   findBestFaceMatch,
   FrameLivenessResult,
   getDefaultEmployeePin,
-  getKioskAuthHeaders,
   isWebAuthnAvailable,
   normalizeVnSearch,
   playKioskChime,
   verifyWithWebAuthn,
 } from '@/components/kiosk/kiosk-biometrics'
+import { getAuthHeaders } from '@/lib/security'
 
 interface KioskTodayRecord {
   workDate: string
@@ -306,7 +306,7 @@ export default function StandaloneCheckInKioskPage() {
       const res = await fetch('/api/v1/attendance/kiosk-status', {
         cache: 'no-store',
         credentials: 'include',
-        headers: getKioskAuthHeaders(),
+        headers: getAuthHeaders(),
       })
       const json = await res.json().catch(() => null)
       if (res.ok && Array.isArray(json?.data?.employees) && json.data.employees.length > 0) {
@@ -523,7 +523,7 @@ export default function StandaloneCheckInKioskPage() {
         const res = await fetch('/api/v1/attendance/kiosk-punch', {
           method: 'POST',
           credentials: 'include',
-          headers: getKioskAuthHeaders({ 'Content-Type': 'application/json' }),
+          headers: getAuthHeaders(true),
           body: JSON.stringify({
             employeeId: selectedEmployee.id,
             employeeCode: selectedEmployee.employeeCode,
@@ -715,7 +715,7 @@ export default function StandaloneCheckInKioskPage() {
       const res = await fetch('/api/v1/attendance/kiosk-punch', {
         method: 'POST',
         credentials: 'include',
-        headers: getKioskAuthHeaders({ 'Content-Type': 'application/json' }),
+        headers: getAuthHeaders(true),
         body: JSON.stringify({
           employeeId: selectedEmployee.id,
           employeeCode: selectedEmployee.employeeCode,

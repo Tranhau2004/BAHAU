@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { TenureService } from "../services/tenure.service.js";
+import { PdfExportService } from "../services/pdf-export.service.js";
 import {
   CreateTenureApplicationInputSchema,
   TenureCouncilVoteInputSchema,
@@ -82,11 +83,12 @@ export async function appointTenureWithPki(req: Request, res: Response): Promise
 export async function downloadAppointmentResolutionPdf(req: Request, res: Response): Promise<void> {
   const id = String(req.params["id"]);
   const pdfBytes = await TenureService.exportAppointmentResolutionPdf(id, req.user);
+  const safeId = PdfExportService.sanitizePdfFilename(id);
 
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader(
     "Content-Disposition",
-    `attachment; filename="Quyet-dinh-bo-nhiem-${id}.pdf"`
+    `attachment; filename="Quyet-dinh-bo-nhiem-${safeId}.pdf"`
   );
   res.send(Buffer.from(pdfBytes));
 }

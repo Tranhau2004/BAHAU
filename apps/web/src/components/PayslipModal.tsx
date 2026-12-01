@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import { Badge, Button } from './ui'
+import { authFetch, getAuthHeaders } from '../lib/security'
 
 export interface PayslipDto {
   id?: string
@@ -68,14 +69,6 @@ interface PayslipModalProps {
   onClose: () => void
 }
 
-function getAuthHeaders(): HeadersInit {
-  const headers: Record<string, string> = {}
-  if (typeof window !== 'undefined') {
-    const token = localStorage.getItem('bahau_session_id')
-    if (token) headers['Authorization'] = `Bearer ${token}`
-  }
-  return headers
-}
 
 export function PayslipModal({
   employeeId,
@@ -104,9 +97,9 @@ export function PayslipModal({
       setError(null)
       try {
         if (!employeeId || employeeId === 'my') {
-          const res = await fetch(
-            `/api/v1/payroll/my-payslip?month=${month}&year=${year}`,
-            { credentials: 'include', headers: getAuthHeaders() }
+          const res = await authFetch(
+            `/api/v1/payroll/my-payslip?month=${encodeURIComponent(String(month))}&year=${encodeURIComponent(String(year))}`,
+            { headers: getAuthHeaders() }
           )
           const json = await res.json().catch(() => null)
           if (!res.ok || json?.success === false || !json?.data) {
@@ -117,9 +110,9 @@ export function PayslipModal({
           }
           if (!cancelled) setPayslip(json.data)
         } else {
-          const res = await fetch(
-            `/api/v1/payroll/table?month=${month}&year=${year}`,
-            { credentials: 'include', headers: getAuthHeaders() }
+          const res = await authFetch(
+            `/api/v1/payroll/table?month=${encodeURIComponent(String(month))}&year=${encodeURIComponent(String(year))}`,
+            { headers: getAuthHeaders() }
           )
           const json = await res.json().catch(() => null)
           if (!res.ok || json?.success === false) {
@@ -155,16 +148,15 @@ export function PayslipModal({
   }, [employeeId, month, year, initialPayslip])
 
   const handleDownloadPdf = async () => {
-    if (!payslip) return
+    if (!payslip || downloading) return
     setDownloading(true)
     setDownloadError(null)
     try {
       const targetId = payslip.employeeId || employeeId || 'my'
-      const res = await fetch(
-        `/api/v1/payroll/payslip/${encodeURIComponent(targetId)}/pdf?month=${payslip.month}&year=${payslip.year}`,
+      const res = await authFetch(
+        `/api/v1/payroll/payslip/${encodeURIComponent(targetId)}/pdf?month=${encodeURIComponent(String(payslip.month))}&year=${encodeURIComponent(String(payslip.year))}`,
         {
           method: 'GET',
-          credentials: 'include',
           headers: getAuthHeaders(),
         }
       )

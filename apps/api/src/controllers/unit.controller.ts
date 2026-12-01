@@ -42,7 +42,7 @@ export async function getAllUnits(req: Request, res: Response): Promise<void> {
 }
 
 export async function createUnit(req: Request, res: Response): Promise<void> {
-  const unit = await UnitService.createUnit(req.body);
+  const unit = await UnitService.createUnit(req.body, req.user);
   const requestId = req.id || "00000000-0000-0000-0000-000000000000";
 
   res.status(201).json({
@@ -57,7 +57,7 @@ export async function createUnit(req: Request, res: Response): Promise<void> {
 
 export async function updateUnit(req: Request, res: Response): Promise<void> {
   const id = parseUnitIdParam(req.params["id"]);
-  const unit = await UnitService.updateUnit(id, req.body);
+  const unit = await UnitService.updateUnit(id, req.body, req.user);
   const requestId = req.id || "00000000-0000-0000-0000-000000000000";
 
   res.status(200).json({
@@ -72,7 +72,7 @@ export async function updateUnit(req: Request, res: Response): Promise<void> {
 
 export async function deleteUnit(req: Request, res: Response): Promise<void> {
   const id = parseUnitIdParam(req.params["id"]);
-  const unit = await UnitService.deleteUnit(id);
+  const unit = await UnitService.deleteUnit(id, req.user);
   const requestId = req.id || "00000000-0000-0000-0000-000000000000";
 
   res.status(200).json({

@@ -1,8 +1,19 @@
 import { Request, Response } from "express";
 import { WorkflowService } from "../services/workflow.service.js";
+import { AppError } from "../middlewares/error.middleware.js";
 
 export async function getPendingTasks(req: Request, res: Response): Promise<void> {
-  const tasks = await WorkflowService.getPendingTasks(req.user!);
+  let limit = 100;
+  const rawLimit = req.query["limit"];
+  if (rawLimit !== undefined && rawLimit !== "") {
+    const parsed = Number(rawLimit);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 200) {
+      throw new AppError(422, "VALIDATION_FAILED", "Tham số limit phải là số nguyên từ 1 đến 200.");
+    }
+    limit = parsed;
+  }
+
+  const tasks = await WorkflowService.getPendingTasks(req.user!, limit);
   const requestId = req.id || "00000000-0000-0000-0000-000000000000";
 
   res.status(200).json({

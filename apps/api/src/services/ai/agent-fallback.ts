@@ -9,7 +9,9 @@ import type {
 } from "@bahau/contracts";
 import { LeaveLedgerService } from "../leave-ledger.service.js";
 import type { AgentStreamEvent } from "./ai-types.js";
-import { buildSmartFollowUps } from "./supervisor-guardrail.js";
+import { buildSmartFollowUps, sanitizeLeaveDraftReason } from "./supervisor-guardrail.js";
+
+const MAX_POLICIES = 200;
 
 export interface PolicyKnowledgeDefaultItem {
   documentNo: string;
@@ -209,7 +211,10 @@ function scorePolicies(
 
 export async function searchPoliciesLocalAndDb(query: string): Promise<PolicySourceCitation[]> {
   try {
-    const dbPolicies = await prisma.policyKnowledge.findMany();
+    const dbPolicies = await prisma.policyKnowledge.findMany({
+      orderBy: { documentNo: "asc" },
+      take: MAX_POLICIES,
+    });
     const combined =
       dbPolicies.length > 0
         ? [
@@ -247,6 +252,7 @@ export async function getAllPolicies(): Promise<PolicyKnowledgeDto[]> {
   try {
     const list = await prisma.policyKnowledge.findMany({
       orderBy: { documentNo: "asc" },
+      take: MAX_POLICIES,
     });
 
     if (list.length === 0) {
@@ -378,7 +384,7 @@ export async function runAgentDeterministicFallback(
     const numericMatch = message.match(/(-?\d+(?:[.,]\d+)?)\s*(ngày|buổi|day|days)/i);
     if (numericMatch) {
       const rawQty = parseFloat(numericMatch[1].replace(",", "."));
-      if (Number.isNaN(rawQty) || rawQty <= 0) {
+      if (!Number.isFinite(rawQty) || rawQty <= 0) {
         return finalize({
           reply:
             "⚠️ Số ngày/buổi nghỉ phép phải lớn hơn 0 (tối thiểu 0.5 ngày hoặc 1 buổi). Vui lòng nhập lại số ngày nghỉ hợp lệ.",
@@ -396,6 +402,11 @@ export async function runAgentDeterministicFallback(
     } else if (/nửa\s*(ngày|buổi)/i.test(message)) {
       days = 0.5;
     }
+    if (days > 365) {
+      return finalize({
+        reply: "⚠️ Số ngày nghỉ không vượt quá 365 ngày. Vui lòng nhập lại số ngày nghỉ hợp lệ.",
+      });
+    }
 
     const startDateStr = addDaysToDateStr(getVnTodayDateStr(), 1);
     const calendarDaysSpan = Math.max(0, Math.ceil(days) - 1);
@@ -406,7 +417,7 @@ export async function runAgentDeterministicFallback(
       startDate: startDateStr,
       endDate: endDateStr,
       totalDays: days,
-      reason: message.length >= 5 ? message : `${message} (Tạo qua Trợ lý AI)`,
+      reason: sanitizeLeaveDraftReason(message),
     };
 
     const summary = `Đơn xin nghỉ phép thường niên (${days} ngày): từ ${draftPayload.startDate} đến ${draftPayload.endDate}`;

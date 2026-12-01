@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import apiClient, { AUTH_UNAUTHORIZED_EVENT } from "../services/api-client";
 
 export interface AuthUser {
@@ -29,7 +29,7 @@ interface AuthContextType {
   user: AuthUser | null;
   loading: boolean;
   isAuthenticated: boolean;
-  login: (email: string, password: string) => Promise<LoginResult>;
+  login: (email: string, password: string, options?: { remember?: boolean }) => Promise<LoginResult>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   hasRole: (roles: string | string[]) => boolean;
@@ -57,6 +57,8 @@ const ROLE_ALIAS_MAP: Record<string, string> = {
   UNIT_HEAD: "HR_SPECIALIST",
   DEAN: "HR_SPECIALIST",
   TRUONGKHOA: "HR_SPECIALIST",
+  ROLE_COUNCIL_MEMBER: "COUNCIL_MEMBER",
+  COUNCIL_MEMBER: "COUNCIL_MEMBER",
   // Role 1: Nhân sự / Giảng viên (Cá nhân)
   ROLE_EMPLOYEE: "LECTURER",
   EMPLOYEE: "LECTURER",
@@ -67,12 +69,14 @@ const ROLE_ALIAS_MAP: Record<string, string> = {
 const ROLE_PRIORITY = [
   "SYSTEM_ADMIN",
   "HR_SPECIALIST",
+  "COUNCIL_MEMBER",
   "LECTURER",
 ];
 
 const ROLE_LABEL_MAP: Record<string, { roleLabel: string; title: string }> = {
   SYSTEM_ADMIN: { roleLabel: "Quản trị & Phê duyệt", title: "Quản trị viên / Ban Giám hiệu" },
   HR_SPECIALIST: { roleLabel: "Quản lý Nhân sự - Tiền lương", title: "Chuyên viên Nhân sự - Tiền lương" },
+  COUNCIL_MEMBER: { roleLabel: "Thành viên Hội đồng", title: "Thành viên Hội đồng" },
   LECTURER: { roleLabel: "Nhân sự / Giảng viên", title: "Giảng viên / Cán bộ" },
 };
 
@@ -133,28 +137,48 @@ const AuthContext = createContext<AuthContextType>({
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const authEpochRef = useRef(0);
+  const authMutationQueue = useRef(Promise.resolve());
 
-  const persistUser = useCallback((nextUser: AuthUser | null) => {
-    setUser(nextUser);
+  const queueAuthMutation = useCallback(<T,>(mutate: () => Promise<T>): Promise<T> => {
+    const result = authMutationQueue.current.then(mutate);
+    authMutationQueue.current = result.then(() => undefined, () => undefined);
+    return result;
+  }, []);
+
+  const clearCachedUser = useCallback(() => {
+    setUser(null);
     if (typeof window === "undefined") return;
     try {
-      if (nextUser) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(nextUser));
-      } else {
-        localStorage.removeItem(STORAGE_KEY);
-      }
+      localStorage.removeItem(STORAGE_KEY);
+      sessionStorage.removeItem(STORAGE_KEY);
     } catch {
-      // ignore localStorage errors
+      // ignore storage cleanup errors
     }
   }, []);
 
+  const persistUser = useCallback(
+    (nextUser: AuthUser | null) => {
+      if (!nextUser) {
+        clearCachedUser();
+        return;
+      }
+      setUser(nextUser);
+    },
+    [clearCachedUser]
+  );
+
   const refreshUser = useCallback(async () => {
+    const epoch = ++authEpochRef.current;
     const res = await apiClient.auth.getMe();
+    if (epoch !== authEpochRef.current) return;
+
     if (res.ok && res.data?.user) {
       const mapped = mapBackendUserToAuthUser(res.data.user);
       // Enrich unitName/title if employee profile is accessible
       if (mapped.employeeId && !mapped.unitName) {
         const profileRes = await apiClient.employees.getMyProfile().catch(() => null);
+        if (epoch !== authEpochRef.current) return;
         if (profileRes?.ok && profileRes.data) {
           if (profileRes.data.primaryUnitName) {
             mapped.unitName = profileRes.data.primaryUnitName;
@@ -178,16 +202,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let active = true;
 
     const bootstrapSession = async () => {
+      const epoch = ++authEpochRef.current;
       try {
-        const hasSessionToken = Boolean(apiClient.getSessionId());
         const res = await apiClient.auth.getMe();
-        if (!active) return;
+        if (!active || epoch !== authEpochRef.current) return;
 
         if (res.ok && res.data?.user) {
           const mapped = mapBackendUserToAuthUser(res.data.user);
           if (mapped.employeeId) {
             const profileRes = await apiClient.employees.getMyProfile().catch(() => null);
-            if (active && profileRes?.ok && profileRes.data) {
+            if (!active || epoch !== authEpochRef.current) return;
+            if (profileRes?.ok && profileRes.data) {
               if (profileRes.data.primaryUnitName) {
                 mapped.unitName = profileRes.data.primaryUnitName;
               }
@@ -197,24 +222,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
           }
           persistUser(mapped);
-        } else if (res.status === 401 || !hasSessionToken) {
+        } else {
           if (res.status === 401) {
             apiClient.setSessionId(null);
           }
+          // Never hydrate unverified roles/permissions from localStorage on failed /auth/me
           persistUser(null);
-        } else {
-          // Transient 5xx / network outage while a session token is stored: keep token, restore cached user if present
-          try {
-            const saved = localStorage.getItem(STORAGE_KEY);
-            if (saved) {
-              const parsed = JSON.parse(saved);
-              if (parsed?.id && parsed?.email) {
-                setUser(mapBackendUserToAuthUser(parsed));
-              }
-            }
-          } catch {
-            // ignore corrupt cached user
-          }
         }
       } finally {
         if (active) {
@@ -227,7 +240,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const handleUnauthorized = () => {
       if (active) {
+        authEpochRef.current += 1;
         persistUser(null);
+        setLoading(false);
       }
     };
 
@@ -244,13 +259,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [persistUser]);
 
   const login = useCallback(
-    async (email: string, password: string): Promise<LoginResult> => {
+    (
+      email: string,
+      password: string,
+      options?: { remember?: boolean }
+    ): Promise<LoginResult> => queueAuthMutation(async () => {
       const normalizedEmail = email.trim().toLowerCase();
       if (!normalizedEmail || !password) {
         return { ok: false, error: "Vui lòng nhập đầy đủ Email và Mật khẩu." };
       }
 
-      const res = await apiClient.auth.login(normalizedEmail, password);
+      const epoch = ++authEpochRef.current;
+      const remember = options?.remember ?? true;
+      const res = await apiClient.auth.login(normalizedEmail, password, remember);
+      if (epoch !== authEpochRef.current) {
+        return { ok: false, error: "Phiên đăng nhập đã bị thay đổi. Vui lòng thử lại." };
+      }
+
       if (!res.ok || !res.data?.user) {
         return {
           ok: false,
@@ -259,8 +284,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       const mapped = mapBackendUserToAuthUser(res.data.user);
+      persistUser({ ...mapped });
       if (mapped.employeeId) {
         const profileRes = await apiClient.employees.getMyProfile().catch(() => null);
+        if (epoch !== authEpochRef.current) {
+          return { ok: false, error: "Phiên đăng nhập đã bị thay đổi." };
+        }
         if (profileRes?.ok && profileRes.data) {
           if (profileRes.data.primaryUnitName) {
             mapped.unitName = profileRes.data.primaryUnitName;
@@ -272,19 +301,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       persistUser(mapped);
+      setLoading(false);
       return { ok: true, user: mapped };
-    },
-    [persistUser]
+    }),
+    [persistUser, queueAuthMutation]
   );
 
   const logout = useCallback(async () => {
+    authEpochRef.current += 1;
     persistUser(null);
-    try {
-      await apiClient.auth.logout();
-    } catch (e) {
-      console.warn("Logout error", e);
-    }
-  }, [persistUser]);
+    await queueAuthMutation(async () => {
+      authEpochRef.current += 1;
+      persistUser(null);
+      try {
+        await apiClient.auth.logout();
+      } catch (e) {
+        console.warn("Logout error", e);
+      }
+    });
+  }, [persistUser, queueAuthMutation]);
 
   const hasRole = useCallback(
     (targetRoles: string | string[]): boolean => {

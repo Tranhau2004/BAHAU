@@ -103,6 +103,9 @@ export function Header() {
                   <Link href="/profile" className="px-2.5 py-1.5 rounded-lg hover:text-ink hover:bg-slate-100">
                     Hồ sơ cá nhân
                   </Link>
+                  <Link href="/contracts" className="px-2.5 py-1.5 rounded-lg hover:text-ink hover:bg-slate-100">
+                    Hợp đồng
+                  </Link>
                 </>
               )}
               {user?.role === "HR_SPECIALIST" && (
@@ -135,6 +138,9 @@ export function Header() {
                   <Link href="/employees" className="px-2.5 py-1.5 rounded-lg hover:text-ink hover:bg-slate-100">
                     Danh bạ Nhân sự
                   </Link>
+                  <Link href="/contracts" className="px-2.5 py-1.5 rounded-lg hover:text-ink hover:bg-slate-100">
+                    Hợp đồng
+                  </Link>
                   <Link
                     href="/admin/system"
                     className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 font-semibold"
@@ -144,6 +150,13 @@ export function Header() {
                   </Link>
                 </>
               )}
+              <Link
+                href="/ai-assistant"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200"
+              >
+                <Sparkles size={13} />
+                <span>AI Trợ lý</span>
+              </Link>
             </>
           )}
         </nav>

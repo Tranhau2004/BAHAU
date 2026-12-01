@@ -4,6 +4,7 @@ import {
   WorkforceStatsDto,
   ExecutiveAlertsDto,
 } from "@bahau/contracts";
+import { AppError } from "../middlewares/error.middleware.js";
 import { UnitService } from "./unit.service.js";
 
 export interface DashboardScope {
@@ -38,28 +39,36 @@ export class DashboardService {
   }
 
   /**
-   * Mở rộng phạm vi cây đơn vị cho ROLE_UNIT_HEAD; trả về isEmptyScope=true nếu không có quyền xem đơn vị nào.
+   * Mở rộng phạm vi cây đơn vị cho ROLE_UNIT_HEAD; fail-closed nếu không có quyền xem đơn vị nào.
    */
   private static async resolveUnitScope(scope?: DashboardScope): Promise<{
     isEmptyScope: boolean;
     allowedUnitIds: string[] | null;
   }> {
     if (!scope) {
-      return { isEmptyScope: false, allowedUnitIds: null };
+      return { isEmptyScope: true, allowedUnitIds: [] };
     }
 
     const roles = scope.roles ?? (scope.role ? [scope.role] : []);
+    if (roles.length === 0) {
+      return { isEmptyScope: true, allowedUnitIds: [] };
+    }
+
     const isGlobal = roles.some((r) =>
       ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
     );
 
-    if (scope.unitId) {
-      const expanded = await UnitService.getDescendantUnitIds(scope.unitId);
-      return { isEmptyScope: expanded.length === 0, allowedUnitIds: expanded };
+    if (isGlobal) {
+      if (scope.unitId) {
+        const expanded = await UnitService.getDescendantUnitIds(scope.unitId);
+        return { isEmptyScope: expanded.length === 0, allowedUnitIds: expanded };
+      }
+      return { isEmptyScope: false, allowedUnitIds: null };
     }
 
-    if (isGlobal || roles.length === 0) {
-      return { isEmptyScope: false, allowedUnitIds: null };
+    // Chỉ ROLE_UNIT_HEAD mới có quyền xem Dashboard phạm vi đơn vị quản lý; ROLE_EMPLOYEE fail-closed
+    if (!roles.includes("ROLE_UNIT_HEAD")) {
+      return { isEmptyScope: true, allowedUnitIds: [] };
     }
 
     const managed = scope.unitsManaged ?? [];
@@ -73,6 +82,22 @@ export class DashboardService {
       for (const id of descendants) {
         unitSet.add(id);
       }
+    }
+
+    if (scope.unitId) {
+      if (!unitSet.has(scope.unitId)) {
+        throw new AppError(
+          403,
+          "FORBIDDEN",
+          "Bạn không có quyền truy cập thống kê của đơn vị ngoài phạm vi quản lý."
+        );
+      }
+      const requestedSubtree = await UnitService.getDescendantUnitIds(scope.unitId);
+      const scopedUnitIds = requestedSubtree.filter((id) => unitSet.has(id));
+      return {
+        isEmptyScope: scopedUnitIds.length === 0,
+        allowedUnitIds: scopedUnitIds,
+      };
     }
 
     const allowedUnitIds = Array.from(unitSet);
@@ -108,100 +133,94 @@ export class DashboardService {
     const whereEmployee = this.buildWhereActiveEmployee(allowedUnitIds);
     const whereEmployeeRelation = { employee: whereEmployee };
 
-    const [
-      totalEmployees,
-      activeEmployees,
-      onLeaveEmployees,
-      probationEmployees,
-      doctorCount,
-      masterCount,
-      bachelorCount,
-      professorCount,
-      associateProfessorCount,
-      verifiedCertificatesCount,
-    ] = await Promise.all([
-      prisma.employee.count({ where: whereEmployee }),
-      prisma.employee.count({
-        where: { ...whereEmployee, employmentStatus: "ACTIVE" },
-      }),
-      prisma.employee.count({
-        where: { ...whereEmployee, employmentStatus: "ON_LEAVE" },
-      }),
-      prisma.employee.count({
-        where: { ...whereEmployee, employmentStatus: "PROBATION" },
-      }),
-      prisma.employee.count({
-        where: { ...whereEmployee, academicDegree: "DOCTOR" },
-      }),
-      prisma.employee.count({
-        where: { ...whereEmployee, academicDegree: "MASTER" },
-      }),
-      prisma.employee.count({
-        where: { ...whereEmployee, academicDegree: "BACHELOR" },
-      }),
-      prisma.employee.count({
-        where: { ...whereEmployee, academicTitle: "PROFESSOR" },
-      }),
-      prisma.employee.count({
-        where: { ...whereEmployee, academicTitle: "ASSOCIATE_PROFESSOR" },
-      }),
-      prisma.certificate.count({
-        where: { status: "VERIFIED", ...whereEmployeeRelation },
-      }),
-    ]);
-
     const now = new Date();
     now.setHours(0, 0, 0, 0);
     const in90Days = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
     const in60Days = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);
 
-    const [expiringCertificatesCount, expiringContractsCount, pendingLeaves, pendingKpi, pendingCerts] =
-      await Promise.all([
-        prisma.certificate.count({
-          where: {
-            status: "VERIFIED",
-            expiryDate: {
-              lte: in90Days,
-            },
-            ...whereEmployeeRelation,
+    const [
+      statusGroups,
+      degreeGroups,
+      titleGroups,
+      verifiedCertificatesCount,
+      expiringCertificatesCount,
+      expiringContractsCount,
+      pendingLeaves,
+      pendingKpi,
+      pendingCerts,
+    ] = await Promise.all([
+      prisma.employee.groupBy({
+        by: ["employmentStatus"],
+        where: whereEmployee,
+        _count: { _all: true },
+      }),
+      prisma.employee.groupBy({
+        by: ["academicDegree"],
+        where: whereEmployee,
+        _count: { _all: true },
+      }),
+      prisma.employee.groupBy({
+        by: ["academicTitle"],
+        where: whereEmployee,
+        _count: { _all: true },
+      }),
+      prisma.certificate.count({
+        where: { status: "VERIFIED", ...whereEmployeeRelation },
+      }),
+      prisma.certificate.count({
+        where: {
+          status: "VERIFIED",
+          expiryDate: {
+            lte: in90Days,
           },
-        }),
-        prisma.employmentContract.count({
-          where: {
-            status: "ACTIVE",
-            expiryDate: {
-              gte: now,
-              lte: in60Days,
-            },
-            ...whereEmployeeRelation,
+          ...whereEmployeeRelation,
+        },
+      }),
+      prisma.employmentContract.count({
+        where: {
+          status: "ACTIVE",
+          expiryDate: {
+            gte: now,
+            lte: in60Days,
           },
-        }),
-        prisma.leaveRequest.count({
-          where: { status: "PENDING", ...whereEmployeeRelation },
-        }),
-        prisma.kpiEvaluation.count({
-          where: {
-            status: {
-              in: ["SUBMITTED", "IN_REVIEW"],
-            },
-            ...whereEmployeeRelation,
+          ...whereEmployeeRelation,
+        },
+      }),
+      prisma.leaveRequest.count({
+        where: { status: "PENDING", ...whereEmployeeRelation },
+      }),
+      prisma.kpiEvaluation.count({
+        where: {
+          status: {
+            in: ["SUBMITTED", "IN_REVIEW"],
           },
-        }),
-        prisma.certificate.count({
-          where: { status: "PENDING", ...whereEmployeeRelation },
-        }),
-      ]);
+          ...whereEmployeeRelation,
+        },
+      }),
+      prisma.certificate.count({
+        where: { status: "PENDING", ...whereEmployeeRelation },
+      }),
+    ]);
+
+    const statusCounts = new Map(statusGroups.map((g) => [g.employmentStatus, g._count._all]));
+    const degreeCounts = new Map(degreeGroups.map((g) => [g.academicDegree, g._count._all]));
+    const titleCounts = new Map(titleGroups.map((g) => [g.academicTitle, g._count._all]));
+
+    const activeEmployees = statusCounts.get("ACTIVE") ?? 0;
+    const onLeaveEmployees = statusCounts.get("ON_LEAVE") ?? 0;
+    const probationEmployees = statusCounts.get("PROBATION") ?? 0;
+    const totalEmployees = activeEmployees + onLeaveEmployees + probationEmployees;
 
     return {
       totalEmployees,
       activeEmployees,
       onLeaveEmployees,
       probationEmployees,
-      doctorCount,
-      masterCount,
-      bachelorCount,
-      professorCount,
-      associateProfessorCount,
+      doctorCount: degreeCounts.get("DOCTOR") ?? 0,
+      masterCount: degreeCounts.get("MASTER") ?? 0,
+      bachelorCount: degreeCounts.get("BACHELOR") ?? 0,
+      professorCount: titleCounts.get("PROFESSOR") ?? 0,
+      associateProfessorCount: titleCounts.get("ASSOCIATE_PROFESSOR") ?? 0,
       verifiedCertificatesCount,
       expiringCertificatesCount,
       expiringContractsCount,
@@ -277,8 +296,7 @@ export class DashboardService {
       total,
       degreeGroups,
       titleGroups,
-      positions,
-      activeAssignmentGroups,
+      positionTypeCounts,
       contractGroups,
       recentEvents,
     ] = await Promise.all([
@@ -293,17 +311,22 @@ export class DashboardService {
         where: whereEmployee,
         _count: { _all: true },
       }),
-      prisma.position.findMany({
-        select: { id: true, positionType: true },
-      }),
-      prisma.employmentAssignment.groupBy({
-        by: ["positionId", "employeeId"],
-        where: {
-          status: "ACTIVE",
-          ...(allowedUnitIds ? { unitId: { in: allowedUnitIds } } : {}),
-          employee: whereEmployee,
-        },
-      }),
+      Promise.all(
+        positionTypes.map((pt) =>
+          prisma.employee.count({
+            where: {
+              ...whereEmployee,
+              assignments: {
+                some: {
+                  status: "ACTIVE",
+                  ...(allowedUnitIds ? { unitId: { in: allowedUnitIds } } : {}),
+                  position: { positionType: pt as any },
+                },
+              },
+            },
+          })
+        )
+      ),
       prisma.employmentContract.groupBy({
         by: ["contractType"],
         where: { status: "ACTIVE", ...whereEmployeeRelation },
@@ -313,8 +336,18 @@ export class DashboardService {
         where: whereTurnoverRelation,
         take: 6,
         orderBy: { effectiveDate: "desc" },
-        include: {
-          employee: true,
+        select: {
+          id: true,
+          eventType: true,
+          decisionNumber: true,
+          effectiveDate: true,
+          note: true,
+          employee: {
+            select: {
+              employeeCode: true,
+              fullName: true,
+            },
+          },
         },
       }),
     ]);
@@ -345,20 +378,9 @@ export class DashboardService {
       };
     });
 
-    // 3. Phân bố theo Vị trí việc làm (Position Type) - tối ưu với groupBy thay cho N+1 count()
-    const positionTypeById = new Map(positions.map((p) => [p.id, p.positionType]));
-    const employeesByPositionType = new Map<string, Set<string>>();
-    for (const pt of positionTypes) {
-      employeesByPositionType.set(pt, new Set());
-    }
-    for (const row of activeAssignmentGroups) {
-      const pt = positionTypeById.get(row.positionId);
-      if (pt && employeesByPositionType.has(pt)) {
-        employeesByPositionType.get(pt)!.add(row.employeeId);
-      }
-    }
-    const byPositionType = positionTypes.map((pt) => {
-      const count = employeesByPositionType.get(pt)?.size ?? 0;
+    // 3. Phân bố theo Vị trí việc làm (Position Type) - đếm trực tiếp ở DB (O(1) memory)
+    const byPositionType = positionTypes.map((pt, idx) => {
+      const count = positionTypeCounts[idx] ?? 0;
       return {
         key: pt,
         label: posLabels[pt] || pt,
@@ -422,6 +444,24 @@ export class DashboardService {
     const now = new Date();
     now.setHours(0, 0, 0, 0);
 
+    const employeeAlertSelect = {
+      employeeCode: true,
+      fullName: true,
+      assignments: {
+        where: {
+          status: "ACTIVE" as const,
+          ...(allowedUnitIds ? { unitId: { in: allowedUnitIds } } : {}),
+        },
+        orderBy: [{ assignmentType: "asc" as const }, { startDate: "desc" as const }],
+        take: 1,
+        select: {
+          unit: {
+            select: { name: true },
+          },
+        },
+      },
+    };
+
     // 1. Cảnh báo Hợp đồng sắp hết hạn trong 60 ngày
     const in60Days = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);
     const contracts = await prisma.employmentContract.findMany({
@@ -433,14 +473,13 @@ export class DashboardService {
         },
         ...whereEmployeeRelation,
       },
-      include: {
+      select: {
+        id: true,
+        contractNumber: true,
+        contractType: true,
+        expiryDate: true,
         employee: {
-          include: {
-            assignments: {
-              where: { status: "ACTIVE" },
-              include: { unit: true },
-            },
-          },
+          select: employeeAlertSelect,
         },
       },
       orderBy: { expiryDate: "asc" },
@@ -475,14 +514,13 @@ export class DashboardService {
         },
         ...whereEmployeeRelation,
       },
-      include: {
+      select: {
+        id: true,
+        name: true,
+        certificateType: true,
+        expiryDate: true,
         employee: {
-          include: {
-            assignments: {
-              where: { status: "ACTIVE" },
-              include: { unit: true },
-            },
-          },
+          select: employeeAlertSelect,
         },
       },
       orderBy: { expiryDate: "asc" },
@@ -529,11 +567,13 @@ export class DashboardService {
     const [pendingLeaves, pendingKpis, pendingCerts] = await Promise.all([
       prisma.leaveRequest.findMany({
         where: { status: "PENDING", ...whereEmployeeRelation },
-        include: {
+        select: {
+          id: true,
+          leaveType: true,
+          reason: true,
+          createdAt: true,
           employee: {
-            include: {
-              assignments: { where: { status: "ACTIVE" }, include: { unit: true } },
-            },
+            select: employeeAlertSelect,
           },
         },
         take: MAX_PENDING_ALERTS,
@@ -544,24 +584,29 @@ export class DashboardService {
           status: { in: ["SUBMITTED", "IN_REVIEW"] },
           ...whereEmployeeRelation,
         },
-        include: {
+        select: {
+          id: true,
+          totalSelfScore: true,
+          updatedAt: true,
           employee: {
-            include: {
-              assignments: { where: { status: "ACTIVE" }, include: { unit: true } },
-            },
+            select: employeeAlertSelect,
           },
-          period: true,
+          period: {
+            select: { name: true },
+          },
         },
         take: MAX_PENDING_ALERTS,
         orderBy: { updatedAt: "desc" },
       }),
       prisma.certificate.findMany({
         where: { status: "PENDING", ...whereEmployeeRelation },
-        include: {
+        select: {
+          id: true,
+          name: true,
+          certificateType: true,
+          createdAt: true,
           employee: {
-            include: {
-              assignments: { where: { status: "ACTIVE" }, include: { unit: true } },
-            },
+            select: employeeAlertSelect,
           },
         },
         take: MAX_PENDING_ALERTS,

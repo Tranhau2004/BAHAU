@@ -24,13 +24,21 @@ export class OutboxController {
     }
   }
 
+  private static validateOutboxId(rawId: unknown): string {
+    const id = String(rawId || "").trim();
+    if (!id || id.length > 128 || !/^[a-zA-Z0-9_-]+$/.test(id)) {
+      throw new AppError(422, "VALIDATION_ERROR", "Mã sự kiện Outbox không hợp lệ.");
+    }
+    return id;
+  }
+
   /**
    * GET /api/v1/outbox/events/:id
    * Xem chi tiết một sự kiện Outbox theo ID
    */
   public static async getEventDetail(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const id = String(req.params.id);
+      const id = OutboxController.validateOutboxId(req.params.id);
       const data = await OutboxService.getOutboxEventById(id);
       if (!data) {
         res.status(404).json({
@@ -57,7 +65,7 @@ export class OutboxController {
    */
   public static async retryEvent(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const id = String(req.params.id);
+      const id = OutboxController.validateOutboxId(req.params.id);
       const data = await OutboxService.retryOutboxEvent(id);
       res.status(200).json({
         success: true,

@@ -34,6 +34,14 @@ router.get(
   asyncHandler(getMyAttendance)
 );
 
+router.get(
+  "/attendance/my",
+  requireAuth,
+  requirePermission("attendance:view_own"),
+  validateQuery(AttendanceQuerySchema),
+  asyncHandler(getMyAttendance)
+);
+
 // Lấy bảng công tổng hợp cấp đơn vị (Dành cho Quản lý & Phòng TCHC)
 router.get(
   "/attendance/unit",

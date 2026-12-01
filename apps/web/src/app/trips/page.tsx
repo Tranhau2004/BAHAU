@@ -1,5 +1,6 @@
 "use client";
 
+import { getAuthHeaders } from "../../lib/security";
 import React, { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, AlertTriangle, X } from "lucide-react";
 import { AuthGuard } from "../../components/AuthGuard";
@@ -23,16 +24,6 @@ interface BusinessTripItem {
     comment?: string;
     actionAt?: string;
   }[];
-}
-
-function getAuthHeaders(includeJson = false): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (includeJson) headers["Content-Type"] = "application/json";
-  if (typeof window !== "undefined") {
-    const token = window.localStorage.getItem("bahau_session_id");
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-  }
-  return headers;
 }
 
 function diffVnCalendarDays(startYmd: string, endYmd: string): number {

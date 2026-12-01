@@ -7,16 +7,24 @@ import type {
   WorkloadSettlementResponse,
 } from "@bahau/contracts";
 
+const MAX_RAW_HOURS_PER_CONVERSION = 10000;
+const MAX_STUDENTS_PER_CONVERSION = 1000;
+const MAX_ANNUAL_RESEARCH_HOURS = 5000;
+const MAX_ANNUAL_SUPERVISION_HOURS = 2000;
+const MAX_ANNUAL_OVERTIME_HOURS = 300; // Trần giờ làm thêm tối đa theo Bộ luật Lao động 2019 (Điều 107)
+
 export class WorkloadService {
   private static promotedSeniorEmployees = new Set<string>();
   private static probationaryEmployees = new Set<string>();
 
   public static markAsSeniorOrProf(employeeIdOrCode: string): void {
-    this.promotedSeniorEmployees.add(employeeIdOrCode);
+    if (!employeeIdOrCode || typeof employeeIdOrCode !== "string") return;
+    this.promotedSeniorEmployees.add(employeeIdOrCode.trim());
   }
 
   public static registerProbationaryFaculty(employeeIdOrCode: string): void {
-    this.probationaryEmployees.add(employeeIdOrCode);
+    if (!employeeIdOrCode || typeof employeeIdOrCode !== "string") return;
+    this.probationaryEmployees.add(employeeIdOrCode.trim());
   }
 
   public static isPromotedSenior(employeeIdOrCode: string): boolean {
@@ -38,8 +46,20 @@ export class WorkloadService {
   private static accumulatedRdHours = new Map<string, number>();
 
   public static addResearchHours(employeeIdOrCode: string, hours: number): void {
-    const current = this.accumulatedRdHours.get(employeeIdOrCode) || 0;
-    this.accumulatedRdHours.set(employeeIdOrCode, current + hours);
+    if (!employeeIdOrCode || typeof employeeIdOrCode !== "string" || !employeeIdOrCode.trim()) {
+      throw new AppError(422, "VALIDATION_FAILED", "Thiếu mã cán bộ khi cộng giờ NCKH.");
+    }
+    if (!Number.isFinite(hours) || hours < 0 || hours > MAX_ANNUAL_RESEARCH_HOURS) {
+      throw new AppError(
+        422,
+        "VALIDATION_FAILED",
+        `Số giờ NCKH phải nằm trong khoảng 0 - ${MAX_ANNUAL_RESEARCH_HOURS} giờ.`
+      );
+    }
+    const key = employeeIdOrCode.trim();
+    const current = this.accumulatedRdHours.get(key) || 0;
+    const next = Math.min(MAX_ANNUAL_RESEARCH_HOURS, Math.round((current + hours) * 10) / 10);
+    this.accumulatedRdHours.set(key, next);
   }
 
   public static getResearchHours(employeeIdOrCode: string): number {
@@ -50,8 +70,20 @@ export class WorkloadService {
   private static accumulatedSupervisionHours = new Map<string, number>();
 
   public static addSupervisionHours(employeeIdOrCode: string, hours: number): void {
-    const current = this.accumulatedSupervisionHours.get(employeeIdOrCode) || 0;
-    this.accumulatedSupervisionHours.set(employeeIdOrCode, current + hours);
+    if (!employeeIdOrCode || typeof employeeIdOrCode !== "string" || !employeeIdOrCode.trim()) {
+      throw new AppError(422, "VALIDATION_FAILED", "Thiếu mã cán bộ khi cộng giờ hướng dẫn SĐH.");
+    }
+    if (!Number.isFinite(hours) || hours < 0 || hours > MAX_ANNUAL_SUPERVISION_HOURS) {
+      throw new AppError(
+        422,
+        "VALIDATION_FAILED",
+        `Số giờ hướng dẫn phải nằm trong khoảng 0 - ${MAX_ANNUAL_SUPERVISION_HOURS} giờ.`
+      );
+    }
+    const key = employeeIdOrCode.trim();
+    const current = this.accumulatedSupervisionHours.get(key) || 0;
+    const next = Math.min(MAX_ANNUAL_SUPERVISION_HOURS, Math.round((current + hours) * 10) / 10);
+    this.accumulatedSupervisionHours.set(key, next);
   }
 
   public static getSupervisionHours(employeeIdOrCode: string): number {
@@ -104,10 +136,44 @@ export class WorkloadService {
     return new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().split("T")[0];
   }
 
+  private static computeLeaveDaysInRange(
+    leave: any,
+    yearStart?: Date,
+    yearEnd?: Date
+  ): number {
+    const rawDays = Number(leave?.totalDays || 0);
+    if (!Number.isFinite(rawDays) || rawDays <= 0) return 0;
+    if (!yearStart || !yearEnd || !leave?.startDate || !leave?.endDate) {
+      return rawDays;
+    }
+    const start = new Date(leave.startDate);
+    const end = new Date(leave.endDate);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return rawDays;
+    }
+    if (start >= yearStart && end <= yearEnd) {
+      return rawDays;
+    }
+    const overlapStart = start > yearStart ? start : yearStart;
+    const overlapEnd = end < yearEnd ? end : yearEnd;
+    if (overlapEnd < overlapStart) return 0;
+    const diffDays =
+      Math.floor(
+        (Date.UTC(overlapEnd.getUTCFullYear(), overlapEnd.getUTCMonth(), overlapEnd.getUTCDate()) -
+          Date.UTC(overlapStart.getUTCFullYear(), overlapStart.getUTCMonth(), overlapStart.getUTCDate())) /
+          (24 * 60 * 60 * 1000)
+      ) + 1;
+    return Math.min(rawDays, Math.max(0, diffDays));
+  }
+
   /**
    * Tính toán định mức giờ giảng pháp định và tỷ lệ miễn giảm kiêm nhiệm theo TT 20/2020/TT-BGDĐT
    */
-  public static calculateBaseQuotaAndReduction(employee: any): {
+  public static calculateBaseQuotaAndReduction(
+    employee: any,
+    yearStart?: Date,
+    yearEnd?: Date
+  ): {
     baseTeachingQuota: number;
     baseResearchQuota: number;
     reductionPercentage: number;
@@ -198,10 +264,10 @@ export class WorkloadService {
     );
     const maternityDays = approvedLeaves
       .filter((l: any) => l.leaveType === "MATERNITY")
-      .reduce((sum: number, l: any) => sum + Number(l.totalDays || 0), 0);
+      .reduce((sum: number, l: any) => sum + this.computeLeaveDaysInRange(l, yearStart, yearEnd), 0);
     const sickDays = approvedLeaves
       .filter((l: any) => l.leaveType === "SICK")
-      .reduce((sum: number, l: any) => sum + Number(l.totalDays || 0), 0);
+      .reduce((sum: number, l: any) => sum + this.computeLeaveDaysInRange(l, yearStart, yearEnd), 0);
 
     if (maternityDays > 0) {
       const maternityPct = Math.min(100, Math.round((maternityDays / 360) * 100));
@@ -236,26 +302,48 @@ export class WorkloadService {
     rawHours: number,
     studentCount = 30
   ): { multiplier: number; convertedHours: number } {
+    if (!Number.isFinite(rawHours) || rawHours < 0 || rawHours > MAX_RAW_HOURS_PER_CONVERSION) {
+      throw new AppError(
+        422,
+        "VALIDATION_FAILED",
+        `Số giờ thực tế phải từ 0 đến ${MAX_RAW_HOURS_PER_CONVERSION} giờ.`
+      );
+    }
+    if (
+      !Number.isFinite(studentCount) ||
+      !Number.isInteger(studentCount) ||
+      studentCount < 0 ||
+      studentCount > MAX_STUDENTS_PER_CONVERSION
+    ) {
+      throw new AppError(
+        422,
+        "VALIDATION_FAILED",
+        `Số lượng sinh viên/đồ án phải là số nguyên từ 0 đến ${MAX_STUDENTS_PER_CONVERSION}.`
+      );
+    }
+
+    const roundHours = (val: number) => Math.round(val * 10) / 10;
+
     switch (workloadType) {
       case "THEORY":
         // Lý thuyết thông thường: 1.0
-        return { multiplier: 1.0, convertedHours: rawHours * 1.0 };
+        return { multiplier: 1.0, convertedHours: roundHours(rawHours * 1.0) };
       case "STUDIO_PROJECT":
         // Đồ án Kiến trúc / Nội thất / Quy hoạch tại xưởng: 1.25
-        return { multiplier: 1.25, convertedHours: Math.round(rawHours * 1.25 * 10) / 10 };
+        return { multiplier: 1.25, convertedHours: roundHours(rawHours * 1.25) };
       case "GRADUATION_THESIS":
         // Hướng dẫn ĐATN KTS: 18 giờ chuẩn cho mỗi đồ án sinh viên
-        return { multiplier: 18.0, convertedHours: studentCount * 18.0 };
+        return { multiplier: 18.0, convertedHours: roundHours(studentCount * 18.0) };
       case "REVIEW_THESIS":
         // Chấm phản biện ĐATN KTS: 1.5 giờ chuẩn / đồ án
-        return { multiplier: 1.5, convertedHours: studentCount * 1.5 };
+        return { multiplier: 1.5, convertedHours: roundHours(studentCount * 1.5) };
       case "COUNCIL_MEMBER":
         // Ủy viên Hội đồng bảo vệ ĐATN: 1.0 giờ chuẩn / đồ án
-        return { multiplier: 1.0, convertedHours: studentCount * 1.0 };
+        return { multiplier: 1.0, convertedHours: roundHours(studentCount * 1.0) };
       case "RESEARCH_PAPER":
-        return { multiplier: 1.0, convertedHours: rawHours };
+        return { multiplier: 1.0, convertedHours: roundHours(rawHours) };
       default:
-        return { multiplier: 1.0, convertedHours: rawHours };
+        throw new AppError(422, "VALIDATION_FAILED", `Loại khối lượng công tác không hợp lệ: ${String(workloadType)}`);
     }
   }
 
@@ -304,8 +392,8 @@ export class WorkloadService {
       if (!this.isDbConnectionError(err)) {
         throw err;
       }
-      const fallbackRd = this.accumulatedRdHours.get(employeeId) ?? 0;
-      const fallbackSup = this.accumulatedSupervisionHours.get(employeeId) ?? 0;
+      const fallbackRd = Math.min(MAX_ANNUAL_RESEARCH_HOURS, this.accumulatedRdHours.get(employeeId) ?? 0);
+      const fallbackSup = Math.min(MAX_ANNUAL_SUPERVISION_HOURS, this.accumulatedSupervisionHours.get(employeeId) ?? 0);
       const fallbackAssignments: TeachingAssignmentDto[] =
         fallbackSup > 0
           ? [
@@ -323,6 +411,10 @@ export class WorkloadService {
             ]
           : [];
       const fallbackTeaching = Math.round(fallbackSup * 10) / 10;
+      const fallbackOvertime = Math.min(
+        MAX_ANNUAL_OVERTIME_HOURS,
+        Math.max(0, Math.round((fallbackTeaching - 270) * 10) / 10)
+      );
       return {
         academicYear,
         employeeId,
@@ -336,7 +428,7 @@ export class WorkloadService {
         effectiveTeachingQuota: 270,
         actualTeachingHours: fallbackTeaching,
         actualResearchHours: Math.round(fallbackRd * 10) / 10,
-        overtimeHours: Math.max(0, Math.round((fallbackTeaching - 270) * 10) / 10),
+        overtimeHours: fallbackOvertime,
         status: defaultStatus,
         assignments: fallbackAssignments,
       };
@@ -346,25 +438,53 @@ export class WorkloadService {
       throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ cán bộ giảng viên.");
     }
 
+    return this.computeQuotaFromEmployee(employee, academicYear, defaultStatus, yearStart, yearEnd);
+  }
+
+  /**
+   * Tính toán định mức từ hồ sơ Employee đã nạp sẵn (tránh N+1 khi chạy Payroll toàn trường)
+   */
+  public static computeQuotaFromEmployee(
+    employee: any,
+    academicYear = "2025-2026",
+    defaultStatus?: "IN_PROGRESS" | "SETTLED",
+    yearStart?: Date,
+    yearEnd?: Date
+  ): AcademicYearQuotaDto {
+    const range = yearStart && yearEnd ? null : this.parseAcademicYearRange(academicYear);
+    const effectiveYearStart = yearStart || range!.yearStart;
+    const effectiveYearEnd = yearEnd || range!.yearEnd;
+    const resolvedStatus =
+      defaultStatus ||
+      (this.getVnTodayDateStr() > (range ? range.endDateStr : `${effectiveYearEnd.getUTCFullYear()}-08-31`)
+        ? "SETTLED"
+        : "IN_PROGRESS");
+
     const {
       baseTeachingQuota,
       baseResearchQuota,
       reductionPercentage,
       reductionReason,
-    } = this.calculateBaseQuotaAndReduction(employee);
+    } = this.calculateBaseQuotaAndReduction(employee, effectiveYearStart, effectiveYearEnd);
 
     const effectiveTeachingQuota = Math.round(
       baseTeachingQuota * (1 - reductionPercentage / 100)
     );
 
-    const rdHours =
-      this.accumulatedRdHours.get(employee.id) ??
-      this.accumulatedRdHours.get(employee.employeeCode) ??
-      0;
-    const supervisionHours =
-      this.accumulatedSupervisionHours.get(employee.id) ??
-      this.accumulatedSupervisionHours.get(employee.employeeCode) ??
-      0;
+    const rdHours = Math.min(
+      MAX_ANNUAL_RESEARCH_HOURS,
+      Math.max(
+        this.accumulatedRdHours.get(employee.id) ?? 0,
+        employee.employeeCode ? this.accumulatedRdHours.get(employee.employeeCode) ?? 0 : 0
+      )
+    );
+    const supervisionHours = Math.min(
+      MAX_ANNUAL_SUPERVISION_HOURS,
+      Math.max(
+        this.accumulatedSupervisionHours.get(employee.id) ?? 0,
+        employee.employeeCode ? this.accumulatedSupervisionHours.get(employee.employeeCode) ?? 0 : 0
+      )
+    );
 
     const assignments: TeachingAssignmentDto[] =
       supervisionHours > 0
@@ -386,17 +506,22 @@ export class WorkloadService {
     const actualTeachingHours =
       Math.round(assignments.reduce((s, a) => s + a.convertedHours, 0) * 10) / 10;
     const actualResearchHours = Math.round(rdHours * 10) / 10;
-    const overtimeHours = Math.max(
-      0,
-      Math.round((actualTeachingHours - effectiveTeachingQuota) * 10) / 10
+    const overtimeHours = Math.min(
+      MAX_ANNUAL_OVERTIME_HOURS,
+      Math.max(0, Math.round((actualTeachingHours - effectiveTeachingQuota) * 10) / 10)
     );
+
+    const primaryAssignment =
+      (employee.assignments || []).find((a: any) => a?.status === "ACTIVE" && a?.assignmentType === "PRIMARY") ||
+      (employee.assignments || []).find((a: any) => a?.status === "ACTIVE") ||
+      employee.assignments?.[0];
 
     return {
       academicYear,
       employeeId: employee.id,
       employeeName: employee.fullName,
       employeeCode: employee.employeeCode,
-      positionTitle: employee.assignments?.[0]?.position?.name || "Giảng viên",
+      positionTitle: primaryAssignment?.position?.name || "Giảng viên",
       baseTeachingQuota,
       baseResearchQuota,
       reductionPercentage,
@@ -405,7 +530,7 @@ export class WorkloadService {
       actualTeachingHours,
       actualResearchHours,
       overtimeHours,
-      status: defaultStatus,
+      status: resolvedStatus,
       assignments,
     };
   }
@@ -440,12 +565,12 @@ export class WorkloadService {
               startDate: { lte: yearEnd },
               endDate: { gte: yearStart },
             },
-            select: { leaveType: true, totalDays: true, status: true },
+            select: { leaveType: true, totalDays: true, status: true, startDate: true, endDate: true },
           },
         },
       });
       if (employee) {
-        hourlyRate = this.calculateBaseQuotaAndReduction(employee).hourlyRate;
+        hourlyRate = this.calculateBaseQuotaAndReduction(employee, yearStart, yearEnd).hourlyRate;
       }
     } catch (err) {
       if (!this.isDbConnectionError(err)) {
@@ -483,6 +608,7 @@ export class WorkloadService {
       }
     }
 
+    overtimeHours = Math.min(MAX_ANNUAL_OVERTIME_HOURS, Math.max(0, overtimeHours));
     const totalOvertimePay = Math.round(overtimeHours * hourlyRate);
     const isSettled = quota.status === "SETTLED" && deficitHours === 0;
 

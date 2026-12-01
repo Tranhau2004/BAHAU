@@ -57,30 +57,119 @@ const isoDateSchema = (label: string) =>
     );
 
 // Create Employee Schema
-export const CreateEmployeeSchema = z.object({
-  employeeCode: z.string().trim().min(3).max(50).optional(), // Tự động sinh nếu không nhập
-  fullName: z.string().trim().min(2, "Họ và tên tối thiểu 2 ký tự"),
-  gender: GenderEnum,
-  dateOfBirth: isoDateSchema("Ngày sinh"),
-  idCardNumber: z.string().trim().min(9, "Số CCCD không hợp lệ").max(20),
-  idCardIssueDate: isoDateSchema("Ngày cấp CCCD").optional().nullable(),
-  idCardIssuePlace: z.string().trim().optional().nullable(),
-  taxCode: z.string().trim().optional().nullable(),
-  personalEmail: z.string().trim().toLowerCase().email().optional().nullable(),
-  workEmail: z.string().trim().toLowerCase().email("Email làm việc không đúng định dạng"),
-  phoneNumber: z.string().trim().min(9, "Số điện thoại tối thiểu 9 số").max(15).optional().nullable(),
-  currentAddress: z.string().trim().optional().nullable(),
-  academicTitle: AcademicTitleEnum.optional().default("NONE"),
-  academicDegree: AcademicDegreeEnum.optional().default("BACHELOR"),
-  employmentStatus: EmploymentStatusEnum.optional().default("ACTIVE"),
-  hireDate: isoDateSchema("Ngày tiếp nhận"),
-  // Phân công ban đầu
-  initialUnitId: z.string().uuid("Vui lòng chọn đơn vị trực thuộc"),
-  initialPositionId: z.string().uuid("Vui lòng chọn chức vụ / chức danh"),
-  createUserAccount: z.boolean().optional().default(true),
-});
+export const CreateEmployeeSchema = z
+  .object({
+    employeeCode: z.string().trim().min(3).max(50).optional(), // Tự động sinh nếu không nhập
+    fullName: z.string().trim().min(2, "Họ và tên tối thiểu 2 ký tự").max(255),
+    gender: GenderEnum,
+    dateOfBirth: isoDateSchema("Ngày sinh"),
+    idCardNumber: z.string().trim().min(9, "Số CCCD không hợp lệ").max(20),
+    idCardIssueDate: isoDateSchema("Ngày cấp CCCD").optional().nullable(),
+    idCardIssuePlace: z.string().trim().max(255).optional().nullable(),
+    taxCode: z.string().trim().max(20).optional().nullable(),
+    personalEmail: z.string().trim().toLowerCase().email().optional().nullable(),
+    workEmail: z.string().trim().toLowerCase().email("Email làm việc không đúng định dạng"),
+    phoneNumber: z.string().trim().min(9, "Số điện thoại tối thiểu 9 số").max(15).optional().nullable(),
+    currentAddress: z.string().trim().max(500).optional().nullable(),
+    academicTitle: AcademicTitleEnum.optional().default("NONE"),
+    academicDegree: AcademicDegreeEnum.optional().default("BACHELOR"),
+    employmentStatus: EmploymentStatusEnum.optional().default("ACTIVE"),
+    hireDate: isoDateSchema("Ngày tiếp nhận"),
+    // Phân công ban đầu
+    initialUnitId: z.string().uuid("Vui lòng chọn đơn vị trực thuộc"),
+    initialPositionId: z.string().uuid("Vui lòng chọn chức vụ / chức danh"),
+    createUserAccount: z.boolean().optional().default(true),
+  })
+  .refine((d) => d.dateOfBirth < d.hireDate, {
+    message: "Ngày tiếp nhận (hireDate) phải sau ngày sinh (dateOfBirth)",
+    path: ["hireDate"],
+  })
+  .refine(
+    (d) => {
+      if (!d.idCardIssueDate) return true;
+      return d.idCardIssueDate > d.dateOfBirth;
+    },
+    {
+      message: "Ngày cấp CCCD phải sau ngày sinh",
+      path: ["idCardIssueDate"],
+    }
+  );
 
 export type CreateEmployeeInput = z.infer<typeof CreateEmployeeSchema>;
+
+// Update Official Employee Schema (HR / Rector)
+export const UpdateEmployeeSchema = z
+  .object({
+    fullName: z.string().trim().min(2, "Họ và tên tối thiểu 2 ký tự").max(255).optional(),
+    gender: GenderEnum.optional(),
+    dateOfBirth: isoDateSchema("Ngày sinh").optional(),
+    idCardNumber: z.string().trim().min(9, "Số CCCD không hợp lệ").max(20).optional(),
+    idCardIssueDate: isoDateSchema("Ngày cấp CCCD").optional().nullable(),
+    idCardIssuePlace: z.string().trim().max(255).optional().nullable(),
+    taxCode: z.string().trim().max(20).optional().nullable(),
+    personalEmail: z.string().trim().toLowerCase().email().optional().nullable(),
+    workEmail: z.string().trim().toLowerCase().email("Email làm việc không đúng định dạng").optional(),
+    phoneNumber: z.string().trim().min(9, "Số điện thoại tối thiểu 9 số").max(15).optional().nullable(),
+    currentAddress: z.string().trim().max(500).optional().nullable(),
+    academicTitle: AcademicTitleEnum.optional(),
+    academicDegree: AcademicDegreeEnum.optional(),
+    employmentStatus: EmploymentStatusEnum.optional(),
+    hireDate: isoDateSchema("Ngày tiếp nhận").optional(),
+  })
+  .refine(
+    (d) => {
+      if (d.dateOfBirth && d.hireDate) return d.dateOfBirth < d.hireDate;
+      return true;
+    },
+    {
+      message: "Ngày tiếp nhận (hireDate) phải sau ngày sinh (dateOfBirth)",
+      path: ["hireDate"],
+    }
+  );
+
+export type UpdateEmployeeInput = z.infer<typeof UpdateEmployeeSchema>;
+
+// Employment Assignment Schemas
+export const AssignmentTypeEnum = z.enum(["PRIMARY", "CONCURRENT"]);
+export const AssignmentStatusEnum = z.enum(["ACTIVE", "EXPIRED", "TERMINATED"]);
+
+export const CreateAssignmentSchema = z
+  .object({
+    unitId: z.string().uuid("Mã đơn vị không hợp lệ"),
+    positionId: z.string().uuid("Mã chức vụ không hợp lệ"),
+    assignmentType: AssignmentTypeEnum.default("PRIMARY"),
+    isHeadOfUnit: z.boolean().optional().default(false),
+    startDate: isoDateSchema("Ngày hiệu lực"),
+    endDate: isoDateSchema("Ngày kết thúc").nullable().optional(),
+  })
+  .refine(
+    (d) => {
+      if (d.endDate) return d.endDate >= d.startDate;
+      return true;
+    },
+    {
+      message: "Ngày kết thúc phân công phải lớn hơn hoặc bằng ngày hiệu lực",
+      path: ["endDate"],
+    }
+  );
+
+export type CreateAssignmentInput = z.infer<typeof CreateAssignmentSchema>;
+
+export const EmploymentAssignmentDtoSchema = z.object({
+  id: z.string().uuid(),
+  employeeId: z.string().uuid(),
+  unitId: z.string().uuid(),
+  unitName: z.string(),
+  positionId: z.string().uuid(),
+  positionName: z.string(),
+  assignmentType: AssignmentTypeEnum,
+  isHeadOfUnit: z.boolean(),
+  startDate: z.string(),
+  endDate: z.string().nullable(),
+  status: AssignmentStatusEnum,
+});
+
+export type EmploymentAssignmentDto = z.infer<typeof EmploymentAssignmentDtoSchema>;
 
 // Self-Service Contact Update Schema (Giảng viên tự sửa, cho phép null để xóa giá trị)
 export const UpdateMyContactSchema = z.object({
@@ -95,8 +184,8 @@ export type UpdateMyContactInput = z.infer<typeof UpdateMyContactSchema>;
 export const EmployeeFilterQuerySchema = z.object({
   unitId: z.string().uuid().optional(),
   status: EmploymentStatusEnum.optional(),
-  search: z.string().optional(),
-  page: z.coerce.number().int().min(1).default(1),
+  search: z.string().trim().max(200).optional(),
+  page: z.coerce.number().int().min(1).max(10000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   sortBy: z.enum(["createdAt", "fullName", "employeeCode", "hireDate"]).optional().default("createdAt"),
   sortOrder: z.enum(["asc", "desc"]).optional().default("desc"),

@@ -23,11 +23,12 @@ export class AppError extends Error {
 
 export function notFoundHandler(req: Request, res: Response): void {
   const requestId = req.id || "00000000-0000-0000-0000-000000000000";
+  const safePath = (req.path || "/").slice(0, 120);
   res.status(404).json({
     success: false,
     error: {
       code: "RESOURCE_NOT_FOUND",
-      message: `Tài nguyên '${req.method} ${req.originalUrl}' không tồn tại trên hệ thống.`,
+      message: `Tài nguyên '${req.method} ${safePath}' không tồn tại trên hệ thống.`,
       requestId,
       timestamp: new Date().toISOString(),
     },
@@ -47,18 +48,25 @@ export function errorHandler(
     err instanceof AppError ||
     (typeof err === "object" &&
       err !== null &&
+      (err as { name?: unknown }).name === "AppError" &&
       "statusCode" in err &&
       typeof (err as { statusCode: unknown }).statusCode === "number" &&
-      "code" in err);
+      "code" in err &&
+      typeof (err as { code: unknown }).code === "string");
 
   if (isAppError) {
     const appErr = err as AppError;
-    res.status(appErr.statusCode).json({
+    const statusCode =
+      appErr.statusCode >= 400 && appErr.statusCode <= 599 ? appErr.statusCode : 500;
+    res.status(statusCode).json({
       success: false,
       error: {
         code: appErr.code,
-        message: appErr.message,
-        details: appErr.details,
+        message:
+          statusCode >= 500 && statusCode !== 503
+            ? "Đã xảy ra lỗi nội bộ trên máy chủ."
+            : appErr.message,
+        details: statusCode < 500 ? appErr.details : undefined,
         requestId,
         timestamp,
       },
@@ -115,6 +123,11 @@ export function errorHandler(
   if (isPrismaKnownError) {
     const prismaCode = (err as { code: string }).code;
     const prismaMapping: Record<string, { status: number; code: string; message: string }> = {
+      P2000: {
+        status: 422,
+        code: "VALIDATION_FAILED",
+        message: "Giá trị dữ liệu vượt quá độ dài cho phép.",
+      },
       P2002: {
         status: 409,
         code: "CONFLICT_STATE",
@@ -130,10 +143,20 @@ export function errorHandler(
         code: "BAD_REQUEST",
         message: "Định dạng mã định danh (UUID) hoặc dữ liệu truy vấn không hợp lệ.",
       },
+      P2024: {
+        status: 503,
+        code: "DATABASE_UNAVAILABLE",
+        message: "Hệ thống cơ sở dữ liệu đang quá tải, vui lòng thử lại sau.",
+      },
       P2025: {
         status: 404,
         code: "RESOURCE_NOT_FOUND",
         message: "Không tìm thấy bản ghi dữ liệu yêu cầu.",
+      },
+      P2034: {
+        status: 409,
+        code: "CONFLICT_STATE",
+        message: "Xung đột cập nhật đồng thời, vui lòng thử lại.",
       },
     };
 
@@ -152,7 +175,13 @@ export function errorHandler(
     }
   }
 
-  console.error(`[Unhandled Error] [${requestId}]`, err);
+  if (err instanceof Error) {
+    console.error(`[Unhandled Error] [${requestId}] ${err.name}: ${err.message}`, {
+      stack: process.env["NODE_ENV"] !== "production" ? err.stack : undefined,
+    });
+  } else {
+    console.error(`[Unhandled Error] [${requestId}] Non-Error thrown`);
+  }
 
   res.status(500).json({
     success: false,

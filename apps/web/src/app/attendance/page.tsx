@@ -5,6 +5,7 @@ import { AlertCircle, CheckCircle2, RefreshCw, Lightbulb, Lock, XCircle, X, Came
 import { useAuth } from "../../context/AuthContext";
 import { FaceCheckInModal } from "../../components/FaceCheckInModal";
 import { AuthGuard } from "../../components/AuthGuard";
+import { getAuthHeaders } from "../../lib/security";
 
 interface AttendanceRecord {
   id: string;
@@ -75,16 +76,6 @@ function formatVnTime(iso?: string | null): string {
     hour: "2-digit",
     minute: "2-digit",
   });
-}
-
-function getAuthHeaders(includeJson = false): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (includeJson) headers["Content-Type"] = "application/json";
-  if (typeof window !== "undefined") {
-    const token = window.localStorage.getItem("bahau_session_id");
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-  }
-  return headers;
 }
 
 export default function AttendancePersonalPage() {

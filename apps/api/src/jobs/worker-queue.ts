@@ -31,16 +31,20 @@ const PRIORITY_SCORES: Record<JobPriority, number> = {
 
 export class WorkerQueue extends EventEmitter {
   private static readonly MAX_STORED_JOBS = 500;
+  private static readonly MAX_CONCURRENCY = 50;
+  private static readonly DEFAULT_JOB_TIMEOUT_MS = 60_000;
   private static instance: WorkerQueue;
   private jobs: Map<string, InternalJobRecord> = new Map();
   private handlers: Map<string, JobHandlerFn> = new Map();
   private activeWorkers = 0;
   private maxConcurrency = 3;
+  private jobTimeoutMs = WorkerQueue.DEFAULT_JOB_TIMEOUT_MS;
   private isRunning = true;
-  private isProcessing = false;
+  private queueEpoch = 0;
 
   private constructor() {
     super();
+    this.setMaxListeners(50);
   }
 
   public static getInstance(): WorkerQueue {
@@ -60,12 +64,22 @@ export class WorkerQueue extends EventEmitter {
     this.handlers.set(type, handler);
   }
 
+  public hasHandler(type: string): boolean {
+    return this.handlers.has(type);
+  }
+
   /**
-   * Cấu hình số worker đồng thời tối đa
+   * Cấu hình số worker đồng thời tối đa (bounded 1..50)
    */
   public setConcurrency(limit: number): void {
-    if (limit > 0) {
-      this.maxConcurrency = limit;
+    if (Number.isFinite(limit) && limit >= 1) {
+      this.maxConcurrency = Math.min(WorkerQueue.MAX_CONCURRENCY, Math.floor(limit));
+    }
+  }
+
+  public setJobTimeoutMs(timeoutMs: number): void {
+    if (Number.isFinite(timeoutMs) && timeoutMs >= 100) {
+      this.jobTimeoutMs = Math.floor(timeoutMs);
     }
   }
 
@@ -93,6 +107,7 @@ export class WorkerQueue extends EventEmitter {
     const priorityScore = PRIORITY_SCORES[priority] ?? 5;
     const jobId = `job-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
     const now = new Date().toISOString();
+    const maxAttempts = Math.min(10, Math.max(1, Math.floor(dto.maxAttempts ?? 3)));
 
     const record: InternalJobRecord = {
       id: jobId,
@@ -103,7 +118,7 @@ export class WorkerQueue extends EventEmitter {
       status: "PENDING",
       progress: 0,
       attempts: 0,
-      maxAttempts: dto.maxAttempts ?? 3,
+      maxAttempts,
       deduplicationKey: dto.deduplicationKey,
       createdAt: now,
       startedAt: null,
@@ -183,7 +198,9 @@ export class WorkerQueue extends EventEmitter {
 
     if (job.retryTimer) {
       clearTimeout(job.retryTimer);
+      delete job.retryTimer;
     }
+    delete job.nextRunAt;
 
     job.status = "CANCELLED";
     job.completedAt = new Date().toISOString();
@@ -300,23 +317,28 @@ export class WorkerQueue extends EventEmitter {
   }
 
   /**
-   * Chu trình điều phối thực thi job
+   * Chu trình điều phối thực thi job (lấp đầy tối đa maxConcurrency slot một cách nguyên tử)
    */
   public async processNext(): Promise<void> {
-    if (!this.isRunning) return;
-    if (this.activeWorkers >= this.maxConcurrency) return;
+    while (this.isRunning && this.activeWorkers < this.maxConcurrency) {
+      const nextJob = this.getNextPendingJob();
+      if (!nextJob) break;
 
-    const nextJob = this.getNextPendingJob();
-    if (!nextJob) return;
+      this.activeWorkers++;
+      nextJob.status = "PROCESSING";
+      nextJob.startedAt = new Date().toISOString();
+      nextJob.attempts += 1;
 
-    this.activeWorkers++;
-    nextJob.status = "PROCESSING";
-    nextJob.startedAt = new Date().toISOString();
-    nextJob.attempts += 1;
+      const epoch = this.queueEpoch;
+      void this.executeJob(nextJob, epoch);
+    }
+  }
 
+  private async executeJob(nextJob: InternalJobRecord, epoch: number): Promise<void> {
     const handler = this.handlers.get(nextJob.type);
 
     const updateProgress = async (progress: number, message?: string) => {
+      if (this.queueEpoch !== epoch || nextJob.status !== "PROCESSING") return;
       nextJob.progress = Math.min(100, Math.max(0, progress));
       if (message) {
         nextJob.statusMessage = message;
@@ -324,12 +346,27 @@ export class WorkerQueue extends EventEmitter {
       this.emit("job:progress", this.sanitizeJob(nextJob));
     };
 
+    let timeoutTimer: NodeJS.Timeout | undefined;
     try {
       if (!handler) {
         throw new Error(`Chưa đăng ký handler xử lý cho JobType: ${nextJob.type}`);
       }
 
-      const result = await handler(nextJob.payload, updateProgress, this.sanitizeJob(nextJob));
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutTimer = setTimeout(() => {
+          reject(new Error(`Job ${nextJob.type} (${nextJob.id}) vượt quá thời gian xử lý (${this.jobTimeoutMs}ms)`));
+        }, this.jobTimeoutMs);
+        if (typeof timeoutTimer.unref === "function") {
+          timeoutTimer.unref();
+        }
+      });
+
+      const result = await Promise.race([
+        handler(nextJob.payload, updateProgress, this.sanitizeJob(nextJob)),
+        timeoutPromise,
+      ]);
+
+      if (this.queueEpoch !== epoch) return;
 
       nextJob.status = "COMPLETED";
       nextJob.progress = 100;
@@ -339,19 +376,23 @@ export class WorkerQueue extends EventEmitter {
       this.evictTerminalJobsIfNeeded();
       this.emit("job:completed", this.sanitizeJob(nextJob));
     } catch (err: unknown) {
+      if (this.queueEpoch !== epoch) return;
+
       const errorMsg = err instanceof Error ? err.message : String(err);
       nextJob.error = errorMsg;
 
       if (nextJob.attempts < nextJob.maxAttempts) {
         // Thử lại với Exponential Backoff (tránh processNext() ở finally chạy trước backoff)
-        const backoffMs = Math.min(1000 * Math.pow(2, nextJob.attempts - 1), 10000);
+        const backoffMs = Math.min(1000 * Math.pow(2, nextJob.attempts - 1), 30_000);
         nextJob.status = "PENDING";
         nextJob.nextRunAt = Date.now() + backoffMs;
         nextJob.statusMessage = `Lỗi lần ${nextJob.attempts}, thử lại sau ${backoffMs}ms: ${errorMsg}`;
 
         nextJob.retryTimer = setTimeout(() => {
           delete nextJob.retryTimer;
-          this.processNext();
+          if (this.queueEpoch === epoch && this.isRunning) {
+            void this.processNext();
+          }
         }, backoffMs);
         if (typeof nextJob.retryTimer.unref === "function") {
           nextJob.retryTimer.unref();
@@ -365,17 +406,43 @@ export class WorkerQueue extends EventEmitter {
         this.emit("job:failed", this.sanitizeJob(nextJob));
       }
     } finally {
-      this.activeWorkers--;
-      // Tiếp tục quét job tiếp theo nếu còn slot worker
-      setImmediate(() => this.processNext());
+      if (timeoutTimer !== undefined) {
+        clearTimeout(timeoutTimer);
+      }
+      if (this.queueEpoch === epoch) {
+        this.activeWorkers = Math.max(0, this.activeWorkers - 1);
+        if (this.isRunning) {
+          setImmediate(() => void this.processNext());
+        }
+      }
     }
   }
 
   /**
    * Chờ tất cả job đang active hoàn tất (dùng cho testing/graceful shutdown)
    */
-  public async drain(): Promise<void> {
+  public async drain(timeoutMs = 30_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
     while (this.activeWorkers > 0 || (this.isRunning && this.hasAnyPendingJob())) {
+      if (Date.now() >= deadline) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+
+  /**
+   * Dừng hàng đợi an toàn: hủy timer retry đang chờ và đợi worker đang chạy hoàn tất
+   */
+  public async stop(drainTimeoutMs = 5000): Promise<void> {
+    this.isRunning = false;
+    for (const job of this.jobs.values()) {
+      if (job.retryTimer) {
+        clearTimeout(job.retryTimer);
+        delete job.retryTimer;
+      }
+      delete job.nextRunAt;
+    }
+    const deadline = Date.now() + drainTimeoutMs;
+    while (this.activeWorkers > 0 && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }
@@ -384,6 +451,7 @@ export class WorkerQueue extends EventEmitter {
    * Dọn sạch toàn bộ jobs (dùng cho testing)
    */
   public clear(): void {
+    this.queueEpoch++;
     for (const job of this.jobs.values()) {
       if (job.retryTimer) {
         clearTimeout(job.retryTimer);

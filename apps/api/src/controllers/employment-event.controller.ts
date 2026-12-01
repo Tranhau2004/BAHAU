@@ -1,10 +1,23 @@
 import { Request, Response } from "express";
+import { z } from "zod";
 import { EmploymentEventService } from "../services/employment-event.service.js";
 import { AppError } from "../middlewares/error.middleware.js";
+import { EmploymentEventFilterQuerySchema } from "@bahau/contracts";
+
+const uuidParamSchema = z.string().uuid("Mã nhân sự không đúng định dạng UUID.");
+
+function parseEmployeeIdParam(rawId: unknown): string {
+  const parsed = uuidParamSchema.safeParse(rawId);
+  if (!parsed.success) {
+    throw new AppError(422, "VALIDATION_FAILED", parsed.error.issues[0]?.message || "Mã nhân sự không hợp lệ.");
+  }
+  return parsed.data;
+}
 
 export async function getEmployeeEvents(req: Request, res: Response): Promise<void> {
-  const employeeId = String(req.params["id"]);
-  const events = await EmploymentEventService.getEmployeeEvents(employeeId, req.user);
+  const employeeId = parseEmployeeIdParam(req.params["id"]);
+  const filter = EmploymentEventFilterQuerySchema.parse(req.query);
+  const events = await EmploymentEventService.getEmployeeEvents(employeeId, req.user, filter);
   const requestId = req.id || "00000000-0000-0000-0000-000000000000";
 
   res.status(200).json({
@@ -18,7 +31,7 @@ export async function getEmployeeEvents(req: Request, res: Response): Promise<vo
 }
 
 export async function createEmploymentEvent(req: Request, res: Response): Promise<void> {
-  const employeeId = String(req.params["id"]);
+  const employeeId = parseEmployeeIdParam(req.params["id"]);
   if (req.body.employeeId !== employeeId) {
     throw new AppError(
       422,

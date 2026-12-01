@@ -599,6 +599,12 @@ export class PayrollService {
     month = 9,
     year = 2026
   ): Promise<PayslipDto> {
+    const period = this.periodsStore.get(`${month}-${year}`);
+    if (period?.status === "PAID") {
+      const paidPayslip = period.items.find((item) => item.employeeId === employeeId);
+      if (paidPayslip) return paidPayslip;
+    }
+
     try {
       const employee = await prisma.employee.findUnique({
         where: { id: employeeId },
@@ -755,6 +761,7 @@ export class PayrollService {
   ): Promise<PayrollPeriodDetailDto> {
     const periodKey = `${month}-${year}`;
     const existing = this.periodsStore.get(periodKey);
+    const existingStatus = existing?.status;
 
     if (!recalculate && existing) {
       return existing;
@@ -951,6 +958,10 @@ export class PayrollService {
       items,
     };
 
+    const latest = this.periodsStore.get(periodKey);
+    if (latest && (latest !== existing || latest.status !== existingStatus)) {
+      return latest;
+    }
     this.periodsStore.set(periodKey, periodDetail);
     return periodDetail;
   }
@@ -976,25 +987,8 @@ export class PayrollService {
     month = 9,
     year = 2026
   ): Promise<PayrollPeriodSummaryDto> {
-    const detail = await this.getPeriodDetail(month, year);
-    return {
-      id: detail.id,
-      month: detail.month,
-      year: detail.year,
-      totalEmployees: detail.totalEmployees,
-      totalGrossPayout: detail.totalGrossPayout,
-      totalNetPayout: detail.totalNetPayout,
-      totalInsurancePayout: detail.totalInsurancePayout,
-      totalTaxWithheld: detail.totalTaxWithheld,
-      totalRewardsPayout: detail.totalRewardsPayout ?? 0,
-      totalOvertimeWorkPayout: detail.totalOvertimeWorkPayout ?? 0,
-      status: detail.status,
-      submittedBy: detail.submittedBy,
-      submittedAt: detail.submittedAt,
-      approvedBy: detail.approvedBy,
-      approvedAt: detail.approvedAt,
-      pkiSignature: detail.pkiSignature,
-    };
+    const { items, ...period } = await this.getPeriodDetail(month, year);
+    return period;
   }
 
   /**
@@ -1008,9 +1002,8 @@ export class PayrollService {
   }): Promise<{ period: PayrollPeriodSummaryDto; items: PayslipDto[] }> {
     const month = params.month || 9;
     const year = params.year || 2026;
-    const detail = await this.getPeriodDetail(month, year);
-
-    let filteredItems = detail.items;
+    const { items, ...period } = await this.getPeriodDetail(month, year);
+    let filteredItems = items;
 
     if (params.unitName && params.unitName !== "ALL") {
       filteredItems = filteredItems.filter((i) => i.departmentName === params.unitName);
@@ -1027,22 +1020,7 @@ export class PayrollService {
     }
 
     return {
-      period: {
-        id: detail.id,
-        month: detail.month,
-        year: detail.year,
-        totalEmployees: detail.totalEmployees,
-        totalGrossPayout: detail.totalGrossPayout,
-        totalNetPayout: detail.totalNetPayout,
-        totalInsurancePayout: detail.totalInsurancePayout,
-        totalTaxWithheld: detail.totalTaxWithheld,
-        status: detail.status,
-        submittedBy: detail.submittedBy,
-        submittedAt: detail.submittedAt,
-        approvedBy: detail.approvedBy,
-        approvedAt: detail.approvedAt,
-        pkiSignature: detail.pkiSignature,
-      },
+      period,
       items: filteredItems,
     };
   }
@@ -1053,18 +1031,20 @@ export class PayrollService {
   public static async submitPeriod(
     month: number,
     year: number,
-    submitterName = "Kế toán viên KHTC"
+    submitterName = "Kế toán viên KHTC",
+    submitterId?: string
   ): Promise<PayrollPeriodDetailDto> {
     const detail = await this.getPeriodDetail(month, year);
-    if (detail.status !== "DRAFT") {
+    if (detail.status !== "DRAFT" && detail.status !== "CALCULATED") {
       throw new AppError(
         409,
         "INVALID_STATE_TRANSITION",
-        `Chỉ có thể trình duyệt kỳ lương ở trạng thái DRAFT (trạng thái hiện tại: ${detail.status}).`
+        `Chỉ có thể trình duyệt kỳ lương ở trạng thái DRAFT hoặc CALCULATED (trạng thái hiện tại: ${detail.status}).`
       );
     }
     detail.status = "SUBMITTED";
     detail.submittedBy = submitterName;
+    detail.submittedById = submitterId;
     detail.submittedAt = new Date().toISOString();
     this.periodsStore.set(`${month}-${year}`, detail);
     return detail;
@@ -1077,7 +1057,8 @@ export class PayrollService {
     month: number,
     year: number,
     approverName = "GS.TS. Nguyễn Hiệu Trưởng",
-    customSignature?: string
+    customSignature?: string,
+    approverId?: string
   ): Promise<PayrollPeriodDetailDto> {
     const detail = await this.getPeriodDetail(month, year);
     if (detail.status !== "SUBMITTED") {
@@ -1088,17 +1069,17 @@ export class PayrollService {
       );
     }
 
+    if (approverId && detail.submittedById === approverId) {
+      throw new AppError(403, "FORBIDDEN", "Người trình duyệt không thể tự phê duyệt kỳ lương.");
+    }
+
+    const summaryPayload = `DAU-PAYROLL##${year}##${month}##GROSS:${detail.totalGrossPayout}##NET:${detail.totalNetPayout}##EMP:${detail.totalEmployees}`;
+    const signature = customSignature ?? PkiService.signData(summaryPayload).signatureValue;
     detail.status = "APPROVED";
     detail.approvedBy = approverName;
+    detail.approvedById = approverId;
     detail.approvedAt = new Date().toISOString();
-
-    if (customSignature) {
-      detail.pkiSignature = customSignature;
-    } else {
-      const summaryPayload = `DAU-PAYROLL##${year}##${month}##GROSS:${detail.totalGrossPayout}##NET:${detail.totalNetPayout}##EMP:${detail.totalEmployees}`;
-      const signed = PkiService.signData(summaryPayload);
-      detail.pkiSignature = signed.signatureValue;
-    }
+    detail.pkiSignature = signature;
 
     this.periodsStore.set(`${month}-${year}`, detail);
     return detail;
@@ -1124,6 +1105,28 @@ export class PayrollService {
     return detail;
   }
 
+  /** Đánh dấu kỳ lương đã khóa là đã chi trả. */
+  public static async payPeriod(
+    month: number,
+    year: number,
+    payerName: string
+  ): Promise<PayrollPeriodDetailDto> {
+    const detail = await this.getPeriodDetail(month, year);
+    if (detail.status === "PAID") return detail;
+    if (detail.status !== "LOCKED") {
+      throw new AppError(
+        409,
+        "INVALID_STATE_TRANSITION",
+        `Kỳ lương phải ở trạng thái LOCKED trước khi chi trả (trạng thái hiện tại: ${detail.status}).`
+      );
+    }
+    detail.status = "PAID";
+    detail.paidBy = payerName;
+    detail.paidAt = new Date().toISOString();
+    detail.items = detail.items.map((item) => ({ ...item, status: "PAID" }));
+    return detail;
+  }
+
   /**
    * Xuất phiếu lương điện tử cá nhân ra file PDF chuẩn bảo mật A4
    */
@@ -1142,6 +1145,7 @@ export class PayrollService {
       const candidates = [
         "C:/Windows/Fonts/times.ttf",
         "C:/Windows/Fonts/arial.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
       ];
       for (const fontPath of candidates) {

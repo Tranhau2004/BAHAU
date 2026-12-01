@@ -119,8 +119,8 @@ export const CreateRdProjectInputSchema = z
     title: z.string().min(5, "Tên đề tài / dự án tối thiểu 5 ký tự"),
     projectType: RdProjectTypeEnum,
     level: RdProjectLevelEnum,
-    contractValue: z.coerce.number().min(1000000, "Kinh phí tối thiểu 1.000.000 VNĐ"),
-    institutionalFeePercentage: z.coerce.number().min(10).max(50).default(25),
+    contractValue: z.coerce.number().finite().min(1000000, "Kinh phí tối thiểu 1.000.000 VNĐ"),
+    institutionalFeePercentage: z.coerce.number().finite().min(10).max(50).default(25),
     startDate: z.string(),
     endDate: z.string(),
     departmentName: z.string().default("Khoa Kiến trúc"),
@@ -131,7 +131,7 @@ export const CreateRdProjectInputSchema = z
           employeeCode: z.string().min(1),
           fullName: z.string().min(1),
           role: RdTeamMemberRoleEnum,
-          royaltyPercentage: z.coerce.number().min(0).max(100).default(0),
+          royaltyPercentage: z.coerce.number().finite().min(0).max(100).default(0),
         })
       )
       .min(1, "Phải có ít nhất 1 thành viên chủ nhiệm / chủ trì"),
@@ -147,9 +147,10 @@ export const CreateRdProjectInputSchema = z
       });
     }
     const seen = new Set<string>();
+    const seenCodes = new Set<string>();
     let totalPct = 0;
     for (const m of data.members) {
-      if (seen.has(m.employeeId)) {
+      if (seen.has(m.employeeId) || seenCodes.has(m.employeeCode)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["members"],
@@ -157,6 +158,7 @@ export const CreateRdProjectInputSchema = z
         });
       }
       seen.add(m.employeeId);
+      seenCodes.add(m.employeeCode);
       totalPct += m.royaltyPercentage || 0;
     }
     if (totalPct > 100) {
@@ -171,7 +173,7 @@ export const CreateRdProjectInputSchema = z
 export type CreateRdProjectInput = z.infer<typeof CreateRdProjectInputSchema>;
 
 export const ReviewRdProjectInputSchema = z.object({
-  score: z.coerce.number().min(0).max(100),
+  score: z.coerce.number().finite().min(0).max(100),
   ranking: z.enum(["EXCELLENT", "GOOD", "SATISFACTORY", "UNSATISFACTORY"]),
   councilPresidentName: z.string().optional().nullable(),
   councilNotes: z.string().optional().nullable(),
@@ -185,13 +187,14 @@ export const AllocateRoyaltyInputSchema = z
       .array(
         z.object({
           employeeId: z.string().min(1),
-          royaltyPercentage: z.coerce.number().min(0).max(100),
+          royaltyPercentage: z.coerce.number().finite().min(0).max(100),
         })
       )
       .min(1),
   })
   .superRefine((data, ctx) => {
     const seen = new Set<string>();
+    let sum = 0;
     for (const item of data.memberAllocations) {
       if (seen.has(item.employeeId)) {
         ctx.addIssue({
@@ -201,6 +204,14 @@ export const AllocateRoyaltyInputSchema = z
         });
       }
       seen.add(item.employeeId);
+      sum += item.royaltyPercentage;
+    }
+    if (sum > 100) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["memberAllocations"],
+        message: `Tổng tỷ lệ phân bổ nhuận bút (${sum}%) không được vượt quá 100%`,
+      });
     }
   });
 

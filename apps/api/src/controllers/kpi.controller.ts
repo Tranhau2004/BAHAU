@@ -167,7 +167,7 @@ export async function getCouncilSummary(req: Request, res: Response): Promise<vo
 export async function exportCouncilReportPdf(req: Request, res: Response): Promise<void> {
   const periodId = String(req.params["id"]);
   const unitId = req.query["unitId"] ? String(req.query["unitId"]) : undefined;
-  const pdfBytes = await KpiService.exportCouncilReportPdf(periodId, unitId);
+  const pdfBytes = await KpiService.exportCouncilReportPdf(periodId, unitId, req.user);
 
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader(

@@ -29,6 +29,7 @@ import {
 import { type LeaveRequest } from '../data'
 import { Badge, Button, Card, cx, Tabs } from './ui'
 import { useAuth } from '../context/AuthContext'
+import { getAuthHeaders } from '../lib/security'
 
 const STEPS = ['Đã nộp đơn', 'Trưởng khoa duyệt', 'Phòng TCHC xác nhận', 'Hoàn thành']
 const STEP_INDEX: Record<LeaveRequest['status'], number> = {
@@ -74,14 +75,10 @@ function formatVnDateTime(iso?: string | null): string {
 }
 
 async function authFetchJson(url: string, init: RequestInit = {}) {
-  const headers: Record<string, string> = {
+  const headers = getAuthHeaders({
     'Content-Type': 'application/json',
     ...((init.headers as Record<string, string>) || {}),
-  }
-  if (typeof window !== 'undefined') {
-    const token = localStorage.getItem('bahau_session_id')
-    if (token) headers['Authorization'] = `Bearer ${token}`
-  }
+  })
   const res = await fetch(url, {
     ...init,
     credentials: 'include',

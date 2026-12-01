@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { Badge, Button, Card, StatCard, StatusPill, Tabs } from './ui'
 import { useAuth } from '../context/AuthContext'
+import { getAuthHeaders } from '../lib/security'
 
 type ContractType =
   | 'PROBATION'
@@ -99,16 +100,6 @@ function getVnTodayStr(): string {
     month: '2-digit',
     day: '2-digit',
   }).format(new Date())
-}
-
-function getAuthHeaders(includeJson = false): Record<string, string> {
-  const headers: Record<string, string> = {}
-  if (includeJson) headers['Content-Type'] = 'application/json'
-  if (typeof window !== 'undefined') {
-    const token = window.localStorage.getItem('bahau_session_id')
-    if (token) headers['Authorization'] = `Bearer ${token}`
-  }
-  return headers
 }
 
 async function authFetchJson<T>(

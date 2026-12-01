@@ -2,11 +2,11 @@ import { z } from "zod";
 
 // Pagination Query Schema
 export const PaginationQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).default(1),
+  page: z.coerce.number().int().min(1).max(10000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
-  sortBy: z.string().optional().default("createdAt"),
+  sortBy: z.string().trim().max(64).optional().default("createdAt"),
   sortOrder: z.enum(["asc", "desc"]).optional().default("desc"),
-  search: z.string().optional(),
+  search: z.string().trim().max(200).optional(),
 });
 
 export type PaginationQuery = z.infer<typeof PaginationQuerySchema>;

@@ -38,6 +38,32 @@ export const MarkNotificationReadSchema = z.object({
 });
 export type MarkNotificationReadInput = z.infer<typeof MarkNotificationReadSchema>;
 
+export const NotificationListQuerySchema = z.object({
+  limit: z.coerce
+    .number()
+    .int("limit phải là số nguyên")
+    .min(1, "Tham số limit tối thiểu là 1")
+    .max(100, "Tham số limit tối đa là 100")
+    .default(30),
+  page: z.coerce
+    .number()
+    .int("page phải là số nguyên")
+    .min(1, "Tham số page tối thiểu là 1")
+    .max(1000, "Tham số page tối đa là 1000")
+    .default(1),
+});
+export type NotificationListQuery = z.infer<typeof NotificationListQuerySchema>;
+
+export const ProcessOutboxBatchInputSchema = z.object({
+  limit: z.coerce
+    .number()
+    .int("limit phải là số nguyên")
+    .min(1, "Tham số limit tối thiểu là 1")
+    .max(100, "Tham số limit tối đa là 100")
+    .default(10),
+});
+export type ProcessOutboxBatchInput = z.infer<typeof ProcessOutboxBatchInputSchema>;
+
 // ============================================================================
 // 2. OUTBOX BATCH PROCESSING DTOS
 // ============================================================================

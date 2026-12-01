@@ -1,6 +1,8 @@
 import type { AuthUser, ChatMessage, AiLiveContext } from "@bahau/contracts";
 import type { LlmToolMessage } from "./ai-types.js";
 
+export const MAX_AGENT_HISTORY_MESSAGES = 12;
+
 function getVnNowParts(): {
   dateStr: string;
   month: number;
@@ -55,7 +57,8 @@ export function buildAgentInitialMessages(
     authUser.unitsManaged && authUser.unitsManaged.length > 0
       ? authUser.unitsManaged.slice(0, 10).join(", ")
       : "Không";
-  const currentPath = sanitizeContextValue(liveContext?.currentPath, 150);
+  const path = liveContext?.currentPath ?? "";
+  const currentPath = /^\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]*$/i.test(path) ? path.slice(0, 150) : "";
 
   const systemPrompt = `Bạn là **Trợ lý AI BAHAU** — trợ lý ảo chuyên trách Quản trị Nhân sự & Pháp quy của **Trường Đại học Kiến trúc Đà Nẵng (DAU)**.
 
@@ -83,7 +86,7 @@ NGUYÊN TẮC BẮT BUỘC:
 
   const messages: LlmToolMessage[] = [{ role: "system", content: systemPrompt }];
 
-  const recentHistory = Array.isArray(history) ? history.slice(-12) : [];
+  const recentHistory = history.slice(-MAX_AGENT_HISTORY_MESSAGES);
   for (const item of recentHistory) {
     if (!item || !item.content) continue;
     if (item.role === "user" || item.role === "assistant") {

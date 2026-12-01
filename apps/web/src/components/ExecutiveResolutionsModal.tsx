@@ -18,20 +18,11 @@ import {
 } from 'lucide-react'
 import { Badge, Button } from './ui'
 import { useAuth } from '../context/AuthContext'
-
-function getAuthHeaders(withJson = true): HeadersInit {
-  const headers: Record<string, string> = {}
-  if (withJson) headers['Content-Type'] = 'application/json'
-  if (typeof window !== 'undefined') {
-    const token = localStorage.getItem('bahau_session_id')
-    if (token) headers['Authorization'] = `Bearer ${token}`
-  }
-  return headers
-}
+import { authFetch, getAuthHeaders } from '../lib/security'
 
 export function ExecutiveResolutionsModal({ onClose }: { onClose: () => void }) {
-  const { hasRole } = useAuth()
-  const isRector = hasRole(['RECTOR', 'SYSTEM_ADMIN'])
+  const { user } = useAuth()
+  const isRector = user?.roles.includes('ROLE_RECTOR') ?? false
 
   const [candidates, setCandidates] = useState<any[]>([])
   const [loadingCandidates, setLoadingCandidates] = useState(true)
@@ -45,16 +36,17 @@ export function ExecutiveResolutionsModal({ onClose }: { onClose: () => void }) 
   const [exportError, setExportError] = useState<string | null>(null)
 
   useEffect(() => {
+    let active = true
     const fetchCandidates = async () => {
       setLoadingCandidates(true)
       setCandidatesError(null)
       try {
-        const res = await fetch('/api/v1/executive/salary-increments', {
+        const res = await authFetch('/api/v1/executive/salary-increments', {
           method: 'GET',
-          credentials: 'include',
           headers: getAuthHeaders(false),
         })
         const json = await res.json().catch(() => null)
+        if (!active) return
         if (!res.ok || json?.success === false) {
           throw new Error(
             json?.error?.message ||
@@ -63,23 +55,27 @@ export function ExecutiveResolutionsModal({ onClose }: { onClose: () => void }) 
         }
         setCandidates(Array.isArray(json?.data) ? json.data : [])
       } catch (e: any) {
+        if (!active) return
         setCandidates([])
         setCandidatesError(e?.message || 'Lỗi kết nối khi tải danh sách đề xuất.')
       } finally {
-        setLoadingCandidates(false)
+        if (active) setLoadingCandidates(false)
       }
     }
     fetchCandidates()
+    return () => {
+      active = false
+    }
   }, [])
 
   const handleGenerateResolution = async (candidate: any) => {
+    if (loading || isSigning || isExporting) return
     setSelectedCandidate(candidate)
     setLoading(true)
     setExportError(null)
     try {
-      const res = await fetch('/api/v1/executive/generate-resolution', {
+      const res = await authFetch('/api/v1/executive/generate-resolution', {
         method: 'POST',
-        credentials: 'include',
         headers: getAuthHeaders(true),
         body: JSON.stringify({
           type: 'SALARY_PROMOTION',
@@ -104,8 +100,22 @@ export function ExecutiveResolutionsModal({ onClose }: { onClose: () => void }) 
     }
   }
 
+  const signResolution = async () => {
+    const res = await authFetch('/api/v1/executive/sign-resolution', {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify(resolution),
+    })
+    const json = await res.json().catch(() => null)
+    if (!res.ok || json?.success === false || !json?.data) {
+      throw new Error(json?.error?.message || `Ký số thất bại (HTTP ${res.status}).`)
+    }
+    setResolution(json.data)
+    return json.data
+  }
+
   const handleSignResolution = async () => {
-    if (!resolution) return
+    if (!resolution || isSigning || isExporting) return
     if (!isRector) {
       setExportError('Chỉ Hiệu trưởng mới có thẩm quyền ký số PKI ban hành Quyết định.')
       return
@@ -113,19 +123,7 @@ export function ExecutiveResolutionsModal({ onClose }: { onClose: () => void }) 
     setIsSigning(true)
     setExportError(null)
     try {
-      const res = await fetch('/api/v1/executive/sign-resolution', {
-        method: 'POST',
-        credentials: 'include',
-        headers: getAuthHeaders(true),
-        body: JSON.stringify(resolution),
-      })
-      const json = await res.json().catch(() => null)
-      if (!res.ok || json?.success === false || !json?.data) {
-        throw new Error(
-          json?.error?.message || `Ký số thất bại (HTTP ${res.status}).`
-        )
-      }
-      setResolution(json.data)
+      await signResolution()
     } catch (err: any) {
       setExportError(err?.message || 'Có lỗi xảy ra khi ký số PKI')
     } finally {
@@ -134,31 +132,13 @@ export function ExecutiveResolutionsModal({ onClose }: { onClose: () => void }) 
   }
 
   const handleExportPdf = async () => {
-    if (!resolution) return
+    if (!resolution || isExporting || isSigning || (!resolution.signature && !isRector)) return
     setIsExporting(true)
     setExportError(null)
     try {
-      let currentRes = resolution
-      if (!currentRes.signature && isRector) {
-        const signRes = await fetch('/api/v1/executive/sign-resolution', {
-          method: 'POST',
-          credentials: 'include',
-          headers: getAuthHeaders(true),
-          body: JSON.stringify(currentRes),
-        })
-        const signJson = await signRes.json().catch(() => null)
-        if (!signRes.ok || signJson?.success === false || !signJson?.data) {
-          throw new Error(
-            signJson?.error?.message || `Không thể ký số trước khi xuất PDF (HTTP ${signRes.status}).`
-          )
-        }
-        currentRes = signJson.data
-        setResolution(currentRes)
-      }
-
-      const res = await fetch('/api/v1/executive/export-pdf', {
+      const currentRes = resolution.signature ? resolution : await signResolution()
+      const res = await authFetch('/api/v1/executive/export-pdf', {
         method: 'POST',
-        credentials: 'include',
         headers: getAuthHeaders(true),
         body: JSON.stringify(currentRes),
       })
@@ -186,15 +166,26 @@ export function ExecutiveResolutionsModal({ onClose }: { onClose: () => void }) 
   }
 
   const handleCopy = () => {
-    if (resolution?.fullFormattedDocument) {
-      navigator.clipboard.writeText(resolution.fullFormattedDocument)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 3000)
+    if (resolution?.fullFormattedDocument && navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(resolution.fullFormattedDocument)
+        .then(() => {
+          setCopied(true)
+          setTimeout(() => setCopied(false), 3000)
+        })
+        .catch(() => {
+          setExportError('Trình duyệt không cho phép sao chép vào clipboard.')
+        })
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
+      onClick={() => {
+        if (!isSigning && !isExporting) onClose()
+      }}
+    >
       <div
         className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
@@ -346,10 +337,10 @@ export function ExecutiveResolutionsModal({ onClose }: { onClose: () => void }) 
                     size="sm"
                     variant="primary"
                     onClick={handleExportPdf}
-                    disabled={isExporting}
+                    disabled={isExporting || isSigning || (!resolution.signature && !isRector)}
                   >
                     {isExporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                    {isExporting ? 'Đang kết xuất...' : 'Tải PDF Quyết định (NĐ 30)'}
+                    {isExporting ? 'Đang kết xuất...' : resolution.signature ? 'Tải PDF Quyết định (NĐ 30)' : 'Ký số và tải PDF'}
                   </Button>
                 </div>
               </div>

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AlertCircle, ArrowRight, X } from "lucide-react";
 import { AuthGuard } from "../../../components/AuthGuard";
 import { useAuth } from "../../../context/AuthContext";
+import { getAuthHeaders } from "../../../lib/security";
 
 interface EmployeeAssignmentInfo {
   unitId?: string;
@@ -106,16 +107,6 @@ function flattenUnitTree(nodes: UnitTreeNode[], depth = 0): FlatUnitOption[] {
     }
   }
   return result;
-}
-
-function getAuthHeaders(includeJson = false): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (includeJson) headers["Content-Type"] = "application/json";
-  if (typeof window !== "undefined") {
-    const token = window.localStorage.getItem("bahau_session_id");
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-  }
-  return headers;
 }
 
 const DEGREE_LABELS: Record<string, string> = {

@@ -1,7 +1,15 @@
 import { prisma } from "@bahau/database";
-import { verify } from "@node-rs/argon2";
+import { hash, verify } from "@node-rs/argon2";
+import { randomUUID } from "node:crypto";
 import { AppError } from "../middlewares/error.middleware.js";
-import type { AuthUser } from "@bahau/contracts";
+import type {
+  AuthUser,
+  CreateRoleAssignmentInput,
+  UpdateUserStatusInput,
+} from "@bahau/contracts";
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PRIVILEGED_ROLES = new Set(["ROLE_SYSADMIN", "ROLE_RECTOR"]);
 
 export class AuthService {
   private static devSessionsStore: Map<string, { user: AuthUser; expiresAt: Date }> = new Map();
@@ -95,6 +103,10 @@ export class AuthService {
     return null;
   }
 
+  private static getTodayStartUtc(now: Date = new Date()): Date {
+    return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  }
+
   private static async withDatabaseTimeout<T>(promise: Promise<T>, timeoutMs = 3000): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeoutPromise = new Promise<never>((_, reject) => {
@@ -119,6 +131,7 @@ export class AuthService {
     userAgent?: string
   ): Promise<{ sessionId: string; expiresAt: Date; user: AuthUser }> {
     const now = new Date();
+    const todayStartUtc = this.getTodayStartUtc(now);
     let user;
     try {
       user = await this.withDatabaseTimeout(
@@ -136,7 +149,7 @@ export class AuthService {
             roleAssignments: {
               where: {
                 validFrom: { lte: now },
-                OR: [{ validTo: null }, { validTo: { gte: now } }],
+                OR: [{ validTo: null }, { validTo: { gte: todayStartUtc } }],
               },
               include: {
                 role: {
@@ -160,7 +173,7 @@ export class AuthService {
         const devUser = this.getDevUserFallback(email);
         if (devUser && plainPassword === "Admin@123456") {
           const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-          const sessionId = `dev-session-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          const sessionId = randomUUID();
           this.devSessionsStore.set(sessionId, { user: devUser, expiresAt });
           console.log(`[AuthService] In-Memory Dev Session activated for ${email} (${devUser.fullName})`);
           return { sessionId, expiresAt, user: devUser };
@@ -234,6 +247,9 @@ export class AuthService {
    */
   public static async logout(sessionId: string): Promise<void> {
     this.devSessionsStore.delete(sessionId);
+    if (!UUID_REGEX.test(sessionId)) {
+      return;
+    }
     try {
       await prisma.session.deleteMany({
         where: { id: sessionId },
@@ -241,6 +257,353 @@ export class AuthService {
     } catch {
       // Bỏ qua lỗi nếu DB tạm thời không phản hồi trong khi logout
     }
+  }
+
+  /**
+   * Thu hồi toàn bộ phiên đăng nhập của người dùng (dùng khi đổi mật khẩu hoặc khóa tài khoản)
+   */
+  public static async revokeAllUserSessions(userId: string, tx: any = prisma): Promise<number> {
+    const res = await tx.session.deleteMany({
+      where: { userId },
+    });
+    return res.count;
+  }
+
+  /**
+   * Đổi mật khẩu và thu hồi toàn bộ phiên làm việc hiện có để tránh đánh cắp session cũ
+   */
+  public static async changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<void> {
+    if (currentPassword === newPassword) {
+      throw new AppError(422, "VALIDATION_FAILED", "Mật khẩu mới phải khác mật khẩu hiện tại.");
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, passwordHash: true, status: true },
+    });
+
+    if (!user || user.status !== "ACTIVE") {
+      throw new AppError(401, "UNAUTHENTICATED", "Tài khoản không tồn tại hoặc đã bị vô hiệu hóa.");
+    }
+
+    let isCurrentValid = false;
+    try {
+      isCurrentValid = await verify(user.passwordHash, currentPassword);
+    } catch {
+      isCurrentValid = false;
+    }
+
+    if (!isCurrentValid) {
+      throw new AppError(401, "UNAUTHENTICATED", "Mật khẩu hiện tại không chính xác.");
+    }
+
+    const nextHash = await hash(newPassword, {
+      memoryCost: 65536,
+      timeCost: 3,
+      parallelism: 4,
+    });
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: userId },
+        data: { passwordHash: nextHash },
+      });
+
+      await tx.session.deleteMany({
+        where: { userId },
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          userId,
+          action: "PASSWORD_CHANGED",
+          entityName: "User",
+          entityId: userId,
+          diffData: { sessionsRevoked: true },
+        },
+      });
+    });
+  }
+
+  /**
+   * Cập nhật trạng thái tài khoản (ACTIVE / SUSPENDED / INACTIVE) và thu hồi toàn bộ phiên khi khóa
+   */
+  public static async updateUserStatus(
+    targetUserId: string,
+    input: UpdateUserStatusInput,
+    currentUser: AuthUser
+  ): Promise<{ id: string; email: string; status: string; sessionsRevoked: number }> {
+    if (targetUserId === currentUser.id) {
+      throw new AppError(403, "FORBIDDEN", "Không được tự thay đổi trạng thái khóa/mở khóa tài khoản của chính mình.");
+    }
+
+    const target = await prisma.user.findUnique({
+      where: { id: targetUserId },
+      include: {
+        employee: { select: { id: true, employmentStatus: true } },
+        roleAssignments: { include: { role: { select: { code: true } } } },
+      },
+    });
+
+    if (!target) {
+      throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy tài khoản người dùng.");
+    }
+
+    const callerIsSysadmin = currentUser.roles.includes("ROLE_SYSADMIN");
+    const targetHasPrivilegedRole = target.roleAssignments.some((ra) =>
+      PRIVILEGED_ROLES.has(ra.role.code)
+    );
+    if (!callerIsSysadmin && targetHasPrivilegedRole) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        "Chỉ Quản trị Hệ thống (ROLE_SYSADMIN) mới có quyền thay đổi trạng thái tài khoản lãnh đạo hoặc quản trị viên."
+      );
+    }
+
+    if (
+      input.status === "ACTIVE" &&
+      target.employee &&
+      ["RESIGNED", "RETIRED"].includes(target.employee.employmentStatus)
+    ) {
+      throw new AppError(
+        409,
+        "CONFLICT_STATE",
+        "Không thể kích hoạt lại tài khoản của nhân sự đã thôi việc hoặc nghỉ hưu."
+      );
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const updated = await tx.user.update({
+        where: { id: targetUserId },
+        data: { status: input.status },
+        select: { id: true, email: true, status: true },
+      });
+
+      let sessionsRevoked = 0;
+      if (input.status !== "ACTIVE") {
+        sessionsRevoked = await this.revokeAllUserSessions(targetUserId, tx);
+      }
+
+      await tx.auditEvent.create({
+        data: {
+          userId: currentUser.id,
+          action: "USER_STATUS_UPDATED",
+          entityName: "User",
+          entityId: targetUserId,
+          diffData: {
+            before: { status: target.status },
+            after: { status: input.status },
+            reason: input.reason || null,
+            sessionsRevoked,
+          },
+        },
+      });
+
+      return { ...updated, sessionsRevoked };
+    });
+
+    return result;
+  }
+
+  /**
+   * Phân quyền vai trò (RoleAssignment) có kiểm soát chống leo thang đặc quyền (Privilege Escalation)
+   */
+  public static async createRoleAssignment(
+    input: CreateRoleAssignmentInput,
+    currentUser: AuthUser
+  ): Promise<{
+    id: string;
+    userId: string;
+    roleCode: string;
+    scopeUnitId: string | null;
+    validFrom: string;
+    validTo: string | null;
+  }> {
+    if (input.userId === currentUser.id) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        "Chống leo thang đặc quyền: Không được tự gán vai trò cho chính mình."
+      );
+    }
+
+    const callerIsSysadmin = currentUser.roles.includes("ROLE_SYSADMIN");
+    if (!callerIsSysadmin && PRIVILEGED_ROLES.has(input.roleCode)) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        `Chỉ Quản trị Hệ thống (ROLE_SYSADMIN) mới được phép gán vai trò '${input.roleCode}'.`
+      );
+    }
+
+    const scopeUnitId = input.scopeUnitId ?? null;
+    if (input.roleCode === "ROLE_UNIT_HEAD" && !scopeUnitId) {
+      throw new AppError(
+        422,
+        "VALIDATION_FAILED",
+        "Vai trò Quản lý Đơn vị (ROLE_UNIT_HEAD) bắt buộc phải gắn phạm vi đơn vị (scopeUnitId)."
+      );
+    }
+    if (input.roleCode === "ROLE_EMPLOYEE" && scopeUnitId) {
+      throw new AppError(
+        422,
+        "VALIDATION_FAILED",
+        "Vai trò CBGVNV (ROLE_EMPLOYEE) chỉ áp dụng phạm vi cá nhân, không gắn scopeUnitId."
+      );
+    }
+
+    const [targetUser, role, scopeUnit] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: input.userId },
+        include: { employee: { select: { employmentStatus: true } } },
+      }),
+      prisma.role.findUnique({ where: { code: input.roleCode } }),
+      scopeUnitId
+        ? prisma.organizationalUnit.findUnique({ where: { id: scopeUnitId } })
+        : Promise.resolve(null),
+    ]);
+
+    if (!targetUser) {
+      throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy tài khoản người dùng.");
+    }
+    if (
+      targetUser.status !== "ACTIVE" ||
+      (targetUser.employee && ["RESIGNED", "RETIRED"].includes(targetUser.employee.employmentStatus))
+    ) {
+      throw new AppError(
+        409,
+        "CONFLICT_STATE",
+        "Không thể gán vai trò cho tài khoản đang bị khóa hoặc nhân sự đã nghỉ việc."
+      );
+    }
+    if (!role) {
+      throw new AppError(404, "RESOURCE_NOT_FOUND", `Vai trò '${input.roleCode}' không tồn tại.`);
+    }
+    if (scopeUnitId && (!scopeUnit || !scopeUnit.isActive)) {
+      throw new AppError(
+        422,
+        "VALIDATION_FAILED",
+        "Đơn vị phạm vi (scopeUnitId) không tồn tại hoặc đã ngừng hoạt động."
+      );
+    }
+
+    const validFrom = input.validFrom
+      ? new Date(`${input.validFrom}T00:00:00.000Z`)
+      : this.getTodayStartUtc();
+    const validTo = input.validTo ? new Date(`${input.validTo}T00:00:00.000Z`) : null;
+    if (validTo && validTo < validFrom) {
+      throw new AppError(
+        422,
+        "VALIDATION_FAILED",
+        "Ngày kết thúc hiệu lực phải lớn hơn hoặc bằng ngày bắt đầu."
+      );
+    }
+
+    const created = await prisma.$transaction(async (tx) => {
+      const duplicate = await tx.roleAssignment.findFirst({
+        where: {
+          userId: input.userId,
+          roleId: role.id,
+          scopeUnitId,
+          OR: [{ validTo: null }, { validTo: { gte: validFrom } }],
+        },
+      });
+      if (duplicate) {
+        throw new AppError(
+          409,
+          "CONFLICT_STATE",
+          "Người dùng đã được gán vai trò và phạm vi đơn vị này còn hiệu lực."
+        );
+      }
+
+      const assignment = await tx.roleAssignment.create({
+        data: {
+          userId: input.userId,
+          roleId: role.id,
+          scopeUnitId,
+          validFrom,
+          validTo,
+        },
+      });
+
+      await tx.auditEvent.create({
+        data: {
+          userId: currentUser.id,
+          action: "ROLE_ASSIGNMENT_CREATED",
+          entityName: "RoleAssignment",
+          entityId: assignment.id,
+          diffData: {
+            targetUserId: input.userId,
+            roleCode: input.roleCode,
+            scopeUnitId,
+            validFrom: validFrom.toISOString().split("T")[0],
+            validTo: validTo ? validTo.toISOString().split("T")[0] : null,
+          },
+        },
+      });
+
+      return assignment;
+    });
+
+    return {
+      id: created.id,
+      userId: created.userId,
+      roleCode: role.code,
+      scopeUnitId: created.scopeUnitId,
+      validFrom: created.validFrom.toISOString().split("T")[0],
+      validTo: created.validTo ? created.validTo.toISOString().split("T")[0] : null,
+    };
+  }
+
+  /**
+   * Thu hồi một phân quyền vai trò (RoleAssignment)
+   */
+  public static async revokeRoleAssignment(
+    assignmentId: string,
+    currentUser: AuthUser
+  ): Promise<void> {
+    const existing = await prisma.roleAssignment.findUnique({
+      where: { id: assignmentId },
+      include: { role: { select: { code: true } } },
+    });
+
+    if (!existing) {
+      throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy phân quyền vai trò yêu cầu.");
+    }
+    if (existing.userId === currentUser.id) {
+      throw new AppError(403, "FORBIDDEN", "Không được tự thu hồi vai trò của chính mình.");
+    }
+
+    const callerIsSysadmin = currentUser.roles.includes("ROLE_SYSADMIN");
+    if (!callerIsSysadmin && PRIVILEGED_ROLES.has(existing.role.code)) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        `Chỉ Quản trị Hệ thống (ROLE_SYSADMIN) mới được phép thu hồi vai trò '${existing.role.code}'.`
+      );
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.roleAssignment.delete({ where: { id: assignmentId } });
+      await tx.auditEvent.create({
+        data: {
+          userId: currentUser.id,
+          action: "ROLE_ASSIGNMENT_REVOKED",
+          entityName: "RoleAssignment",
+          entityId: assignmentId,
+          diffData: {
+            targetUserId: existing.userId,
+            roleCode: existing.role.code,
+            scopeUnitId: existing.scopeUnitId,
+          },
+        },
+      });
+    });
   }
 
   /**
@@ -255,7 +618,11 @@ export class AuthService {
       this.devSessionsStore.delete(sessionId);
     }
 
+    if (!UUID_REGEX.test(sessionId)) {
+      return null;
+    }
     const now = new Date();
+    const todayStartUtc = this.getTodayStartUtc(now);
     try {
       const session = await this.withDatabaseTimeout(
         prisma.session.findUnique({
@@ -274,7 +641,7 @@ export class AuthService {
                 roleAssignments: {
                   where: {
                     validFrom: { lte: now },
-                    OR: [{ validTo: null }, { validTo: { gte: now } }],
+                    OR: [{ validTo: null }, { validTo: { gte: todayStartUtc } }],
                   },
                   include: {
                     role: {
@@ -326,11 +693,12 @@ export class AuthService {
     const rolesSet = new Set<string>();
     const permissionsSet = new Set<string>();
     const unitsManagedSet = new Set<string>();
+    const todayStartUtc = this.getTodayStartUtc(now);
 
     for (const ra of user.roleAssignments || []) {
       const validFrom = ra.validFrom ? new Date(ra.validFrom) : null;
       const validTo = ra.validTo ? new Date(ra.validTo) : null;
-      if ((validFrom && validFrom > now) || (validTo && validTo < now)) {
+      if ((validFrom && validFrom > now) || (validTo && validTo < todayStartUtc)) {
         continue;
       }
 
@@ -342,14 +710,18 @@ export class AuthService {
           }
         }
       }
-      if (ra.scopeUnitId) {
+      if (ra.scopeUnitId && (!ra.scopeUnit || ra.scopeUnit.isActive)) {
         unitsManagedSet.add(ra.scopeUnitId);
       }
     }
 
     if (user.employee?.assignments) {
       for (const assignment of user.employee.assignments) {
-        if (assignment.isHeadOfUnit && assignment.unitId) {
+        if (
+          assignment.isHeadOfUnit &&
+          assignment.unitId &&
+          (!assignment.unit || assignment.unit.isActive)
+        ) {
           unitsManagedSet.add(assignment.unitId);
         }
       }

@@ -1,3 +1,5 @@
+import { getAuthHeaders } from "../../lib/security";
+
 export interface AgentToolTraceItem {
   id: string;
   tool: string;
@@ -94,13 +96,7 @@ export type StreamAiChatResult =
   | { kind: "error"; error: string };
 
 export function getAiAuthHeaders(includeJson = false): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (includeJson) headers["Content-Type"] = "application/json";
-  if (typeof window !== "undefined") {
-    const token = window.localStorage.getItem("bahau_session_id");
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-  }
-  return headers;
+  return getAuthHeaders(includeJson);
 }
 
 function normalizeProposedActions(raw: unknown): AgentProposedAction[] | undefined {

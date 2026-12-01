@@ -5,16 +5,21 @@ interface RateLimitOptions {
   windowMs: number;
   max: number;
   message?: string;
+  maxEntries?: number;
   keyGenerator?: (req: Request) => string;
+}
+
+function normalizeClientIp(req: Request): string {
+  const raw = req.ip || req.socket.remoteAddress || "unknown";
+  return raw.startsWith("::ffff:") ? raw.slice(7) : raw;
 }
 
 export function createRateLimiter(options: RateLimitOptions) {
   const windowMs = options.windowMs;
   const max = options.max;
+  const maxEntries = options.maxEntries ?? 50_000;
   const message = options.message || "Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau.";
-  const keyGen =
-    options.keyGenerator ||
-    ((req: Request) => req.ip || req.socket.remoteAddress || "unknown");
+  const keyGen = options.keyGenerator || ((req: Request) => normalizeClientIp(req));
 
   const hits = new Map<string, { count: number; resetTime: number }>();
 
@@ -37,6 +42,18 @@ export function createRateLimiter(options: RateLimitOptions) {
 
     const key = keyGen(req);
     const now = Date.now();
+
+    if (!hits.has(key) && hits.size >= maxEntries) {
+      for (const [k, v] of hits.entries()) {
+        if (now > v.resetTime) hits.delete(k);
+        if (hits.size < maxEntries) break;
+      }
+      if (hits.size >= maxEntries) {
+        const oldestKey = hits.keys().next().value;
+        if (oldestKey !== undefined) hits.delete(oldestKey);
+      }
+    }
+
     let record = hits.get(key);
 
     if (!record || now > record.resetTime) {
@@ -47,7 +64,7 @@ export function createRateLimiter(options: RateLimitOptions) {
     }
 
     const remaining = Math.max(0, max - record.count);
-    const resetSeconds = Math.ceil((record.resetTime - now) / 1000);
+    const resetSeconds = Math.max(1, Math.ceil((record.resetTime - now) / 1000));
 
     res.setHeader("X-RateLimit-Limit", max);
     res.setHeader("X-RateLimit-Remaining", remaining);
@@ -62,23 +79,37 @@ export function createRateLimiter(options: RateLimitOptions) {
   };
 }
 
-// Giới hạn tần suất đăng nhập chống Brute-force & CPU DoS
-export const authRateLimiter = createRateLimiter({
+// Giới hạn tần suất đăng nhập / đổi mật khẩu: áp dụng đồng thời theo IP và theo tài khoản email
+const authIpRateLimiter = createRateLimiter({
   windowMs: 5 * 60 * 1000,
   max: 30,
-  message: "Quá nhiều lần gửi yêu cầu đăng nhập. Vui lòng thử lại sau 5 phút.",
+  message: "Quá nhiều lần gửi yêu cầu xác thực từ địa chỉ IP này. Vui lòng thử lại sau 5 phút.",
+  keyGenerator: (req) => `ip:${normalizeClientIp(req)}`,
+});
+
+const authEmailRateLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 15,
+  message: "Quá nhiều lần thử đăng nhập cho tài khoản này. Vui lòng thử lại sau 5 phút.",
   keyGenerator: (req) => {
-    const ip = req.ip || req.socket.remoteAddress || "unknown";
     const email =
       typeof req.body?.email === "string" ? req.body.email.toLowerCase().trim() : "";
-    return `${ip}:${email}`;
+    const userId = req.user?.id || "";
+    return email ? `email:${email}` : userId ? `user:${userId}` : `ip:${normalizeClientIp(req)}`;
   },
 });
+
+export function authRateLimiter(req: Request, res: Response, next: NextFunction): void {
+  authIpRateLimiter(req, res, (err?: unknown) => {
+    if (err) return next(err);
+    authEmailRateLimiter(req, res, next);
+  });
+}
 
 // Giới hạn tần suất truy vấn Trợ lý AI
 export const aiRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   max: 30,
   message: "Bạn đã vượt quá giới hạn truy vấn AI cho phép. Vui lòng thử lại sau 1 phút.",
-  keyGenerator: (req) => req.user?.id || req.ip || req.socket.remoteAddress || "anon",
+  keyGenerator: (req) => req.user?.id || normalizeClientIp(req),
 });

@@ -11,6 +11,8 @@ export * from "./dashboard/index.js";
 export * from "./notification/index.js";
 export * from "./ai/index.js";
 export * from "./workload/index.js";
+export type { CreateAssignmentInput } from "./workload/index.js";
+export type { CreateAssignmentInput as CreateEmployeeAssignmentInput } from "./employee/index.js";
 export * from "./payroll/index.js";
 export * from "./rewards/index.js";
 export * from "./executive/index.js";

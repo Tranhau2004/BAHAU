@@ -29,8 +29,10 @@ export const evidenceBundleHandler: JobHandlerFn<
   EvidenceBundlePayload,
   EvidenceBundleResult
 > = async (payload, updateProgress) => {
-  const items = payload.evidenceItems || [];
-  await updateProgress(10, `Bắt đầu gom tệp minh chứng cho đề tài ${payload.projectCode}...`);
+  const rawItems = Array.isArray(payload?.evidenceItems) ? payload.evidenceItems : [];
+  const items = rawItems.slice(0, 500);
+  const safeProjectCode = String(payload?.projectCode || "PROJECT").replace(/[^a-zA-Z0-9_-]/g, "_");
+  await updateProgress(10, `Bắt đầu gom tệp minh chứng cho đề tài ${safeProjectCode}...`);
 
   let totalSizeKb = 0;
   const manifest: Array<{ id: string; name: string; checksum: string }> = [];
@@ -68,13 +70,13 @@ export const evidenceBundleHandler: JobHandlerFn<
   await updateProgress(100, `Hoàn tất đóng gói ${items.length} tệp minh chứng khoa học`);
 
   return {
-    projectCode: payload.projectCode,
+    projectCode: safeProjectCode,
     totalFiles: items.length,
     totalSizeKb,
     bundleSha256,
     manifest,
     packageStatus: "BUNDLED",
-    downloadUrl: `/api/v1/rd/bundles/${payload.projectCode}-evidence.zip`,
+    downloadUrl: `/api/v1/rd/bundles/${encodeURIComponent(safeProjectCode)}-evidence.zip`,
     completedAt: new Date().toISOString(),
   };
 };

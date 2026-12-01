@@ -580,6 +580,7 @@ export class RecruitmentService {
       const candidates = [
         "C:/Windows/Fonts/times.ttf",
         "C:/Windows/Fonts/arial.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
       ];
       for (const fontPath of candidates) {

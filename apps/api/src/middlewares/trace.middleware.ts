@@ -9,6 +9,8 @@ declare global {
   }
 }
 
+const SAFE_TRACE_ID_REGEX = /^[a-zA-Z0-9._-]{1,128}$/;
+
 export function traceIdMiddleware(
   req: Request,
   res: Response,
@@ -18,7 +20,7 @@ export function traceIdMiddleware(
     req.headers["x-trace-id"] || req.headers["x-correlation-id"];
 
   let traceId: string;
-  if (typeof incomingTraceId === "string" && incomingTraceId.trim().length > 0) {
+  if (typeof incomingTraceId === "string" && SAFE_TRACE_ID_REGEX.test(incomingTraceId.trim())) {
     traceId = incomingTraceId.trim();
   } else {
     traceId = `trace-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;

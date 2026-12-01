@@ -4,6 +4,7 @@ import { UnitService } from "./unit.service.js";
 import type {
   EmploymentEventDto,
   CreateEmploymentEventInput,
+  EmploymentEventFilterQuery,
   AuthUser,
 } from "@bahau/contracts";
 
@@ -16,19 +17,20 @@ const HEAD_POSITION_CODES = new Set([
 
 export class EmploymentEventService {
   /**
-   * Lấy toàn bộ dòng thời gian diễn biến công tác của một nhân sự (Timeline)
+   * Lấy dòng thời gian diễn biến công tác của một nhân sự (Timeline, có giới hạn kích thước)
    */
   public static async getEmployeeEvents(
     employeeId: string,
-    currentUser?: AuthUser
+    currentUser?: AuthUser,
+    options?: EmploymentEventFilterQuery
   ): Promise<EmploymentEventDto[]> {
+    if (!currentUser) {
+      throw new AppError(401, "UNAUTHENTICATED", "Vui lòng đăng nhập để thực hiện thao tác này.");
+    }
+
     const emp = await prisma.employee.findUnique({
       where: { id: employeeId },
-      include: {
-        assignments: {
-          orderBy: { startDate: "desc" },
-        },
-      },
+      select: { id: true },
     });
 
     if (!emp) {
@@ -36,27 +38,33 @@ export class EmploymentEventService {
     }
 
     // Kiểm tra quyền
-    const isSelf = Boolean(currentUser?.employeeId && currentUser.employeeId === employeeId);
-    const isGlobalHR = Boolean(
-      currentUser?.roles.some((r) =>
-        ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
-      )
+    const isSelf = Boolean(currentUser.employeeId && currentUser.employeeId === employeeId);
+    const isGlobalHR = currentUser.roles.some((r) =>
+      ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
     );
 
     if (!isSelf && !isGlobalHR) {
       let hasUnitAccess = false;
       if (
-        currentUser?.roles.includes("ROLE_UNIT_HEAD") &&
+        currentUser.roles.includes("ROLE_UNIT_HEAD") &&
         currentUser.unitsManaged &&
         currentUser.unitsManaged.length > 0
       ) {
-        const unitLists = await Promise.all(
-          currentUser.unitsManaged.map((unitId) => UnitService.getDescendantUnitIds(unitId))
-        );
+        const [unitLists, assignments] = await Promise.all([
+          Promise.all(
+            currentUser.unitsManaged.map((unitId) => UnitService.getDescendantUnitIds(unitId))
+          ),
+          prisma.employmentAssignment.findMany({
+            where: { employeeId },
+            orderBy: { startDate: "desc" },
+            take: 20,
+            select: { unitId: true, status: true },
+          }),
+        ]);
         const allAllowedUnitIds = new Set(unitLists.flat());
-        const activeAssignments = emp.assignments.filter((a) => a.status === "ACTIVE");
+        const activeAssignments = assignments.filter((a) => a.status === "ACTIVE");
         const targetAssignments =
-          activeAssignments.length > 0 ? activeAssignments : emp.assignments.slice(0, 1);
+          activeAssignments.length > 0 ? activeAssignments : assignments.slice(0, 1);
         hasUnitAccess = targetAssignments.some((a) => allAllowedUnitIds.has(a.unitId));
       }
       if (!hasUnitAccess) {
@@ -64,9 +72,14 @@ export class EmploymentEventService {
       }
     }
 
+    const take = Math.min(200, Math.max(1, Math.floor(Number(options?.limit) || 100)));
+    const skip = Math.max(0, Math.floor(Number(options?.offset) || 0));
+
     const events = await prisma.employmentEvent.findMany({
       where: { employeeId },
       orderBy: [{ effectiveDate: "desc" }, { createdAt: "desc" }],
+      skip,
+      take,
       include: {
         fromUnit: { select: { name: true } },
         toUnit: { select: { name: true } },
@@ -107,24 +120,24 @@ export class EmploymentEventService {
     input: CreateEmploymentEventInput,
     currentUser?: AuthUser
   ): Promise<EmploymentEventDto> {
-    const emp = await prisma.employee.findUnique({
-      where: { id: input.employeeId },
-      include: {
-        assignments: {
-          where: { assignmentType: "PRIMARY", status: "ACTIVE" },
-          take: 1,
-        },
-      },
-    });
-
-    if (!emp) {
-      throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy hồ sơ nhân sự.");
+    if (!currentUser) {
+      throw new AppError(401, "UNAUTHENTICATED", "Vui lòng đăng nhập để thực hiện thao tác này.");
+    }
+    if (!currentUser.roles.some((r) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r))) {
+      throw new AppError(403, "FORBIDDEN", "Bạn không có quyền ghi nhận biến động công tác.");
     }
 
     const effectiveDateObj = new Date(`${input.effectiveDate}T00:00:00.000Z`);
     const decisionDateObj = input.decisionDate
       ? new Date(`${input.decisionDate}T00:00:00.000Z`)
       : null;
+
+    if (
+      Number.isNaN(effectiveDateObj.getTime()) ||
+      (decisionDateObj && Number.isNaN(decisionDateObj.getTime()))
+    ) {
+      throw new AppError(422, "VALIDATION_FAILED", "Ngày hiệu lực hoặc ngày quyết định không hợp lệ.");
+    }
 
     if (
       input.syncAssignment &&
@@ -139,6 +152,81 @@ export class EmploymentEventService {
     }
 
     const result = await prisma.$transaction(async (tx) => {
+      const lockKey = `employee:${input.employeeId}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey})::bigint)`;
+
+      const emp = await tx.employee.findUnique({
+        where: { id: input.employeeId },
+        include: {
+          assignments: {
+            where: { assignmentType: "PRIMARY", status: "ACTIVE" },
+            take: 1,
+          },
+        },
+      });
+
+      if (!emp) {
+        throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy hồ sơ nhân sự.");
+      }
+
+      if (
+        ["RESIGNED", "RETIRED"].includes(emp.employmentStatus) &&
+        input.eventType !== "HIRED"
+      ) {
+        throw new AppError(
+          409,
+          "CONFLICT_STATE",
+          `Nhân sự đang ở trạng thái ${emp.employmentStatus}, không thể ghi nhận sự kiện ${input.eventType}.`
+        );
+      }
+
+      // Kiểm tra tồn tại tệp đính kèm & tham chiếu đơn vị/chức vụ tùy chọn
+      if (input.fileAssetId) {
+        const asset = await tx.fileAsset.findUnique({
+          where: { id: input.fileAssetId },
+          select: { id: true },
+        });
+        if (!asset) {
+          throw new AppError(422, "VALIDATION_FAILED", "Tệp đính kèm (fileAssetId) không tồn tại.");
+        }
+      }
+      if (input.fromUnitId) {
+        const fromUnit = await tx.organizationalUnit.findUnique({
+          where: { id: input.fromUnitId },
+          select: { id: true },
+        });
+        if (!fromUnit) {
+          throw new AppError(422, "VALIDATION_FAILED", "Đơn vị cũ (fromUnitId) không tồn tại.");
+        }
+      }
+      if (input.fromPositionId) {
+        const fromPos = await tx.position.findUnique({
+          where: { id: input.fromPositionId },
+          select: { id: true },
+        });
+        if (!fromPos) {
+          throw new AppError(422, "VALIDATION_FAILED", "Chức vụ cũ (fromPositionId) không tồn tại.");
+        }
+      }
+      if (input.toUnitId && !input.syncAssignment) {
+        const toUnit = await tx.organizationalUnit.findUnique({
+          where: { id: input.toUnitId },
+          select: { id: true },
+        });
+        if (!toUnit) {
+          throw new AppError(422, "VALIDATION_FAILED", "Đơn vị mới (toUnitId) không tồn tại.");
+        }
+      }
+      if (input.toPositionId && !input.syncAssignment) {
+        const toPos = await tx.position.findUnique({
+          where: { id: input.toPositionId },
+          select: { id: true },
+        });
+        if (!toPos) {
+          throw new AppError(422, "VALIDATION_FAILED", "Chức vụ mới (toPositionId) không tồn tại.");
+        }
+      }
+
       // 1. Xử lý chấm dứt công tác (RESIGNED / RETIRED): luôn cập nhật trạng thái & thu hồi quyền
       if (["RESIGNED", "RETIRED"].includes(input.eventType)) {
         await tx.employmentAssignment.updateMany({
@@ -156,7 +244,7 @@ export class EmploymentEventService {
         await tx.employmentContract.updateMany({
           where: {
             employeeId: input.employeeId,
-            status: "ACTIVE",
+            status: { in: ["ACTIVE", "DRAFT"] },
           },
           data: {
             status: "TERMINATED",
