@@ -557,12 +557,14 @@ export default function AttendanceManagePage() {
               <div className="flex flex-1 flex-wrap items-center gap-3">
                 <input
                   type="text"
+                  aria-label="Tìm nhân sự theo mã, họ tên hoặc cơ sở"
                   placeholder="Tìm theo Mã CBGV, Họ tên hoặc Cơ sở..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="w-full max-w-sm rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
                 />
                 <select
+                  aria-label="Lọc theo đơn vị"
                   value={selectedUnit}
                   onChange={(e) => setSelectedUnit(e.target.value)}
                   className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
@@ -697,6 +699,7 @@ export default function AttendanceManagePage() {
                       type="text"
                       value={manualRecordIdInput}
                       onChange={(e) => setManualRecordIdInput(e.target.value)}
+                      aria-label="Tra cứu bằng chứng theo mã bản ghi"
                       placeholder="Tra cứu bằng chứng theo Record ID..."
                       className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-800 focus:border-blue-500 focus:outline-none w-56"
                     />
@@ -834,7 +837,7 @@ export default function AttendanceManagePage() {
                 </h3>
                 <button
                   type="button"
-                  onClick={() => setShowImportModal(false)}
+                  aria-label="Đóng hộp thoại nạp dữ liệu chấm công hàng loạt" onClick={() => setShowImportModal(false)}
                   className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
                 >
                   <X size={18} />
@@ -878,6 +881,7 @@ export default function AttendanceManagePage() {
 
               <textarea
                 rows={8}
+                aria-label="Dữ liệu đầu vào JSON"
                 value={importJson}
                 onChange={(e) => setImportJson(e.target.value)}
                 placeholder='[ { "employeeCode": "DAU240001", "workDate": "2026-09-09", "checkInTime": "2026-09-09T07:55:00+07:00", "checkOutTime": "2026-09-09T17:05:00+07:00" } ]'
@@ -936,6 +940,7 @@ export default function AttendanceManagePage() {
                 </label>
                 <textarea
                   rows={3}
+                  aria-label="Ghi chú khóa sổ hoặc chốt công"
                   value={lockNote}
                   onChange={(e) => setLockNote(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 p-2.5 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"

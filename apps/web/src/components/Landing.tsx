@@ -7,7 +7,7 @@ import {
   Layers,
   Network,
   ShieldCheck,
-  Sparkles,
+
   Users,
 } from 'lucide-react'
 import { Button } from './ui'
@@ -83,7 +83,7 @@ function Hero({ onEnter }: { onEnter: () => void }) {
       <div className="relative mx-auto grid max-w-6xl gap-12 px-5 py-20 lg:grid-cols-[1.1fr_0.9fr] lg:px-8 lg:py-28">
         <div>
           <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 font-mono text-[12px] tracking-wide text-brand-100">
-            <Sparkles size={13} className="text-ochre-500" /> HỆ THỐNG QUẢN TRỊ NHÂN SỰ THÔNG MINH
+            <ShieldCheck size={13} className="text-ochre-500" /> HỆ THỐNG QUẢN TRỊ NHÂN SỰ THÔNG MINH
           </span>
           <h1 className="mt-6 text-[44px] font-bold leading-[1.05] tracking-tight lg:text-[60px]">
             Quản trị nhân sự
@@ -358,6 +358,7 @@ function Showcase() {
 }
 
 function CTA({ onEnter }: { onEnter: () => void }) {
+  const isDevMode = process.env.NODE_ENV !== 'production'
   return (
     <section className="relative overflow-hidden border-t border-line bg-brand-500 text-white">
       <div
@@ -370,7 +371,9 @@ function CTA({ onEnter }: { onEnter: () => void }) {
       <div className="relative mx-auto max-w-3xl px-5 py-20 text-center lg:px-8">
         <h2 className="text-[34px] font-bold leading-tight lg:text-[42px]">Sẵn sàng chuyển đổi quản trị nhân sự?</h2>
         <p className="mx-auto mt-4 max-w-xl text-[16px] text-brand-100">
-          Đăng nhập bằng tài khoản công tác @dau.edu.vn hoặc dùng chế độ demo để trải nghiệm cả 5 vai trò.
+          {isDevMode
+            ? 'Đăng nhập bằng tài khoản công tác @dau.edu.vn hoặc dùng tài khoản seed dev để trải nghiệm các vai trò.'
+            : 'Đăng nhập bằng tài khoản công tác @dau.edu.vn để truy cập hệ thống quản trị nhân sự ĐH Kiến trúc Đà Nẵng.'}
         </p>
         <div className="mt-8 flex justify-center">
           <Button variant="success" className="!bg-ochre-500 hover:!bg-ochre-700" onClick={onEnter}>

@@ -205,7 +205,7 @@ export function ExecutiveResolutionsModal({ onClose }: { onClose: () => void }) 
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200 hover:text-ink">
+          <button type="button" aria-label="Đóng hộp thoại quyết định nâng bậc lương" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200 hover:text-ink">
             <X size={18} />
           </button>
         </div>

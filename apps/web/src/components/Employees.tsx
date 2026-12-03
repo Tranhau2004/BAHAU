@@ -146,6 +146,7 @@ export function Employees() {
         <div className="relative min-w-[200px] flex-1">
           <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
+            aria-label="Tìm cán bộ theo tên, mã hoặc email"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Tìm theo tên, mã CBGV hoặc email…"
@@ -153,6 +154,7 @@ export function Employees() {
           />
         </div>
         <select
+          aria-label="Lọc theo đơn vị"
           value={unit}
           onChange={(e) => setUnit(e.target.value)}
           className="rounded-lg border border-line bg-white px-3 py-2 text-[13px] text-ink outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
@@ -164,6 +166,7 @@ export function Employees() {
           ))}
         </select>
         <select
+          aria-label="Lọc theo học vị"
           value={degree}
           onChange={(e) => setDegree(e.target.value as 'ALL' | ApiEmployee['academicDegree'])}
           className="rounded-lg border border-line bg-white px-3 py-2 text-[13px] text-ink outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
@@ -322,7 +325,7 @@ function Drawer({ employee, onClose }: { employee: ApiEmployee; onClose: () => v
       >
         <div className="relative bg-brand-500 px-6 pb-5 pt-6 text-white">
           <button
-            onClick={onClose}
+            type="button" aria-label="Đóng chi tiết hồ sơ cán bộ" onClick={onClose}
             className="absolute right-4 top-4 rounded-lg p-1.5 text-white/80 transition-colors hover:bg-white/10 hover:text-white"
           >
             <X size={18} />

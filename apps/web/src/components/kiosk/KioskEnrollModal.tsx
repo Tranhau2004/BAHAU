@@ -8,7 +8,6 @@ import {
   QrCode,
   ScanFace,
   ShieldAlert,
-  Sparkles,
   X,
 } from 'lucide-react'
 import {
@@ -316,7 +315,7 @@ export default function KioskEnrollModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            aria-label="Đóng hộp thoại đăng ký khuôn mặt Kiosk" onClick={onClose}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white transition cursor-pointer"
           >
             <X size={18} />
@@ -376,7 +375,7 @@ export default function KioskEnrollModal({
                 <div
                   className={`relative z-10 w-36 h-44 rounded-[45%] border-2 transition-colors ${
                     livenessOk
-                      ? 'border-emerald-400 shadow-[0_0_24px_rgba(16,185,129,0.4)]'
+                      ? 'border-emerald-400 ring-4 ring-emerald-400/25'
                       : 'border-amber-400/70'
                   }`}
                 />
@@ -426,10 +425,10 @@ export default function KioskEnrollModal({
                   className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold transition cursor-pointer ${
                     !cameraReady || !livenessOk || capturing
                       ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                      : 'bg-sky-500 hover:bg-sky-400 text-slate-950 shadow-lg shadow-sky-500/20'
+                      : 'bg-sky-500 hover:bg-sky-400 text-slate-950 shadow-sm'
                   }`}
                 >
-                  <Sparkles size={14} />
+                  <Camera size={14} />
                   <span>
                     {capturing
                       ? `Đang lấy mẫu (${captureStep}/3)...`

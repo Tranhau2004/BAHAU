@@ -18,7 +18,7 @@ import {
   Presentation,
   Scale,
   ShieldCheck,
-  Sparkles,
+
   UserCheck,
   UserPlus,
   Users,
@@ -704,7 +704,7 @@ export default function RecruitmentAuditionCouncilPage() {
                   </p>
                 </div>
                 <button
-                  onClick={() => setShowR1Modal(false)}
+                  type="button" aria-label="Đóng hộp thoại chấm điểm vòng 1" onClick={() => setShowR1Modal(false)}
                   className="text-stone-400 hover:text-stone-600 p-1 rounded-lg hover:bg-stone-100"
                 >
                   <X size={18} />
@@ -713,10 +713,10 @@ export default function RecruitmentAuditionCouncilPage() {
 
               <div className="space-y-3 text-xs">
                 <div>
-                  <label className="block text-stone-700 font-semibold mb-1">
+                  <label htmlFor="recruitment-audition-page-tsx-1" className="block text-stone-700 font-semibold mb-1">
                     1. Kết quả học tập / văn bằng (Tối đa 25đ):
                   </label>
-                  <input
+                  <input id="recruitment-audition-page-tsx-1"
                     type="number"
                     min={0}
                     max={25}
@@ -727,10 +727,10 @@ export default function RecruitmentAuditionCouncilPage() {
                 </div>
 
                 <div>
-                  <label className="block text-stone-700 font-semibold mb-1">
+                  <label htmlFor="recruitment-audition-page-tsx-2" className="block text-stone-700 font-semibold mb-1">
                     2. Đồ án kiến trúc / công trình sáng tác thực tế (Tối đa 40đ):
                   </label>
-                  <input
+                  <input id="recruitment-audition-page-tsx-2"
                     type="number"
                     min={0}
                     max={40}
@@ -742,10 +742,10 @@ export default function RecruitmentAuditionCouncilPage() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-stone-700 font-semibold mb-1">
+                    <label htmlFor="recruitment-audition-page-tsx-3" className="block text-stone-700 font-semibold mb-1">
                       3. Bài báo NCKH (Tối đa 20đ):
                     </label>
-                    <input
+                    <input id="recruitment-audition-page-tsx-3"
                       type="number"
                       min={0}
                       max={20}
@@ -755,10 +755,10 @@ export default function RecruitmentAuditionCouncilPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-stone-700 font-semibold mb-1">
+                    <label htmlFor="recruitment-audition-page-tsx-4" className="block text-stone-700 font-semibold mb-1">
                       4. Ngoại ngữ (Tối đa 15đ):
                     </label>
-                    <input
+                    <input id="recruitment-audition-page-tsx-4"
                       type="number"
                       min={0}
                       max={15}
@@ -797,8 +797,8 @@ export default function RecruitmentAuditionCouncilPage() {
                 </div>
 
                 <div>
-                  <label className="block text-stone-700 font-semibold mb-1">Nhận xét của Ban Thẩm định:</label>
-                  <textarea
+                  <label htmlFor="recruitment-audition-page-tsx-5" className="block text-stone-700 font-semibold mb-1">Nhận xét của Ban Thẩm định:</label>
+                  <textarea id="recruitment-audition-page-tsx-5"
                     rows={2}
                     value={r1Notes}
                     onChange={(e) => setR1Notes(e.target.value)}
@@ -809,7 +809,7 @@ export default function RecruitmentAuditionCouncilPage() {
 
               <div className="pt-3 border-t border-stone-200 flex justify-end gap-2">
                 <button
-                  onClick={() => setShowR1Modal(false)}
+                  type="button" onClick={() => setShowR1Modal(false)}
                   className="px-3 py-1.5 text-xs rounded-lg border border-stone-300 text-stone-700 hover:bg-stone-50"
                 >
                   Đóng
@@ -840,7 +840,7 @@ export default function RecruitmentAuditionCouncilPage() {
                   </p>
                 </div>
                 <button
-                  onClick={() => setShowR2Modal(false)}
+                  type="button" aria-label="Đóng hộp thoại chấm điểm vòng 2" onClick={() => setShowR2Modal(false)}
                   className="text-stone-400 hover:text-stone-600 p-1 rounded-lg hover:bg-stone-100"
                 >
                   <X size={18} />
@@ -849,10 +849,10 @@ export default function RecruitmentAuditionCouncilPage() {
 
               <div className="space-y-3 text-xs">
                 <div>
-                  <label className="block text-stone-700 font-semibold mb-1">
+                  <label htmlFor="recruitment-audition-page-tsx-6" className="block text-stone-700 font-semibold mb-1">
                     1. Phương pháp sư phạm & truyền đạt (Tối đa 30đ):
                   </label>
-                  <input
+                  <input id="recruitment-audition-page-tsx-6"
                     type="number"
                     min={0}
                     max={30}
@@ -863,10 +863,10 @@ export default function RecruitmentAuditionCouncilPage() {
                 </div>
 
                 <div>
-                  <label className="block text-stone-700 font-semibold mb-1">
+                  <label htmlFor="recruitment-audition-page-tsx-7" className="block text-stone-700 font-semibold mb-1">
                     2. Hướng dẫn đồ án xưởng thực tế (Tối đa 30đ):
                   </label>
-                  <input
+                  <input id="recruitment-audition-page-tsx-7"
                     type="number"
                     min={0}
                     max={30}
@@ -878,10 +878,10 @@ export default function RecruitmentAuditionCouncilPage() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-stone-700 font-semibold mb-1">
+                    <label htmlFor="recruitment-audition-page-tsx-8" className="block text-stone-700 font-semibold mb-1">
                       3. Vẽ phác thảo nhanh (Tối đa 20đ):
                     </label>
-                    <input
+                    <input id="recruitment-audition-page-tsx-8"
                       type="number"
                       min={0}
                       max={20}
@@ -891,10 +891,10 @@ export default function RecruitmentAuditionCouncilPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-stone-700 font-semibold mb-1">
+                    <label htmlFor="recruitment-audition-page-tsx-9" className="block text-stone-700 font-semibold mb-1">
                       4. Phỏng vấn phản biện (Tối đa 20đ):
                     </label>
-                    <input
+                    <input id="recruitment-audition-page-tsx-9"
                       type="number"
                       min={0}
                       max={20}
@@ -933,8 +933,8 @@ export default function RecruitmentAuditionCouncilPage() {
                 </div>
 
                 <div>
-                  <label className="block text-stone-700 font-semibold mb-1">Nhận xét của Hội đồng Giảng thử:</label>
-                  <textarea
+                  <label htmlFor="recruitment-audition-page-tsx-10" className="block text-stone-700 font-semibold mb-1">Nhận xét của Hội đồng Giảng thử:</label>
+                  <textarea id="recruitment-audition-page-tsx-10"
                     rows={2}
                     value={r2Notes}
                     onChange={(e) => setR2Notes(e.target.value)}
@@ -945,7 +945,7 @@ export default function RecruitmentAuditionCouncilPage() {
 
               <div className="pt-3 border-t border-stone-200 flex justify-end gap-2">
                 <button
-                  onClick={() => setShowR2Modal(false)}
+                  type="button" onClick={() => setShowR2Modal(false)}
                   className="px-3 py-1.5 text-xs rounded-lg border border-stone-300 text-stone-700 hover:bg-stone-50"
                 >
                   Đóng
@@ -974,7 +974,7 @@ export default function RecruitmentAuditionCouncilPage() {
                   </h3>
                 </div>
                 <button
-                  onClick={() => setShowPkiModal(false)}
+                  type="button" aria-label="Đóng hộp thoại ký số quyết định tuyển dụng" onClick={() => setShowPkiModal(false)}
                   className="text-stone-400 hover:text-stone-600 p-1 rounded-lg hover:bg-stone-100"
                 >
                   <X size={18} />
@@ -991,10 +991,10 @@ export default function RecruitmentAuditionCouncilPage() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-stone-700 font-semibold mb-1">
+                    <label htmlFor="recruitment-audition-page-tsx-11" className="block text-stone-700 font-semibold mb-1">
                       Số Quyết định ban hành:
                     </label>
-                    <input
+                    <input id="recruitment-audition-page-tsx-11"
                       type="text"
                       value={resolutionNum}
                       onChange={(e) => setResolutionNum(e.target.value)}
@@ -1002,10 +1002,10 @@ export default function RecruitmentAuditionCouncilPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-stone-700 font-semibold mb-1">
+                    <label htmlFor="recruitment-audition-page-tsx-12" className="block text-stone-700 font-semibold mb-1">
                       Cấp Mã số CBGV mới:
                     </label>
-                    <input
+                    <input id="recruitment-audition-page-tsx-12"
                       type="text"
                       value={appointedCode}
                       onChange={(e) => setAppointedCode(e.target.value)}
@@ -1015,10 +1015,10 @@ export default function RecruitmentAuditionCouncilPage() {
                 </div>
 
                 <div>
-                  <label className="block text-stone-700 font-semibold mb-1">
+                  <label htmlFor="recruitment-audition-page-tsx-13" className="block text-stone-700 font-semibold mb-1">
                     Người ký số chứng thư (RSA-2048):
                   </label>
-                  <input
+                  <input id="recruitment-audition-page-tsx-13"
                     type="text"
                     value={signerName}
                     onChange={(e) => setSignerName(e.target.value)}
@@ -1040,7 +1040,7 @@ export default function RecruitmentAuditionCouncilPage() {
 
               <div className="pt-3 border-t border-stone-200 flex justify-end gap-2">
                 <button
-                  onClick={() => setShowPkiModal(false)}
+                  type="button" onClick={() => setShowPkiModal(false)}
                   className="px-3 py-1.5 text-xs rounded-lg border border-stone-300 text-stone-700 hover:bg-stone-50"
                 >
                   Hủy

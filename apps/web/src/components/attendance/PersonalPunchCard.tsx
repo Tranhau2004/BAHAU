@@ -181,10 +181,10 @@ export function PersonalPunchCard({
     availability.canCheckOut
 
   const cardTone = !hasCheckedIn
-    ? 'border-emerald-200 bg-gradient-to-br from-emerald-50/70 via-white to-teal-50/40'
+    ? 'border-emerald-200 bg-emerald-50/40'
     : !hasCheckedOut
-      ? 'border-blue-200 bg-gradient-to-br from-blue-50/70 via-white to-indigo-50/40'
-      : 'border-slate-200 bg-gradient-to-br from-slate-50 via-white to-emerald-50/30'
+      ? 'border-blue-200 bg-blue-50/40'
+      : 'border-slate-200 bg-slate-50/70'
 
   return (
     <section

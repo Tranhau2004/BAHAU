@@ -185,7 +185,7 @@ export function Approvals() {
             )}
             <span>{toast.message}</span>
           </div>
-          <button onClick={() => setToast(null)} className="hover:opacity-75">
+          <button aria-label="Đóng thông báo" onClick={() => setToast(null)} className="hover:opacity-75">
             <X size={15} />
           </button>
         </div>
@@ -360,10 +360,11 @@ function ActionReasonDialog({
           </div>
         </div>
         <div className="px-6 py-5">
-          <label className="mb-1.5 block text-[13px] font-medium text-ink">
+          <label htmlFor="approval-action-reason" className="mb-1.5 block text-[13px] font-medium text-ink">
             {isReject ? 'Lý do từ chối (tối thiểu 3 ký tự)' : 'Nội dung cần bổ sung / chỉnh sửa (tối thiểu 3 ký tự)'}
           </label>
           <textarea
+            id="approval-action-reason"
             rows={3}
             value={reason}
             onChange={(e) => setReason(e.target.value)}

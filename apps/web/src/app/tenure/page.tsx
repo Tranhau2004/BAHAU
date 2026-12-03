@@ -18,7 +18,7 @@ import {
   Scale,
   Search,
   ShieldCheck,
-  Sparkles,
+
   Users,
   X,
 } from "lucide-react";
@@ -787,6 +787,7 @@ export default function TenurePage() {
                 <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
                 <input
                   type="text"
+                  aria-label="Tìm ứng viên theo tên, mã số hoặc khoa"
                   placeholder="Tìm ứng viên, mã số, khoa..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
@@ -799,9 +800,10 @@ export default function TenurePage() {
                   <Filter size={14} /> Lọc theo chức danh:
                 </span>
                 <select
+                  aria-label="Lọc theo chức danh"
                   value={filterRank}
                   onChange={(e) => setFilterRank(e.target.value)}
-                  className="text-xs px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white focus:outline-none"
+                  className="text-xs px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-900"
                 >
                   <option value="ALL">Tất cả chức danh</option>
                   <option value="PROFESSOR">Giáo sư (GS)</option>
@@ -925,7 +927,7 @@ export default function TenurePage() {
                   Kê khai Công trình Khoa học / Tác phẩm Kiến trúc
                 </h3>
                 <button
-                  onClick={() => setShowAddWorkModal(false)}
+                  type="button" aria-label="Đóng hộp thoại kê khai công trình" onClick={() => setShowAddWorkModal(false)}
                   className="text-stone-400 hover:text-stone-600 p-1 rounded-lg hover:bg-stone-100"
                 >
                   <X size={18} />
@@ -938,6 +940,7 @@ export default function TenurePage() {
                     Loại hình công trình / tác phẩm:
                   </label>
                   <select
+                    aria-label="Loại công trình khoa học"
                     value={workType}
                     onChange={(e) => setWorkType(e.target.value as ScientificWorkType)}
                     className="w-full p-2 rounded-lg border border-stone-300 bg-white"
@@ -957,6 +960,7 @@ export default function TenurePage() {
                   </label>
                   <input
                     type="text"
+                    aria-label="Tên công trình khoa học"
                     value={workTitle}
                     onChange={(e) => setWorkTitle(e.target.value)}
                     placeholder="Ví dụ: Quy hoạch không gian ven biển Đà Nẵng..."
@@ -969,7 +973,8 @@ export default function TenurePage() {
                     <label className="block text-stone-700 font-semibold mb-1">Năm công bố / Nghiệm thu:</label>
                     <input
                       type="number"
-                      value={workYear}
+                      aria-label="Năm công bố hoặc nghiệm thu"
+                    value={workYear}
                       onChange={(e) => setWorkYear(Number(e.target.value))}
                       className="w-full p-2 rounded-lg border border-stone-300"
                     />
@@ -977,7 +982,8 @@ export default function TenurePage() {
                   <div>
                     <label className="block text-stone-700 font-semibold mb-1">Vai trò tham gia:</label>
                     <select
-                      value={workRole}
+                      aria-label="Vai trò tham gia"
+                    value={workRole}
                       onChange={(e) => setWorkRole(e.target.value as any)}
                       className="w-full p-2 rounded-lg border border-stone-300 bg-white"
                     >
@@ -994,6 +1000,7 @@ export default function TenurePage() {
                   </label>
                   <input
                     type="text"
+                    aria-label="Minh chứng công trình"
                     value={workEvidence}
                     onChange={(e) => setWorkEvidence(e.target.value)}
                     placeholder="https://doi.org/... hoặc ISBN 978-..."
@@ -1004,7 +1011,7 @@ export default function TenurePage() {
 
               <div className="pt-3 border-t border-stone-200 flex justify-end gap-2">
                 <button
-                  onClick={() => setShowAddWorkModal(false)}
+                  type="button" onClick={() => setShowAddWorkModal(false)}
                   className="px-3 py-1.5 text-xs rounded-lg border border-stone-300 text-stone-700 hover:bg-stone-50"
                 >
                   Hủy

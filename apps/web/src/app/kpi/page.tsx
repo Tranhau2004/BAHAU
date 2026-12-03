@@ -12,8 +12,7 @@ import {
   CheckCircle2,
   FileText,
   Building2,
-  Sparkles,
-  TrendingUp,
+
 } from "lucide-react";
 import { AuthGuard } from "../../components/AuthGuard";
 
@@ -491,9 +490,10 @@ export default function KpiPersonalPage() {
 
           <div className="flex items-center gap-3">
             <select
+              aria-label="Kỳ đánh giá"
               value={selectedPeriodId}
               onChange={(e) => setSelectedPeriodId(e.target.value)}
-              className="text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+              className="max-w-full text-sm border border-gray-300 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
             >
               {periods.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -600,11 +600,11 @@ export default function KpiPersonalPage() {
         </div>
 
         {/* Swiss Dashboard: 3 Trụ Cột Học Thuật & Thanh Tiến Trình Tổng Điểm */}
-        <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 rounded-2xl shadow-lg border border-indigo-800/40 space-y-5">
+        <div className="bg-brand-700 text-white p-6 rounded-2xl shadow-lg border border-brand-800 space-y-5">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-400/30">
-                <Sparkles className="w-3.5 h-3.5" />
+                <Award className="w-3.5 h-3.5" />
                 Bộ Tiêu Chuẩn 3 Trụ Cột Học Thuật DAU
               </span>
               <h2 className="text-xl font-bold mt-2">Tổng Điểm Tự Chấm: {totalScore.toFixed(1)} / 100 điểm</h2>
@@ -648,10 +648,7 @@ export default function KpiPersonalPage() {
                 </span>
               </div>
               <div className="text-2xl font-black text-white">{teachingScore.toFixed(1)} <span className="text-xs font-normal text-slate-400">/ 50đ</span></div>
-              <div className="text-xs text-emerald-400 font-medium flex items-center gap-1">
-                <TrendingUp className="w-3.5 h-3.5" />
-                Vượt định mức giờ giảng Studio (+54h)
-              </div>
+
             </div>
 
             {/* Trụ cột II */}
@@ -666,9 +663,7 @@ export default function KpiPersonalPage() {
                 </span>
               </div>
               <div className="text-2xl font-black text-white">{researchScore.toFixed(1)} <span className="text-xs font-normal text-slate-400">/ 35đ</span></div>
-              <div className="text-xs text-amber-300 font-medium">
-                01 Scopus Q2 • 01 Giải thưởng QG KTS
-              </div>
+
             </div>
 
             {/* Trụ cột III */}
@@ -683,9 +678,7 @@ export default function KpiPersonalPage() {
                 </span>
               </div>
               <div className="text-2xl font-black text-white">{serviceScore.toFixed(1)} <span className="text-xs font-normal text-slate-400">/ 15đ</span></div>
-              <div className="text-xs text-slate-300 font-medium">
-                Cố vấn Festival KTS • Phản biện ĐN
-              </div>
+
             </div>
           </div>
         </div>
@@ -729,6 +722,7 @@ export default function KpiPersonalPage() {
                     </div>
                     <div className="flex items-center gap-1.5">
                       <input
+                        aria-label={`Điểm tự đánh giá: ${it.criterionName}`}
                         type="number"
                         min="0"
                         max={it.maxScore}
@@ -747,8 +741,9 @@ export default function KpiPersonalPage() {
                 {/* Ghi chú & Minh chứng */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
                   <div>
-                    <label className="block text-xs font-medium text-gray-500 mb-1">Giải trình / Ghi chú cá nhân:</label>
+                    <label htmlFor={`kpi-note-${it.criterionId}`} className="block text-xs font-medium text-gray-500 mb-1">Giải trình / Ghi chú cá nhân:</label>
                     <input
+                      id={`kpi-note-${it.criterionId}`}
                       type="text"
                       disabled={isLocked}
                       value={it.selfNote ?? ""}
@@ -758,9 +753,10 @@ export default function KpiPersonalPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-gray-500 mb-1">Đường dẫn minh chứng (URL):</label>
+                    <label htmlFor={`kpi-evidence-${it.criterionId}`} className="block text-xs font-medium text-gray-500 mb-1">Đường dẫn minh chứng (URL):</label>
                     <div className="flex items-center gap-2">
                       <input
+                        id={`kpi-evidence-${it.criterionId}`}
                         type="text"
                         disabled={isLocked}
                         value={it.evidenceUrl ?? ""}

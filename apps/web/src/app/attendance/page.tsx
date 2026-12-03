@@ -737,7 +737,7 @@ export default function AttendancePersonalPage() {
                 </h3>
                 <button
                   type="button"
-                  onClick={() => setShowModal(false)}
+                  aria-label="Đóng hộp thoại nộp đơn giải trình giờ công" onClick={() => setShowModal(false)}
                   className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
                 >
                   <X size={18} />
@@ -763,6 +763,7 @@ export default function AttendancePersonalPage() {
                   </label>
                   <input
                     type="date"
+                    aria-label="Ngày làm việc"
                     value={formWorkDate}
                     onChange={(e) => setFormWorkDate(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-800 focus:border-blue-500 focus:outline-none"
@@ -777,6 +778,7 @@ export default function AttendancePersonalPage() {
                     </label>
                     <input
                       type="time"
+                      aria-label="Giờ vào"
                       value={formCheckIn}
                       onChange={(e) => setFormCheckIn(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-800 focus:border-blue-500 focus:outline-none"
@@ -788,6 +790,7 @@ export default function AttendancePersonalPage() {
                     </label>
                     <input
                       type="time"
+                      aria-label="Giờ ra"
                       value={formCheckOut}
                       onChange={(e) => setFormCheckOut(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-800 focus:border-blue-500 focus:outline-none"
@@ -802,6 +805,7 @@ export default function AttendancePersonalPage() {
                   </label>
                   <textarea
                     rows={3}
+                    aria-label="Lý do giải trình"
                     value={formReason}
                     onChange={(e) => setFormReason(e.target.value)}
                     placeholder="Mô tả cụ thể lý do kèm minh chứng nếu có..."

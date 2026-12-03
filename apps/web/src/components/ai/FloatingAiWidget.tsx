@@ -13,7 +13,7 @@ import {
   Maximize2,
   MessageSquare,
   Send,
-  Sparkles,
+
   X,
 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
@@ -407,15 +407,15 @@ function FloatingAiConversation({ userId }: { userId: string }) {
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
         aria-label="Mở Trợ lý AI"
-        className="fixed bottom-6 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-r from-blue-900 to-indigo-900 text-white shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer group"
+        className="fixed bottom-6 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-brand-600 hover:bg-brand-700 text-white shadow-xl hover:shadow-2xl transition-colors duration-200 cursor-pointer group"
       >
         {isOpen ? (
           <X size={22} className="text-white" />
         ) : (
           <div className="relative">
-            <Bot size={26} className="text-amber-300 group-hover:rotate-12 transition-transform duration-200" />
+            <Bot size={26} className="text-amber-300" />
             <span className="absolute -top-1 -right-1 flex h-3 w-3">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              <span className="sr-only">Đang sẵn sàng</span>
               <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
             </span>
           </div>
@@ -424,9 +424,9 @@ function FloatingAiConversation({ userId }: { userId: string }) {
 
       {/* Floating Chat Drawer Window */}
       {isOpen && (
-        <div className="fixed bottom-24 right-4 sm:right-6 z-50 flex h-[580px] w-[410px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-7rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl transition-all duration-200">
+        <div className="fixed bottom-24 right-4 sm:right-6 z-50 flex h-[580px] w-[410px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-7rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl transition-opacity duration-200">
           {/* Header */}
-          <div className="flex items-center justify-between border-b border-indigo-950/20 bg-gradient-to-r from-blue-900 to-indigo-900 px-4 py-3 text-white">
+          <div className="flex items-center justify-between border-b border-brand-800/20 bg-brand-700 px-4 py-3 text-white">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10">
                 <Bot size={18} className="text-amber-300" />
@@ -533,11 +533,11 @@ function FloatingAiConversation({ userId }: { userId: string }) {
                   {streamingContent ? (
                     <div>
                       <AiMarkdown content={streamingContent} />
-                      <span className="inline-block h-3 w-1 ml-1 align-middle bg-blue-700 animate-pulse" />
+                      <span className="inline-block h-3 w-1 ml-1 align-middle bg-blue-700" />
                     </div>
                   ) : (
                     <div className="flex items-center gap-2 text-[11px] text-slate-500 italic">
-                      <span className="h-2 w-2 rounded-full bg-blue-600 animate-ping" />
+                      <span className="h-2 w-2 rounded-full bg-blue-600" />
                       <span>{agentStatus || "AI đang tổng hợp thông tin..."}</span>
                     </div>
                   )}
@@ -586,6 +586,7 @@ function FloatingAiConversation({ userId }: { userId: string }) {
                 type="text"
                 value={inputQuery}
                 onChange={(e) => setInputQuery(e.target.value)}
+                aria-label="Tin nhắn gửi trợ lý AI"
                 placeholder="Hỏi nhanh trợ lý AI..."
                 className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-blue-900 focus:outline-none focus:ring-1 focus:ring-blue-900"
               />
