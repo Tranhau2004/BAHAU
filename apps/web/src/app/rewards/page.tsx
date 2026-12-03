@@ -17,7 +17,7 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
+
   Trash2,
   Trophy,
   X,
@@ -543,6 +543,18 @@ export default function RewardsOvertimePage() {
   const totalPendingCount =
     (summary?.pendingRewardsCount || 0) + (summary?.pendingOvertimeCount || 0)
 
+  useEffect(() => {
+    if (!showRewardModal && !showOtModal && !rejectTarget) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (rejectTarget) setRejectTarget(null)
+      else if (showOtModal) setShowOtModal(false)
+      else if (showRewardModal) setShowRewardModal(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [showRewardModal, showOtModal, rejectTarget])
+
   return (
     <AuthGuard moduleName="Phần Thưởng Thành Tích & Tiền Công Tăng Ca">
       <div className="space-y-6 p-4 sm:p-6 max-w-7xl mx-auto">
@@ -576,9 +588,10 @@ export default function RewardsOvertimePage() {
               <Calendar size={14} className="text-slate-400" />
               <span className="text-slate-500 font-medium">Kỳ:</span>
               <select
+                aria-label="Tháng kỳ lương"
                 value={month}
                 onChange={(e) => setMonth(Number(e.target.value))}
-                className="bg-transparent font-bold text-ink focus:outline-none"
+                className="bg-transparent font-bold text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
               >
                 {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => (
                   <option key={m} value={m}>
@@ -588,12 +601,14 @@ export default function RewardsOvertimePage() {
               </select>
               <span>/</span>
               <select
+                aria-label="Năm kỳ lương"
                 value={year}
                 onChange={(e) => setYear(Number(e.target.value))}
-                className="bg-transparent font-bold text-ink focus:outline-none"
+                className="bg-transparent font-bold text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
               >
-                <option value={2026}>2026</option>
-                <option value={2025}>2025</option>
+                {Array.from({ length: 101 }, (_, i) => 2100 - i).map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
               </select>
             </div>
 
@@ -654,7 +669,7 @@ export default function RewardsOvertimePage() {
               )}
               <span>{toast.text}</span>
             </div>
-            <button onClick={() => setToast(null)} className="p-0.5 hover:opacity-70">
+            <button aria-label="Đóng thông báo" onClick={() => setToast(null)} className="p-0.5 hover:opacity-70">
               <X size={14} />
             </button>
           </div>
@@ -710,7 +725,7 @@ export default function RewardsOvertimePage() {
               <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
                 Phiếu Chờ Phê Duyệt
               </span>
-              <Sparkles size={16} className="text-brand-600" />
+              <Award size={16} className="text-brand-600" />
             </div>
             <div className="text-xl font-black text-brand-700 mt-1.5 font-mono">
               {totalPendingCount} phiếu
@@ -860,10 +875,10 @@ export default function RewardsOvertimePage() {
           <div className="flex flex-wrap items-center gap-2">
             {activeTab === 'rewards' ? (
               <>
-                <select
+                <select aria-label="Lọc hạng mục thưởng"
                   value={rewardCategoryFilter}
                   onChange={(e) => setRewardCategoryFilter(e.target.value)}
-                  className="rounded-xl border border-line bg-slate-50 px-3 py-1.5 text-xs font-medium text-ink focus:border-brand-500 focus:outline-none"
+                  className="rounded-xl border border-line bg-slate-50 px-3 py-1.5 text-xs font-medium text-ink focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                 >
                   <option value="ALL">Tất cả hạng mục</option>
                   {Object.entries(CATEGORY_META).map(([k, v]) => (
@@ -872,10 +887,10 @@ export default function RewardsOvertimePage() {
                     </option>
                   ))}
                 </select>
-                <select
+                <select aria-label="Lọc trạng thái khen thưởng"
                   value={rewardStatusFilter}
                   onChange={(e) => setRewardStatusFilter(e.target.value)}
-                  className="rounded-xl border border-line bg-slate-50 px-3 py-1.5 text-xs font-medium text-ink focus:border-brand-500 focus:outline-none"
+                  className="rounded-xl border border-line bg-slate-50 px-3 py-1.5 text-xs font-medium text-ink focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                 >
                   <option value="ALL">Tất cả trạng thái</option>
                   <option value="PENDING">Chờ duyệt</option>
@@ -885,20 +900,20 @@ export default function RewardsOvertimePage() {
               </>
             ) : (
               <>
-                <select
+                <select aria-label="Lọc loại ngày tăng ca"
                   value={otDayTypeFilter}
                   onChange={(e) => setOtDayTypeFilter(e.target.value)}
-                  className="rounded-xl border border-line bg-slate-50 px-3 py-1.5 text-xs font-medium text-ink focus:border-brand-500 focus:outline-none"
+                  className="rounded-xl border border-line bg-slate-50 px-3 py-1.5 text-xs font-medium text-ink focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                 >
                   <option value="ALL">Tất cả loại ngày</option>
                   <option value="WEEKDAY">Ngày thường (150%)</option>
                   <option value="WEEKEND">Cuối tuần (200%)</option>
                   <option value="HOLIDAY">Ngày Lễ/Tết (300%)</option>
                 </select>
-                <select
+                <select aria-label="Lọc trạng thái tăng ca"
                   value={otStatusFilter}
                   onChange={(e) => setOtStatusFilter(e.target.value)}
-                  className="rounded-xl border border-line bg-slate-50 px-3 py-1.5 text-xs font-medium text-ink focus:border-brand-500 focus:outline-none"
+                  className="rounded-xl border border-line bg-slate-50 px-3 py-1.5 text-xs font-medium text-ink focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                 >
                   <option value="ALL">Tất cả trạng thái</option>
                   <option value="PENDING">Chờ duyệt</option>
@@ -913,12 +928,12 @@ export default function RewardsOvertimePage() {
                 size={13}
                 className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
               />
-              <input
+              <input aria-label="Tìm theo tên, mã cán bộ hoặc nội dung"
                 type="text"
                 placeholder="Tìm tên, mã CBGV, nội dung..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-52 rounded-xl border border-line pl-8 pr-3 py-1.5 text-xs focus:border-brand-500 focus:outline-none"
+                className="w-52 rounded-xl border border-line pl-8 pr-3 py-1.5 text-xs focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
               />
             </div>
           </div>
@@ -1276,6 +1291,9 @@ export default function RewardsOvertimePage() {
             onClick={() => setShowRewardModal(false)}
           >
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Tạo đề xuất phần thưởng và thành tích"
               className="w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
@@ -1294,6 +1312,7 @@ export default function RewardsOvertimePage() {
                   </div>
                 </div>
                 <button
+                  aria-label="Đóng biểu mẫu đề xuất thưởng"
                   onClick={() => setShowRewardModal(false)}
                   className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-200"
                 >
@@ -1304,16 +1323,16 @@ export default function RewardsOvertimePage() {
               <form onSubmit={handleCreateReward} className="p-6 space-y-4 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-semibold text-ink mb-1">
+                    <label htmlFor="reward-employee" className="block font-semibold text-ink mb-1">
                       Nhân sự nhận thưởng *
                     </label>
-                    <select
+                    <select id="reward-employee"
                       required
                       value={rewardForm.employeeId}
                       onChange={(e) =>
                         setRewardForm({ ...rewardForm, employeeId: e.target.value })
                       }
-                      className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                     >
                       <option value="">-- Chọn cán bộ / giảng viên --</option>
                       {employees.map((emp) => (
@@ -1325,8 +1344,8 @@ export default function RewardsOvertimePage() {
                   </div>
 
                   <div>
-                    <label className="block font-semibold text-ink mb-1">Hạng mục thưởng *</label>
-                    <select
+                    <label htmlFor="reward-category" className="block font-semibold text-ink mb-1">Hạng mục thưởng *</label>
+                    <select id="reward-category"
                       value={rewardForm.category}
                       onChange={(e) =>
                         setRewardForm({
@@ -1334,7 +1353,7 @@ export default function RewardsOvertimePage() {
                           category: e.target.value as RewardCategory,
                         })
                       }
-                      className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                     >
                       {Object.entries(CATEGORY_META).map(([k, v]) => (
                         <option key={k} value={k}>
@@ -1346,41 +1365,41 @@ export default function RewardsOvertimePage() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-ink mb-1">
+                  <label htmlFor="reward-title" className="block font-semibold text-ink mb-1">
                     Tiêu đề khen thưởng *
                   </label>
-                  <input
+                  <input id="reward-title"
                     required
                     type="text"
                     placeholder="VD: Thưởng vượt 120% chỉ tiêu tuyển sinh đợt 1 / Giải thưởng NCKH..."
                     value={rewardForm.title}
                     onChange={(e) => setRewardForm({ ...rewardForm, title: e.target.value })}
-                    className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus:outline-none"
+                    className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-semibold text-ink mb-1">
+                    <label htmlFor="reward-amount" className="block font-semibold text-ink mb-1">
                       Mức tiền thưởng (VNĐ) *
                     </label>
-                    <input
+                    <input id="reward-amount"
                       required
                       type="number"
                       min={10000}
                       step={50000}
                       value={rewardForm.amount}
                       onChange={(e) => setRewardForm({ ...rewardForm, amount: e.target.value })}
-                      className="w-full rounded-xl border border-line px-3 py-2 font-mono font-bold text-amber-800 focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 font-mono font-bold text-amber-800 focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold text-ink mb-1">Ngày ghi nhận</label>
-                    <input
+                    <label htmlFor="reward-date" className="block font-semibold text-ink mb-1">Ngày ghi nhận</label>
+                    <input id="reward-date"
                       type="date"
                       value={rewardForm.awardDate}
                       onChange={(e) => setRewardForm({ ...rewardForm, awardDate: e.target.value })}
-                      className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                     />
                   </div>
                 </div>
@@ -1399,31 +1418,31 @@ export default function RewardsOvertimePage() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-ink mb-1">
+                  <label htmlFor="reward-achievement" className="block font-semibold text-ink mb-1">
                     Chỉ số / Thành tích đạt được
                   </label>
-                  <input
+                  <input id="reward-achievement"
                     type="text"
                     placeholder="VD: Đạt 125% chỉ tiêu doanh số, Giải Nhất cấp Quốc gia..."
                     value={rewardForm.achievementMetric}
                     onChange={(e) =>
                       setRewardForm({ ...rewardForm, achievementMetric: e.target.value })
                     }
-                    className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus:outline-none"
+                    className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-ink mb-1">
+                  <label htmlFor="reward-reason" className="block font-semibold text-ink mb-1">
                     Lý do / Minh chứng chi tiết *
                   </label>
-                  <textarea
+                  <textarea id="reward-reason"
                     required
                     rows={3}
                     placeholder="Mô tả rõ cơ sở đề xuất khen thưởng, minh chứng kết quả đạt được..."
                     value={rewardForm.reason}
                     onChange={(e) => setRewardForm({ ...rewardForm, reason: e.target.value })}
-                    className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus:outline-none"
+                    className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                   />
                 </div>
 
@@ -1469,6 +1488,9 @@ export default function RewardsOvertimePage() {
             onClick={() => setShowOtModal(false)}
           >
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Đăng ký làm thêm giờ và tiền công tăng ca"
               className="w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
@@ -1487,6 +1509,7 @@ export default function RewardsOvertimePage() {
                   </div>
                 </div>
                 <button
+                  aria-label="Đóng biểu mẫu tăng ca"
                   onClick={() => setShowOtModal(false)}
                   className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-200"
                 >
@@ -1497,13 +1520,13 @@ export default function RewardsOvertimePage() {
               <form onSubmit={handleCreateOvertime} className="p-6 space-y-4 text-xs">
                 {isHrOrAdmin && employees.length > 0 && (
                   <div>
-                    <label className="block font-semibold text-ink mb-1">
+                    <label htmlFor="overtime-employee" className="block font-semibold text-ink mb-1">
                       Nhân sự thực hiện tăng ca
                     </label>
-                    <select
+                    <select id="overtime-employee"
                       value={otForm.employeeId}
                       onChange={(e) => setOtForm({ ...otForm, employeeId: e.target.value })}
-                      className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                     >
                       {employees.map((emp) => (
                         <option key={emp.id} value={emp.id}>
@@ -1516,8 +1539,8 @@ export default function RewardsOvertimePage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-semibold text-ink mb-1">Ngày tăng ca *</label>
-                    <input
+                    <label htmlFor="overtime-date" className="block font-semibold text-ink mb-1">Ngày tăng ca *</label>
+                    <input id="overtime-date"
                       required
                       type="date"
                       value={otForm.workDate}
@@ -1529,19 +1552,19 @@ export default function RewardsOvertimePage() {
                           dayType: detectDayTypeFromDate(val),
                         })
                       }}
-                      className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold text-ink mb-1">
+                    <label htmlFor="overtime-day-type" className="block font-semibold text-ink mb-1">
                       Loại ngày & Hệ số *
                     </label>
-                    <select
+                    <select id="overtime-day-type"
                       value={otForm.dayType}
                       onChange={(e) =>
                         setOtForm({ ...otForm, dayType: e.target.value as OvertimeDayType })
                       }
-                      className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                     >
                       <option value="WEEKDAY">Ngày thường (150%)</option>
                       <option value="WEEKEND">Ngày nghỉ hàng tuần T7/CN (200%)</option>
@@ -1552,8 +1575,8 @@ export default function RewardsOvertimePage() {
 
                 <div className="grid grid-cols-3 gap-3">
                   <div>
-                    <label className="block font-semibold text-ink mb-1">Từ giờ *</label>
-                    <input
+                    <label htmlFor="overtime-start" className="block font-semibold text-ink mb-1">Từ giờ *</label>
+                    <input id="overtime-start"
                       required
                       type="time"
                       value={otForm.startTime}
@@ -1565,12 +1588,12 @@ export default function RewardsOvertimePage() {
                           hours: String(calcHoursBetween(nextStart, otForm.endTime)),
                         })
                       }}
-                      className="w-full rounded-xl border border-line px-3 py-2 font-mono focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 font-mono focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold text-ink mb-1">Đến giờ *</label>
-                    <input
+                    <label htmlFor="overtime-end" className="block font-semibold text-ink mb-1">Đến giờ *</label>
+                    <input id="overtime-end"
                       required
                       type="time"
                       value={otForm.endTime}
@@ -1582,12 +1605,12 @@ export default function RewardsOvertimePage() {
                           hours: String(calcHoursBetween(otForm.startTime, nextEnd)),
                         })
                       }}
-                      className="w-full rounded-xl border border-line px-3 py-2 font-mono focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 font-mono focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold text-ink mb-1">Tổng số giờ *</label>
-                    <input
+                    <label htmlFor="overtime-hours" className="block font-semibold text-ink mb-1">Tổng số giờ *</label>
+                    <input id="overtime-hours"
                       required
                       type="number"
                       min={0.5}
@@ -1595,7 +1618,7 @@ export default function RewardsOvertimePage() {
                       step={0.5}
                       value={otForm.hours}
                       onChange={(e) => setOtForm({ ...otForm, hours: e.target.value })}
-                      className="w-full rounded-xl border border-line px-3 py-2 font-mono font-bold text-brand-700 focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 font-mono font-bold text-brand-700 focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                     />
                   </div>
                 </div>
@@ -1659,16 +1682,16 @@ export default function RewardsOvertimePage() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-ink mb-1">
+                  <label htmlFor="overtime-reason" className="block font-semibold text-ink mb-1">
                     Nội dung công việc tăng ca *
                   </label>
-                  <textarea
+                  <textarea id="overtime-reason"
                     required
                     rows={3}
                     placeholder="VD: Chấm đồ án Studio cuối tuần, hỗ trợ tổ chức hội thảo / chốt sổ lương..."
                     value={otForm.reason}
                     onChange={(e) => setOtForm({ ...otForm, reason: e.target.value })}
-                    className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus:outline-none"
+                    className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                   />
                 </div>
 
@@ -1694,12 +1717,16 @@ export default function RewardsOvertimePage() {
             onClick={() => setRejectTarget(null)}
           >
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Xác nhận từ chối"
               className="w-full max-w-md rounded-2xl bg-white shadow-2xl overflow-hidden"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between border-b border-line px-5 py-3.5 bg-rose-50">
                 <h3 className="text-sm font-bold text-rose-900">Xác nhận Từ chối</h3>
                 <button
+                  aria-label="Đóng hộp thoại từ chối"
                   onClick={() => setRejectTarget(null)}
                   className="p-1 rounded-lg text-rose-500 hover:bg-rose-100"
                 >
@@ -1710,13 +1737,13 @@ export default function RewardsOvertimePage() {
                 <p className="text-slate-600">
                   Nhập lý do từ chối cho <strong>{rejectTarget.label}</strong>:
                 </p>
-                <textarea
+                <textarea aria-label="Lý do từ chối"
                   rows={3}
                   autoFocus
                   placeholder="Nhập lý do từ chối cụ thể (tối thiểu 3 ký tự)..."
                   value={rejectReason}
                   onChange={(e) => setRejectReason(e.target.value)}
-                  className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-rose-500 focus:outline-none"
+                  className="w-full rounded-xl border border-line px-3 py-2 text-xs focus:border-rose-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                 />
                 <div className="flex justify-end gap-2 pt-2">
                   <Button variant="outline" size="sm" onClick={() => setRejectTarget(null)}>

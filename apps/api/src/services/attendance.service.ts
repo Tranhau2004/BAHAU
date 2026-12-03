@@ -1,7 +1,17 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { Request } from "express";
 import { prisma, AttendanceStatus, Prisma } from "@bahau/database";
 import { AppError } from "../middlewares/error.middleware.js";
 import { UnitService } from "./unit.service.js";
 import { WorkflowService } from "./workflow.service.js";
+import {
+  AttendancePolicyService,
+  computeCanonicalPunchPayloadHash,
+  evaluatePunchAgainstSites,
+  extractTrustedClientIp,
+  isAttendancePunchEnabled,
+  type RequestIpInput,
+} from "./attendance-policy.service.js";
 import type {
   AuthUser,
   AttendancePeriodDto,
@@ -9,12 +19,21 @@ import type {
   MonthlyTimesheetSummaryDto,
   AttendanceAdjustmentDto,
   AttendanceMonthDto,
+  AttendancePunchStatusDto,
+  AttendancePunchRequestInput,
+  AttendancePunchResponseDto,
+  AttendanceRecordEvidenceDto,
   CreateAttendanceAdjustmentInput,
   ImportAttendanceBatchInput,
   LockPeriodInput,
 } from "@bahau/contracts";
 
 export type AttendanceDbClient = Prisma.TransactionClient | typeof prisma;
+
+export interface AttendanceAuditMeta {
+  ipAddress?: string | null;
+  userAgent?: string | null;
+}
 
 function isDbConnectionError(err: any): boolean {
   return Boolean(
@@ -24,6 +43,135 @@ function isDbConnectionError(err: any): boolean {
       err?.message?.includes("connect") ||
       err?.message?.includes("Can't reach database")
   );
+}
+
+function isRealTransactionClient(db: AttendanceDbClient): boolean {
+  return db !== prisma && typeof (db as any).$queryRaw === "function";
+}
+
+function isRetryableConcurrencyError(err: any, retryOnUniqueConflict: boolean): boolean {
+  if (!err || err instanceof AppError) return false;
+  const code = err?.code;
+  if (code === "P2034") return true;
+  if (retryOnUniqueConflict && code === "P2002") return true;
+  const metaCode = err?.meta?.code;
+  if (metaCode === "40P01" || metaCode === "40001") return true;
+  const message = typeof err?.message === "string" ? err.message : "";
+  if (
+    message.includes("deadlock detected") ||
+    message.includes("could not serialize access") ||
+    message.includes("40P01") ||
+    message.includes("40001")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function withConcurrencyRetry<T>(
+  operation: () => Promise<T>,
+  options: { maxAttempts?: number; retryOnUniqueConflict?: boolean } = {}
+): Promise<T> {
+  const maxAttempts = options.maxAttempts ?? 3;
+  const retryOnUniqueConflict = options.retryOnUniqueConflict ?? false;
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await operation();
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxAttempts && isRetryableConcurrencyError(err, retryOnUniqueConflict)) {
+        const delayMs = 25 * attempt + Math.floor(Math.random() * 25);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
+function computeAdvisoryLockKeys(lockName: string): [number, number] {
+  const digest = createHash("sha256").update(lockName).digest();
+  return [digest.readInt32BE(0), digest.readInt32BE(4)];
+}
+
+function formatWorkDateStr(workDate: Date | string): string {
+  if (typeof workDate === "string") {
+    return workDate.slice(0, 10);
+  }
+  return workDate.toISOString().split("T")[0]!;
+}
+
+type RecordWithPunchEvents = {
+  id: string;
+  employeeId: string;
+  periodId: string | null;
+  workDate: Date;
+  checkInTime: Date | null;
+  checkOutTime: Date | null;
+  rawWorkingHours: any;
+  status: string;
+  deviceSource: string | null;
+  importBatchId: string | null;
+  adjustmentRequestId: string | null;
+  createdAt: Date;
+  punchEvents?: Array<{
+    id: string;
+    action: string;
+    siteId: string;
+    site?: { id: string; name: string } | null;
+    evidence?: { id: string; purgedAt: Date | null } | null;
+  }>;
+};
+
+function mapRecordWithEventsDto(
+  r: RecordWithPunchEvents,
+  employeeMeta?: { employeeCode?: string; fullName?: string; unitName?: string }
+): AttendanceRecordDto {
+  const events = r.punchEvents ?? [];
+  const inEvent = events.find((e) => e.action === "IN");
+  const outEvent = events.find((e) => e.action === "OUT");
+  const checkInSiteId = inEvent?.siteId ?? null;
+  const checkInSiteName = inEvent?.site?.name ?? null;
+  const checkOutSiteId = outEvent?.siteId ?? null;
+  const checkOutSiteName = outEvent?.site?.name ?? null;
+
+  let siteName: string | null = null;
+  if (checkInSiteName && checkOutSiteName && checkInSiteName !== checkOutSiteName) {
+    siteName = `${checkInSiteName} → ${checkOutSiteName}`;
+  } else {
+    siteName = checkOutSiteName ?? checkInSiteName ?? null;
+  }
+
+  const hasEvidence = events.some((e) => Boolean(e.evidence && !e.evidence.purgedAt));
+  const isLegacySource = Boolean((r.checkInTime || r.checkOutTime) && events.length === 0);
+
+  return {
+    id: r.id,
+    employeeId: r.employeeId,
+    ...(employeeMeta?.employeeCode !== undefined ? { employeeCode: employeeMeta.employeeCode } : {}),
+    ...(employeeMeta?.fullName !== undefined ? { fullName: employeeMeta.fullName } : {}),
+    ...(employeeMeta?.unitName !== undefined ? { unitName: employeeMeta.unitName } : {}),
+    periodId: r.periodId,
+    workDate: r.workDate.toISOString().split("T")[0]!,
+    checkInTime: r.checkInTime ? r.checkInTime.toISOString() : null,
+    checkOutTime: r.checkOutTime ? r.checkOutTime.toISOString() : null,
+    rawWorkingHours: Number(r.rawWorkingHours),
+    status: r.status as any,
+    deviceSource: r.deviceSource,
+    importBatchId: r.importBatchId,
+    adjustmentRequestId: r.adjustmentRequestId,
+    siteName,
+    checkInSiteId,
+    checkInSiteName,
+    checkOutSiteId,
+    checkOutSiteName,
+    hasEvidence,
+    isLegacySource,
+    createdAt: r.createdAt.toISOString(),
+  };
 }
 
 export class AttendanceService {
@@ -258,12 +406,52 @@ export class AttendanceService {
   }
 
   /**
-   * Tìm hoặc tự động khởi tạo kỳ công tháng (Attendance Period) — dùng cho luồng ghi dữ liệu
+   * Level 2 canonical lock: PostgreSQL transaction-scoped advisory lock per (employeeId, workDate).
+   * Protects fresh-day first record creation and serializes concurrent punch/import/adjustment writers.
+   * Always acquire AFTER Level 1 period lock (`getOrCreatePeriod`).
+   */
+  public static async acquireEmployeeDayLock(
+    employeeId: string,
+    workDate: Date | string,
+    db: AttendanceDbClient
+  ): Promise<void> {
+    if (!isRealTransactionClient(db)) return;
+    const workDateStr = formatWorkDateStr(workDate);
+    const [k1, k2] = computeAdvisoryLockKeys(`attendance:emp-day:${employeeId}:${workDateStr}`);
+    await db.$queryRaw`SELECT pg_advisory_xact_lock(${k1}::int4, ${k2}::int4)`;
+  }
+
+  /**
+   * Acquire multiple (employeeId, workDate) advisory locks in canonical sorted order to prevent deadlocks.
+   */
+  public static async acquireEmployeeDayLocks(
+    pairs: Array<{ employeeId: string; workDate: Date | string }>,
+    db: AttendanceDbClient
+  ): Promise<void> {
+    if (!isRealTransactionClient(db) || pairs.length === 0) return;
+    const uniqueKeys = Array.from(
+      new Set(pairs.map((p) => `${p.employeeId}|${formatWorkDateStr(p.workDate)}`))
+    ).sort((a, b) => a.localeCompare(b));
+
+    for (const key of uniqueKeys) {
+      const [employeeId, workDateStr] = key.split("|");
+      if (employeeId && workDateStr) {
+        await this.acquireEmployeeDayLock(employeeId, workDateStr, db);
+      }
+    }
+  }
+
+  /**
+   * Tìm hoặc tự động khởi tạo kỳ công tháng (Attendance Period) — dùng cho luồng ghi dữ liệu.
+   * Level 1 canonical lock:
+   * - `SHARE` (mặc định cho punch / import / adjustment): nhiều writer cùng tháng chạy song song, chặn bởi lockPeriod.
+   * - `UPDATE` (dành cho lockPeriod): đợi tất cả writer đang chạy commit rồi khóa kỳ bất biến.
    */
   public static async getOrCreatePeriod(
     month: number,
     year: number,
-    db: AttendanceDbClient = prisma
+    db: AttendanceDbClient = prisma,
+    lockMode: "SHARE" | "UPDATE" = "SHARE"
   ): Promise<AttendancePeriodDto> {
     try {
       let period = await db.attendancePeriod.findUnique({
@@ -297,6 +485,41 @@ export class AttendanceService {
 
       if (!period) {
         throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể khởi tạo kỳ chấm công.");
+      }
+
+      // Acquire Level 1 row lock inside PostgreSQL transaction and re-read authoritative lock state
+      if (isRealTransactionClient(db)) {
+        const lockedRows =
+          lockMode === "UPDATE"
+            ? await db.$queryRaw<
+                Array<{
+                  id: string;
+                  isLocked: boolean;
+                  lockedAt: Date | null;
+                  lockedById: string | null;
+                  note: string | null;
+                }>
+              >`SELECT "id", "isLocked", "lockedAt", "lockedById", "note" FROM "attendance_periods" WHERE "id" = ${period.id}::uuid FOR UPDATE`
+            : await db.$queryRaw<
+                Array<{
+                  id: string;
+                  isLocked: boolean;
+                  lockedAt: Date | null;
+                  lockedById: string | null;
+                  note: string | null;
+                }>
+              >`SELECT "id", "isLocked", "lockedAt", "lockedById", "note" FROM "attendance_periods" WHERE "id" = ${period.id}::uuid FOR SHARE`;
+
+        const locked = lockedRows[0];
+        if (locked) {
+          period = {
+            ...period,
+            isLocked: Boolean(locked.isLocked),
+            lockedAt: locked.lockedAt ?? null,
+            lockedById: locked.lockedById ?? null,
+            note: locked.note ?? null,
+          };
+        }
       }
 
       return this.mapPeriodDto(period);
@@ -471,6 +694,17 @@ export class AttendanceService {
             employeeId,
             workDate: { gte: startDate, lte: endDate },
           },
+          include: {
+            punchEvents: {
+              select: {
+                id: true,
+                action: true,
+                siteId: true,
+                site: { select: { id: true, name: true } },
+                evidence: { select: { id: true, purgedAt: true } },
+              },
+            },
+          },
           orderBy: { workDate: "asc" },
         }),
         prisma.attendanceAdjustmentRequest.findMany({
@@ -547,20 +781,7 @@ export class AttendanceService {
 
       return {
         period,
-        records: records.map((r) => ({
-          id: r.id,
-          employeeId: r.employeeId,
-          periodId: r.periodId,
-          workDate: r.workDate.toISOString().split("T")[0],
-          checkInTime: r.checkInTime ? r.checkInTime.toISOString() : null,
-          checkOutTime: r.checkOutTime ? r.checkOutTime.toISOString() : null,
-          rawWorkingHours: Number(r.rawWorkingHours),
-          status: r.status as any,
-          deviceSource: r.deviceSource,
-          importBatchId: r.importBatchId,
-          adjustmentRequestId: r.adjustmentRequestId,
-          createdAt: r.createdAt.toISOString(),
-        })),
+        records: records.map((r) => mapRecordWithEventsDto(r)),
         summary: summaryDto,
         adjustments: adjustments.map((a) => ({
           id: a.id,
@@ -596,6 +817,7 @@ export class AttendanceService {
   ): Promise<{
     period: AttendancePeriodDto;
     items: MonthlyTimesheetSummaryDto[];
+    records: AttendanceRecordDto[];
   }> {
     const periodWithFlag = await this.getPeriodReadOnly(month, year);
     const { existsInDb, ...period } = periodWithFlag;
@@ -685,33 +907,62 @@ export class AttendanceService {
       const missingEmpIds = empIds.filter((id) => !summaryMap.has(id));
 
       const { startDate, endDate, endDateOnly } = this.getMonthBoundaries(month, year);
-      const [missingRecords, missingLeaves, missingTrips] =
-        missingEmpIds.length > 0
+
+      // Tải danh sách bản ghi ngày để phục vụ bảng đối soát nguồn/cơ sở (KHÔNG chứa tọa độ/IP thô)
+      const [unitRecords, missingLeaves, missingTrips] =
+        empIds.length > 0
           ? await Promise.all([
               prisma.attendanceRecord.findMany({
                 where: {
-                  employeeId: { in: missingEmpIds },
+                  employeeId: { in: empIds },
                   workDate: { gte: startDate, lte: endDate },
                 },
-              }),
-              prisma.leaveRequest.findMany({
-                where: {
-                  employeeId: { in: missingEmpIds },
-                  status: "APPROVED",
-                  startDate: { lte: endDateOnly },
-                  endDate: { gte: startDate },
+                include: {
+                  punchEvents: {
+                    select: {
+                      id: true,
+                      action: true,
+                      siteId: true,
+                      site: { select: { id: true, name: true } },
+                      evidence: { select: { id: true, purgedAt: true } },
+                    },
+                  },
                 },
+                orderBy: [{ workDate: "desc" }, { createdAt: "desc" }],
               }),
-              prisma.businessTripRequest.findMany({
-                where: {
-                  employeeId: { in: missingEmpIds },
-                  status: "APPROVED",
-                  startDate: { lte: endDateOnly },
-                  endDate: { gte: startDate },
-                },
-              }),
+              missingEmpIds.length > 0
+                ? prisma.leaveRequest.findMany({
+                    where: {
+                      employeeId: { in: missingEmpIds },
+                      status: "APPROVED",
+                      startDate: { lte: endDateOnly },
+                      endDate: { gte: startDate },
+                    },
+                  })
+                : Promise.resolve([]),
+              missingEmpIds.length > 0
+                ? prisma.businessTripRequest.findMany({
+                    where: {
+                      employeeId: { in: missingEmpIds },
+                      status: "APPROVED",
+                      startDate: { lte: endDateOnly },
+                      endDate: { gte: startDate },
+                    },
+                  })
+                : Promise.resolve([]),
             ])
           : [[], [], []];
+
+      const empMetaMap = new Map(
+        employees.map((e) => [
+          e.id,
+          {
+            employeeCode: e.employeeCode,
+            fullName: e.fullName,
+            unitName: e.assignments[0]?.unit?.name || "DAU",
+          },
+        ])
+      );
 
       const items: MonthlyTimesheetSummaryDto[] = [];
       for (const emp of employees) {
@@ -742,7 +993,7 @@ export class AttendanceService {
             month,
             year,
             period.standardWorkingDays,
-            missingRecords.filter((r) => r.employeeId === emp.id),
+            unitRecords.filter((r) => r.employeeId === emp.id),
             missingLeaves.filter((l) => l.employeeId === emp.id),
             missingTrips.filter((t) => t.employeeId === emp.id)
           );
@@ -759,7 +1010,9 @@ export class AttendanceService {
         }
       }
 
-      return { period, items };
+      const records = unitRecords.map((r) => mapRecordWithEventsDto(r, empMetaMap.get(r.employeeId)));
+
+      return { period, items, records };
     } catch (err: any) {
       if (err instanceof AppError) throw err;
       if (isDbConnectionError(err)) {
@@ -785,8 +1038,8 @@ export class AttendanceService {
 
     try {
       return await prisma.$transaction(async (tx) => {
-        // 1. Kiểm tra kỳ công có bị khóa không
-        const period = await this.getOrCreatePeriod(month, year, tx);
+        // 1. Khóa Level 1 (Period FOR SHARE) & Level 2 (Employee-Day advisory lock)
+        const period = await this.getOrCreatePeriod(month, year, tx, "SHARE");
         if (period.isLocked) {
           throw new AppError(
             409,
@@ -794,6 +1047,7 @@ export class AttendanceService {
             `Kỳ công tháng ${month}/${year} đã được Phòng TCHC chốt và khóa. Không thể nộp đơn điều chỉnh.`
           );
         }
+        await this.acquireEmployeeDayLock(employeeId, input.workDate, tx);
 
         // 2. Kiểm tra trùng lặp đơn đang chờ duyệt cho ngày này
         const existingPending = await tx.attendanceAdjustmentRequest.findFirst({
@@ -880,7 +1134,8 @@ export class AttendanceService {
    */
   public static async importAttendanceData(
     input: ImportAttendanceBatchInput,
-    currentUser: AuthUser
+    currentUser: AuthUser,
+    auditMeta?: AttendanceAuditMeta
   ): Promise<{ importedCount: number; batchId: string }> {
     const isHR = currentUser.roles.some((r) =>
       ["ROLE_HR_OFFICER", "ROLE_SYSADMIN"].includes(r)
@@ -906,115 +1161,146 @@ export class AttendanceService {
     const batchId = input.batchId || `BATCH_${Date.now()}`;
 
     try {
-      return await prisma.$transaction(async (tx) => {
-        const period = await this.getOrCreatePeriod(input.month, input.year, tx);
-        if (period.isLocked) {
-          throw new AppError(
-            409,
-            "PERIOD_LOCKED",
-            `Kỳ công tháng ${input.month}/${input.year} đã bị khóa, không thể import dữ liệu.`
-          );
-        }
+      return await withConcurrencyRetry(() =>
+        prisma.$transaction(async (tx) => {
+          // Level 1 lock: Period FOR SHARE
+          const period = await this.getOrCreatePeriod(input.month, input.year, tx, "SHARE");
+          if (period.isLocked) {
+            throw new AppError(
+              409,
+              "PERIOD_LOCKED",
+              `Kỳ công tháng ${input.month}/${input.year} đã bị khóa, không thể import dữ liệu.`
+            );
+          }
 
-        const employeeCodes = [...new Set(input.records.map((r) => r.employeeCode))];
-        const employees = await tx.employee.findMany({
-          where: { employeeCode: { in: employeeCodes } },
-          select: { id: true, employeeCode: true },
-        });
-
-        const empMap = new Map(employees.map((e) => [e.employeeCode, e.id]));
-        const affectedEmployeeIds = new Set<string>();
-        let importedCount = 0;
-
-        for (const { item, workDate } of parsedRecords) {
-          const empId = empMap.get(item.employeeCode);
-          if (!empId) continue;
-
-          const checkIn = item.checkInTime ? new Date(item.checkInTime) : null;
-          const checkOut = item.checkOutTime ? new Date(item.checkOutTime) : null;
-
-          const approvedLeave = await tx.leaveRequest.findFirst({
-            where: {
-              employeeId: empId,
-              status: "APPROVED",
-              startDate: { lte: workDate },
-              endDate: { gte: workDate },
-            },
+          const employeeCodes = [...new Set(input.records.map((r) => r.employeeCode))];
+          const employees = await tx.employee.findMany({
+            where: { employeeCode: { in: employeeCodes } },
+            select: { id: true, employeeCode: true },
           });
 
-          const approvedTrip = await tx.businessTripRequest.findFirst({
-            where: {
-              employeeId: empId,
-              status: "APPROVED",
-              startDate: { lte: workDate },
-              endDate: { gte: workDate },
-            },
-          });
+          const empMap = new Map(employees.map((e) => [e.employeeCode, e.id]));
 
-          let status: AttendanceStatus;
-          let hours: number;
-          let deviceSource = item.deviceSource || "BIOMETRIC_GATE";
+          // Level 2 locks: acquire all (employeeId, workDate) locks in canonical sorted order
+          const lockPairs: Array<{ employeeId: string; workDate: Date }> = [];
+          for (const { item, workDate } of parsedRecords) {
+            const empId = empMap.get(item.employeeCode);
+            if (empId) lockPairs.push({ employeeId: empId, workDate });
+          }
+          await this.acquireEmployeeDayLocks(lockPairs, tx);
 
-          if (approvedLeave) {
-            if (approvedLeave.leaveType === "UNPAID") {
-              status = "ABSENT" as AttendanceStatus;
-              hours = 0;
-              deviceSource = item.deviceSource || "UNPAID_LEAVE";
+          const affectedEmployeeIds = new Set<string>();
+          let importedCount = 0;
+
+          for (const { item, workDate } of parsedRecords) {
+            const empId = empMap.get(item.employeeCode);
+            if (!empId) continue;
+
+            const checkIn = item.checkInTime ? new Date(item.checkInTime) : null;
+            const checkOut = item.checkOutTime ? new Date(item.checkOutTime) : null;
+
+            const approvedLeave = await tx.leaveRequest.findFirst({
+              where: {
+                employeeId: empId,
+                status: "APPROVED",
+                startDate: { lte: workDate },
+                endDate: { gte: workDate },
+              },
+            });
+
+            const approvedTrip = await tx.businessTripRequest.findFirst({
+              where: {
+                employeeId: empId,
+                status: "APPROVED",
+                startDate: { lte: workDate },
+                endDate: { gte: workDate },
+              },
+            });
+
+            let status: AttendanceStatus;
+            let hours: number;
+            let deviceSource = item.deviceSource || "BIOMETRIC_GATE";
+
+            if (approvedLeave) {
+              if (approvedLeave.leaveType === "UNPAID") {
+                status = "ABSENT" as AttendanceStatus;
+                hours = 0;
+                deviceSource = item.deviceSource || "UNPAID_LEAVE";
+              } else {
+                const classified = this.classifyAttendanceStatus(checkIn, checkOut, true, false);
+                status = classified.status;
+                hours = classified.hours;
+              }
             } else {
-              const classified = this.classifyAttendanceStatus(checkIn, checkOut, true, false);
+              const classified = this.classifyAttendanceStatus(
+                checkIn,
+                checkOut,
+                false,
+                Boolean(approvedTrip)
+              );
               status = classified.status;
               hours = classified.hours;
             }
-          } else {
-            const classified = this.classifyAttendanceStatus(
-              checkIn,
-              checkOut,
-              false,
-              Boolean(approvedTrip)
-            );
-            status = classified.status;
-            hours = classified.hours;
+
+            await tx.attendanceRecord.upsert({
+              where: {
+                employeeId_workDate: {
+                  employeeId: empId,
+                  workDate,
+                },
+              },
+              update: {
+                checkInTime: checkIn,
+                checkOutTime: checkOut,
+                rawWorkingHours: new Prisma.Decimal(hours),
+                status,
+                deviceSource,
+                importBatchId: batchId,
+                periodId: period.id,
+              },
+              create: {
+                employeeId: empId,
+                periodId: period.id,
+                workDate,
+                checkInTime: checkIn,
+                checkOutTime: checkOut,
+                rawWorkingHours: new Prisma.Decimal(hours),
+                status,
+                deviceSource,
+                importBatchId: batchId,
+              },
+            });
+
+            affectedEmployeeIds.add(empId);
+            importedCount++;
           }
 
-          await tx.attendanceRecord.upsert({
-            where: {
-              employeeId_workDate: {
-                employeeId: empId,
-                workDate,
+          const sortedEmployeeIds = Array.from(affectedEmployeeIds).sort((a, b) => a.localeCompare(b));
+          for (const empId of sortedEmployeeIds) {
+            await this.recalculateMonthlySummary(empId, period.id, input.month, input.year, tx);
+          }
+
+          await tx.auditEvent.create({
+            data: {
+              userId: currentUser.id,
+              action: "ATTENDANCE_BATCH_IMPORTED",
+              entityName: "AttendancePeriod",
+              entityId: period.id,
+              ipAddress: auditMeta?.ipAddress ?? null,
+              userAgent: auditMeta?.userAgent ?? null,
+              diffData: {
+                batchId,
+                month: input.month,
+                year: input.year,
+                importedCount,
+                affectedEmployeeCount: sortedEmployeeIds.length,
               },
-            },
-            update: {
-              checkInTime: checkIn,
-              checkOutTime: checkOut,
-              rawWorkingHours: new Prisma.Decimal(hours),
-              status,
-              deviceSource,
-              importBatchId: batchId,
-              periodId: period.id,
-            },
-            create: {
-              employeeId: empId,
-              periodId: period.id,
-              workDate,
-              checkInTime: checkIn,
-              checkOutTime: checkOut,
-              rawWorkingHours: new Prisma.Decimal(hours),
-              status,
-              deviceSource,
-              importBatchId: batchId,
             },
           });
 
-          affectedEmployeeIds.add(empId);
-          importedCount++;
-        }
-
-        for (const empId of affectedEmployeeIds) {
-          await this.recalculateMonthlySummary(empId, period.id, input.month, input.year, tx);
-        }
-
-        return { importedCount, batchId };
-      });
+          return { importedCount, batchId };
+        })
+      );
     } catch (err: any) {
       if (err instanceof AppError) throw err;
       if (isDbConnectionError(err)) {
@@ -1029,7 +1315,8 @@ export class AttendanceService {
    */
   public static async lockPeriod(
     input: LockPeriodInput,
-    currentUser: AuthUser
+    currentUser: AuthUser,
+    auditMeta?: AttendanceAuditMeta
   ): Promise<AttendancePeriodDto> {
     const isHR = currentUser.roles.some((r) =>
       ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
@@ -1040,37 +1327,59 @@ export class AttendanceService {
     }
 
     try {
-      return await prisma.$transaction(async (tx) => {
-        const period = await this.getOrCreatePeriod(input.month, input.year, tx);
+      return await withConcurrencyRetry(() =>
+        prisma.$transaction(async (tx) => {
+          // Level 1 exclusive lock: waits for all in-flight punch/import/adjustment transactions to finish
+          const period = await this.getOrCreatePeriod(input.month, input.year, tx, "UPDATE");
 
-        if (input.isLocked && !period.isLocked) {
-          // Đảm bảo tổng hợp công cho nhân sự hoạt động được đồng bộ trước khi khóa kỳ
-          const activeEmployees = await tx.employee.findMany({
-            where: { employmentStatus: { in: ["ACTIVE", "PROBATION", "ON_LEAVE"] } },
-            select: { id: true },
-          });
-          for (const emp of activeEmployees) {
-            await this.recalculateMonthlySummary(emp.id, period.id, input.month, input.year, tx);
+          if (input.isLocked && !period.isLocked) {
+            // Đảm bảo tổng hợp công cho nhân sự hoạt động được đồng bộ trước khi khóa kỳ
+            const activeEmployees = await tx.employee.findMany({
+              where: { employmentStatus: { in: ["ACTIVE", "PROBATION", "ON_LEAVE"] } },
+              select: { id: true },
+              orderBy: { id: "asc" },
+            });
+            for (const emp of activeEmployees) {
+              await this.recalculateMonthlySummary(emp.id, period.id, input.month, input.year, tx);
+            }
           }
-        }
 
-        const updated = await tx.attendancePeriod.update({
-          where: { year_month: { year: input.year, month: input.month } },
-          data: {
-            isLocked: input.isLocked,
-            lockedAt: input.isLocked ? new Date() : null,
-            lockedById: input.isLocked ? currentUser.id : null,
-            note: input.note || null,
-          },
-        });
+          const updated = await tx.attendancePeriod.update({
+            where: { year_month: { year: input.year, month: input.month } },
+            data: {
+              isLocked: input.isLocked,
+              lockedAt: input.isLocked ? new Date() : null,
+              lockedById: input.isLocked ? currentUser.id : null,
+              note: input.note || null,
+            },
+          });
 
-        await tx.monthlyTimesheetSummary.updateMany({
-          where: { periodId: updated.id },
-          data: { isFinalized: input.isLocked },
-        });
+          await tx.monthlyTimesheetSummary.updateMany({
+            where: { periodId: updated.id },
+            data: { isFinalized: input.isLocked },
+          });
 
-        return this.mapPeriodDto(updated);
-      });
+          await tx.auditEvent.create({
+            data: {
+              userId: currentUser.id,
+              action: input.isLocked ? "ATTENDANCE_PERIOD_LOCKED" : "ATTENDANCE_PERIOD_UNLOCKED",
+              entityName: "AttendancePeriod",
+              entityId: updated.id,
+              ipAddress: auditMeta?.ipAddress ?? null,
+              userAgent: auditMeta?.userAgent ?? null,
+              diffData: {
+                month: input.month,
+                year: input.year,
+                previousLocked: period.isLocked,
+                isLocked: input.isLocked,
+                note: input.note || null,
+              },
+            },
+          });
+
+          return this.mapPeriodDto(updated);
+        })
+      );
     } catch (err: any) {
       if (err instanceof AppError) throw err;
       if (isDbConnectionError(err)) {
@@ -1178,215 +1487,656 @@ export class AttendanceService {
   }
 
   /**
-   * Chấm công vào ca bằng nhận diện khuôn mặt (Face Recognition Check-in)
+   * GET /attendance/punch-status — Chỉ đọc, TUYỆT ĐỐI không tạo AttendancePeriod hoặc AttendanceRecord.
    */
-  public static async faceCheckIn(
-    employeeId: string,
-    params: {
-      snapshot?: string;
-      deviceSource?: string;
-      timestamp?: Date;
-    } = {}
-  ): Promise<any> {
+  public static async getPunchStatus(
+    currentUser: AuthUser,
+    serverNow: Date = new Date()
+  ): Promise<AttendancePunchStatusDto> {
+    const { year, month, dateStr: workDateStr, workDateUtc } = this.getVnDateParts(serverNow);
+    const punchEnabled = isAttendancePunchEnabled();
+
+    const employeeId = currentUser.employeeId;
     if (!employeeId) {
-      throw new AppError(403, "FORBIDDEN", "Tài khoản chưa được liên kết hồ sơ nhân sự để điểm danh.");
+      return {
+        serverTime: serverNow.toISOString(),
+        timezone: "Asia/Ho_Chi_Minh",
+        workDate: workDateStr,
+        employee: null,
+        recordId: null,
+        checkInTime: null,
+        checkOutTime: null,
+        status: null,
+        source: null,
+        checkInSiteName: null,
+        checkOutSiteName: null,
+        periodLocked: false,
+        punchEnabled,
+        availability: {
+          canCheckIn: false,
+          canCheckOut: false,
+          nextAction: null,
+        },
+        reasonCode: "EMPLOYEE_PROFILE_MISSING",
+        reasonMessage: "Tài khoản chưa được liên kết với hồ sơ nhân sự nên không thể chấm công.",
+      };
     }
 
-    const now = params.timestamp ? new Date(params.timestamp) : new Date();
-    const { year, month, hour: vnHour, minute: vnMin, dateStr: workDateStr, workDateUtc: workDate } =
-      this.getVnDateParts(now);
+    try {
+      const [employee, periodWithFlag, todayRecord, approvedLeave, approvedTrip, hasActivePolicy] =
+        await Promise.all([
+          prisma.employee.findUnique({
+            where: { id: employeeId },
+            select: { id: true, employeeCode: true, fullName: true },
+          }),
+          this.getPeriodReadOnly(month, year),
+          prisma.attendanceRecord.findUnique({
+            where: {
+              employeeId_workDate: {
+                employeeId,
+                workDate: workDateUtc,
+              },
+            },
+            include: {
+              punchEvents: {
+                select: {
+                  action: true,
+                  site: { select: { name: true } },
+                },
+              },
+            },
+          }),
+          prisma.leaveRequest.findFirst({
+            where: {
+              employeeId,
+              status: "APPROVED",
+              startDate: { lte: workDateUtc },
+              endDate: { gte: workDateUtc },
+            },
+            select: { id: true },
+          }),
+          prisma.businessTripRequest.findFirst({
+            where: {
+              employeeId,
+              status: "APPROVED",
+              startDate: { lte: workDateUtc },
+              endDate: { gte: workDateUtc },
+            },
+            select: { id: true },
+          }),
+          AttendancePolicyService.hasAvailableActivePolicy(prisma, serverNow),
+        ]);
 
-    const isLate = vnHour > 8 || (vnHour === 8 && vnMin > 0);
-    const initialStatus = isLate ? ("LATE" as AttendanceStatus) : ("PRESENT" as AttendanceStatus);
+      const inEvent = todayRecord?.punchEvents.find((e) => e.action === "IN");
+      const outEvent = todayRecord?.punchEvents.find((e) => e.action === "OUT");
+      const checkInTime = todayRecord?.checkInTime ? todayRecord.checkInTime.toISOString() : null;
+      const checkOutTime = todayRecord?.checkOutTime ? todayRecord.checkOutTime.toISOString() : null;
+      const hasPunchPermission = currentUser.permissions.includes("attendance:punch_own");
+
+      let canCheckIn = false;
+      let canCheckOut = false;
+      let nextAction: "IN" | "OUT" | null = null;
+      let reasonCode: AttendancePunchStatusDto["reasonCode"] = "READY_CHECK_IN";
+      let reasonMessage: string | null = null;
+
+      if (!hasPunchPermission) {
+        reasonCode = "NO_PERMISSION";
+        reasonMessage = "Tài khoản chưa được cấp quyền chấm công cá nhân (attendance:punch_own).";
+      } else if (!punchEnabled) {
+        reasonCode = "FEATURE_DISABLED";
+        reasonMessage = "Chức năng chấm công tự động đang tạm ngưng. Vui lòng gửi đơn giải trình công.";
+      } else if (periodWithFlag.isLocked) {
+        reasonCode = "PERIOD_LOCKED";
+        reasonMessage = `Kỳ công tháng ${month}/${year} đã khóa, không thể chấm công mới.`;
+      } else if (todayRecord?.status === "HOLIDAY") {
+        reasonCode = "HOLIDAY";
+        reasonMessage = "Hôm nay là ngày nghỉ lễ theo quy định.";
+      } else if (todayRecord?.status === "ON_LEAVE" || approvedLeave) {
+        reasonCode = "ON_LEAVE";
+        reasonMessage = "Bạn đang có đơn nghỉ phép đã duyệt trong ngày hôm nay.";
+      } else if (todayRecord?.status === "BUSINESS_TRIP" || approvedTrip) {
+        reasonCode = "BUSINESS_TRIP";
+        reasonMessage = "Bạn đang có lịch công tác đã duyệt trong ngày hôm nay.";
+      } else if (checkInTime && checkOutTime) {
+        reasonCode = "COMPLETED_TODAY";
+        reasonMessage = "Bạn đã hoàn thành chấm Vào ca và Tan ca trong ngày hôm nay.";
+      } else if (!hasActivePolicy) {
+        reasonCode = "ATTENDANCE_POLICY_UNAVAILABLE";
+        reasonMessage =
+          "Chính sách cơ sở/IP chấm công chưa được cấu hình sẵn sàng. Vui lòng liên hệ Phòng TCHC hoặc gửi đơn giải trình.";
+      } else if (checkInTime && !checkOutTime) {
+        canCheckOut = true;
+        nextAction = "OUT";
+        reasonCode = "READY_CHECK_OUT";
+        reasonMessage = "Đang trong ca làm việc. Bạn có thể chấm Tan ca khi kết thúc.";
+      } else {
+        canCheckIn = true;
+        nextAction = "IN";
+        reasonCode = "READY_CHECK_IN";
+        reasonMessage = "Sẵn sàng chấm Vào ca khi kết nối Wi-Fi trường và bật định vị.";
+      }
+
+      return {
+        serverTime: serverNow.toISOString(),
+        timezone: "Asia/Ho_Chi_Minh",
+        workDate: workDateStr,
+        employee: employee
+          ? {
+              id: employee.id,
+              employeeCode: employee.employeeCode,
+              fullName: employee.fullName,
+            }
+          : null,
+        recordId: todayRecord?.id ?? null,
+        checkInTime,
+        checkOutTime,
+        status: (todayRecord?.status as any) ?? null,
+        source: todayRecord?.deviceSource ?? null,
+        checkInSiteName: inEvent?.site?.name ?? null,
+        checkOutSiteName: outEvent?.site?.name ?? null,
+        periodLocked: periodWithFlag.isLocked,
+        punchEnabled,
+        availability: {
+          canCheckIn,
+          canCheckOut,
+          nextAction,
+        },
+        reasonCode,
+        reasonMessage,
+      };
+    } catch (err: any) {
+      if (err instanceof AppError) throw err;
+      if (isDbConnectionError(err)) {
+        throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể kết nối cơ sở dữ liệu.");
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * POST /attendance/punch — Chấm công cá nhân bằng IP công cộng trường + vị trí GPS.
+   * - Danh tính chỉ lấy từ `currentUser.employeeId`; giờ chấm lấy từ server (Asia/Ho_Chi_Minh).
+   * - Tra cứu idempotency TRƯỚC kiểm tra chính sách/IP/khóa kỳ để replay được cả sau khi ngữ cảnh thay đổi.
+   * - Khóa chuẩn Level 1 (Period FOR SHARE) -> Level 2 (advisory lock employeeId + workDate).
+   * - Re-check idempotency, period lock và active policy version bên trong transaction.
+   * - Ghi nguyên tử AttendanceRecord + AttendancePunchEvent + AttendancePunchEvidence + AttendancePunchRequest + MonthlyTimesheetSummary.
+   */
+  public static async punch(
+    input: AttendancePunchRequestInput,
+    currentUser: AuthUser,
+    reqIp: Request | RequestIpInput,
+    serverNowOverride?: Date
+  ): Promise<AttendancePunchResponseDto> {
+    const employeeId = currentUser.employeeId;
+    if (!employeeId) {
+      throw new AppError(
+        403,
+        "EMPLOYEE_PROFILE_REQUIRED",
+        "Tài khoản chưa được liên kết với hồ sơ nhân sự nên không thể chấm công."
+      );
+    }
+
+    const canonicalPayloadHash = computeCanonicalPunchPayloadHash(input);
 
     try {
-      return await prisma.$transaction(async (tx) => {
-        const period = await this.getOrCreatePeriod(month, year, tx);
-        if (period.isLocked) {
-          throw new AppError(409, "PERIOD_LOCKED", `Kỳ công tháng ${month}/${year} đã khóa.`);
-        }
-
-        const existing = await tx.attendanceRecord.findUnique({
-          where: {
-            employeeId_workDate: {
-              employeeId,
-              workDate,
-            },
-          },
-        });
-
-        // Không ghi đè ngày nghỉ phép / lễ / công tác hoặc ghi đè checkInTime gốc khi quẹt trùng
-        if (existing) {
-          if (["ON_LEAVE", "HOLIDAY", "BUSINESS_TRIP"].includes(existing.status) || existing.checkInTime) {
-            return {
-              ...existing,
-              workDate: existing.workDate.toISOString().split("T")[0],
-              checkInTime: existing.checkInTime?.toISOString() ?? null,
-              checkOutTime: existing.checkOutTime?.toISOString() ?? null,
-              rawWorkingHours: Number(existing.rawWorkingHours),
-            };
-          }
-        }
-
-        const record = await tx.attendanceRecord.upsert({
-          where: {
-            employeeId_workDate: {
-              employeeId,
-              workDate,
-            },
-          },
-          update: {
-            periodId: period.id,
-            checkInTime: now,
-            status: initialStatus,
-            deviceSource: params.deviceSource || "BIOMETRIC_FACE_RECOGNITION",
-          },
-          create: {
+      // 1. Pre-policy idempotency lookup (replays even if IP, day, policy, feature flag, or period lock changed)
+      const preExistingRequest = await prisma.attendancePunchRequest.findUnique({
+        where: {
+          employeeId_idempotencyKey: {
             employeeId,
-            periodId: period.id,
-            workDate,
-            checkInTime: now,
-            status: initialStatus,
-            deviceSource: params.deviceSource || "BIOMETRIC_FACE_RECOGNITION",
-            rawWorkingHours: new Prisma.Decimal(0),
+            idempotencyKey: input.idempotencyKey,
           },
-        });
-
-        await this.recalculateMonthlySummary(employeeId, period.id, month, year, tx);
-
-        return {
-          ...record,
-          status: record.status,
-          workDate: workDateStr,
-          checkInTime: record.checkInTime?.toISOString(),
-          rawWorkingHours: Number(record.rawWorkingHours),
-        };
+        },
       });
-    } catch (err: any) {
-      if (err instanceof AppError) throw err;
-      if (isDbConnectionError(err)) {
-        throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể kết nối cơ sở dữ liệu.");
-      }
-      throw err;
-    }
-  }
 
-  /**
-   * Chấm công hết ca bằng nhận diện khuôn mặt (Face Recognition Check-out)
-   */
-  public static async faceCheckOut(
-    employeeId: string,
-    params: {
-      snapshot?: string;
-      deviceSource?: string;
-      timestamp?: Date;
-    } = {}
-  ): Promise<any> {
-    if (!employeeId) {
-      throw new AppError(403, "FORBIDDEN", "Tài khoản chưa được liên kết hồ sơ nhân sự để điểm danh.");
-    }
-
-    const now = params.timestamp ? new Date(params.timestamp) : new Date();
-    const { year, month, dateStr: workDateStr, workDateUtc: workDate } = this.getVnDateParts(now);
-
-    try {
-      return await prisma.$transaction(async (tx) => {
-        const period = await this.getOrCreatePeriod(month, year, tx);
-        if (period.isLocked) {
-          throw new AppError(409, "PERIOD_LOCKED", `Kỳ công tháng ${month}/${year} đã khóa.`);
-        }
-
-        const existing = await tx.attendanceRecord.findUnique({
-          where: {
-            employeeId_workDate: {
-              employeeId,
-              workDate,
-            },
-          },
-        });
-
-        if (!existing || !existing.checkInTime) {
-          throw new AppError(
-            422,
-            "NO_CHECKIN_RECORD",
-            "Chưa có bản ghi check-in cho ngày làm việc hôm nay, không thể thực hiện check-out."
-          );
-        }
-
-        if (["ON_LEAVE", "HOLIDAY", "BUSINESS_TRIP"].includes(existing.status)) {
-          return {
-            ...existing,
-            workDate: existing.workDate.toISOString().split("T")[0],
-            checkInTime: existing.checkInTime?.toISOString() ?? null,
-            checkOutTime: existing.checkOutTime?.toISOString() ?? null,
-            rawWorkingHours: Number(existing.rawWorkingHours),
-          };
-        }
-
-        const classified = this.classifyAttendanceStatus(existing.checkInTime, now);
-
-        const record = await tx.attendanceRecord.update({
-          where: {
-            employeeId_workDate: {
-              employeeId,
-              workDate,
-            },
-          },
-          data: {
-            periodId: period.id,
-            checkOutTime: now,
-            rawWorkingHours: new Prisma.Decimal(classified.hours),
-            status: classified.status,
-            deviceSource: params.deviceSource || "BIOMETRIC_FACE_RECOGNITION",
-          },
-        });
-
-        await this.recalculateMonthlySummary(employeeId, period.id, month, year, tx);
-
-        return {
-          ...record,
-          status: classified.status,
-          workDate: workDateStr,
-          checkInTime: record.checkInTime?.toISOString(),
-          checkOutTime: record.checkOutTime?.toISOString(),
-          rawWorkingHours: Number(record.rawWorkingHours),
-        };
-      });
-    } catch (err: any) {
-      if (err instanceof AppError) throw err;
-      if (isDbConnectionError(err)) {
-        throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể kết nối cơ sở dữ liệu.");
-      }
-      throw err;
-    }
-  }
-
-  /**
-   * Reset bản ghi chấm công trong ngày của nhân sự và đồng bộ lại bảng công tháng
-   */
-  public static async resetTodayAttendance(
-    employeeId: string
-  ): Promise<{ reset: boolean; employeeId: string }> {
-    try {
-      return await prisma.$transaction(async (tx) => {
-        const { year, month, workDateUtc } = this.getVnDateParts(new Date());
-        const period = await this.getOrCreatePeriod(month, year, tx);
-        if (period.isLocked) {
+      if (preExistingRequest) {
+        if (preExistingRequest.canonicalPayloadHash !== canonicalPayloadHash) {
           throw new AppError(
             409,
-            "PERIOD_LOCKED",
-            `Kỳ công tháng ${month}/${year} đã khóa, không thể reset bản ghi chấm công.`
+            "IDEMPOTENCY_CONFLICT",
+            "Khóa chống trùng (idempotencyKey) đã được sử dụng với dữ liệu chấm công khác."
           );
         }
+        const saved = preExistingRequest.responseJson as unknown as AttendancePunchResponseDto;
+        return {
+          ...saved,
+          receiptId: preExistingRequest.id,
+          replayed: true,
+        };
+      }
 
-        await tx.attendanceRecord.deleteMany({
-          where: { employeeId, workDate: workDateUtc },
-        });
+      // 2. Feature flag check (never affects retired legacy endpoints)
+      if (!isAttendancePunchEnabled()) {
+        throw new AppError(
+          503,
+          "ATTENDANCE_POLICY_UNAVAILABLE",
+          "Chức năng chấm công tự động đang tạm ngưng. Vui lòng sử dụng đơn giải trình công."
+        );
+      }
 
-        await this.recalculateMonthlySummary(employeeId, period.id, month, year, tx);
+      // 3. Authoritative client IP extraction from trusted proxy chain
+      const ipResult = extractTrustedClientIp(reqIp);
+      if (!ipResult.ok) {
+        throw new AppError(
+          ipResult.errorCode === "ATTENDANCE_POLICY_UNAVAILABLE" ? 503 : 403,
+          ipResult.errorCode,
+          ipResult.message
+        );
+      }
 
-        return { reset: true, employeeId };
+      // 4. Pre-transaction policy evaluation (strictly server clock)
+      const serverNow = serverNowOverride ?? new Date();
+      const activeSites = await AttendancePolicyService.getActivePolicySitesForEvaluation(
+        prisma,
+        serverNow
+      );
+      const initialEval = evaluatePunchAgainstSites({
+        clientIp: ipResult.ip,
+        location: input.location,
+        sites: activeSites,
+        serverNow,
       });
+
+      if (!initialEval.allowed) {
+        throw new AppError(initialEval.httpStatus, initialEval.errorCode, initialEval.message);
+      }
+
+      const { year, month, dateStr: workDateStr, workDateUtc: workDate } =
+        this.getVnDateParts(serverNow);
+
+      // 5. Atomic transaction with canonical locking & bounded concurrency retry
+      return await withConcurrencyRetry(
+        () =>
+          prisma.$transaction(async (tx) => {
+            // Level 1 lock: Period FOR SHARE
+            const period = await this.getOrCreatePeriod(month, year, tx, "SHARE");
+            // Level 2 lock: Employee-Day advisory lock (protects fresh-day first record creation)
+            await this.acquireEmployeeDayLock(employeeId, workDateStr, tx);
+
+            // Re-check idempotency INSIDE lock BEFORE period lock check
+            const txExistingRequest = await tx.attendancePunchRequest.findUnique({
+              where: {
+                employeeId_idempotencyKey: {
+                  employeeId,
+                  idempotencyKey: input.idempotencyKey,
+                },
+              },
+            });
+            if (txExistingRequest) {
+              if (txExistingRequest.canonicalPayloadHash !== canonicalPayloadHash) {
+                throw new AppError(
+                  409,
+                  "IDEMPOTENCY_CONFLICT",
+                  "Khóa chống trùng (idempotencyKey) đã được sử dụng với dữ liệu chấm công khác."
+                );
+              }
+              const saved = txExistingRequest.responseJson as unknown as AttendancePunchResponseDto;
+              return {
+                ...saved,
+                receiptId: txExistingRequest.id,
+                replayed: true,
+              };
+            }
+
+            // Re-check period lock INSIDE lock
+            if (period.isLocked) {
+              throw new AppError(
+                409,
+                "PERIOD_LOCKED",
+                `Kỳ công tháng ${month}/${year} đã khóa, không thể chấm công mới.`
+              );
+            }
+
+            // Re-check active policy version INSIDE transaction
+            const txActiveSites = await AttendancePolicyService.getActivePolicySitesForEvaluation(
+              tx,
+              serverNow
+            );
+            const stillActiveSameVersion = txActiveSites.some(
+              (s) =>
+                s.siteId === initialEval.siteId &&
+                s.policyVersionId === initialEval.policyVersionId
+            );
+            const effectiveEval = stillActiveSameVersion
+              ? initialEval
+              : evaluatePunchAgainstSites({
+                  clientIp: ipResult.ip,
+                  location: input.location,
+                  sites: txActiveSites,
+                  serverNow,
+                });
+
+            if (!effectiveEval.allowed) {
+              throw new AppError(
+                effectiveEval.httpStatus,
+                effectiveEval.errorCode,
+                effectiveEval.message
+              );
+            }
+
+            const existing = await tx.attendanceRecord.findUnique({
+              where: {
+                employeeId_workDate: {
+                  employeeId,
+                  workDate,
+                },
+              },
+              include: {
+                punchEvents: {
+                  include: {
+                    site: { select: { id: true, name: true } },
+                    policyVersion: { select: { version: true } },
+                  },
+                },
+              },
+            });
+
+            // Kiểm tra nghỉ phép / công tác đã duyệt cho ngày công này (tránh ghi PRESENT/LATE đè lên ngày phép/công tác gây cộng trùng ngày công)
+            const [approvedLeave, approvedTrip] = await Promise.all([
+              tx.leaveRequest.findFirst({
+                where: {
+                  employeeId,
+                  status: "APPROVED",
+                  startDate: { lte: workDate },
+                  endDate: { gte: workDate },
+                },
+                select: { id: true, leaveType: true },
+              }),
+              tx.businessTripRequest.findFirst({
+                where: {
+                  employeeId,
+                  status: "APPROVED",
+                  startDate: { lte: workDate },
+                  endDate: { gte: workDate },
+                },
+                select: { id: true },
+              }),
+            ]);
+
+            const hasExistingProtectedStatus =
+              existing !== null &&
+              ["ON_LEAVE", "HOLIDAY", "BUSINESS_TRIP"].includes(existing.status);
+
+            if (!hasExistingProtectedStatus) {
+              if (approvedLeave) {
+                throw new AppError(
+                  409,
+                  "RESOURCE_CONFLICT",
+                  "Bạn đang có đơn nghỉ phép đã được phê duyệt trong ngày hôm nay nên không thể chấm công mới."
+                );
+              }
+              if (approvedTrip) {
+                throw new AppError(
+                  409,
+                  "RESOURCE_CONFLICT",
+                  "Bạn đang có lịch công tác đã được phê duyệt trong ngày hôm nay nên không thể chấm công mới."
+                );
+              }
+            }
+
+            const receiptId = randomUUID();
+
+            // --- ACTION: IN ---
+            if (input.action === "IN") {
+              const isProtectedStatus =
+                existing !== null &&
+                ["ON_LEAVE", "HOLIDAY", "BUSINESS_TRIP"].includes(existing.status);
+
+              if (existing && (isProtectedStatus || existing.checkInTime)) {
+                const existingInEvent = existing.punchEvents.find((e) => e.action === "IN") ?? null;
+                const source = existing.deviceSource || "LEGACY";
+                const responsePayload: AttendancePunchResponseDto = {
+                  receiptId,
+                  eventId: existingInEvent?.id ?? null,
+                  recordId: existing.id,
+                  action: "IN",
+                  occurredAt: (existing.checkInTime ?? existing.createdAt).toISOString(),
+                  workDate: workDateStr,
+                  siteId: existingInEvent?.siteId ?? null,
+                  siteName: existingInEvent?.site?.name ?? null,
+                  policyVersion: existingInEvent?.policyVersion?.version ?? null,
+                  checkInTime: existing.checkInTime ? existing.checkInTime.toISOString() : null,
+                  checkOutTime: existing.checkOutTime ? existing.checkOutTime.toISOString() : null,
+                  status: existing.status as any,
+                  outcome: "ALREADY_RECORDED",
+                  source,
+                  replayed: false,
+                };
+
+                await tx.attendancePunchRequest.create({
+                  data: {
+                    id: receiptId,
+                    employeeId,
+                    idempotencyKey: input.idempotencyKey,
+                    action: "IN",
+                    canonicalPayloadHash,
+                    eventId: existingInEvent?.id ?? null,
+                    attendanceRecordId: existing.id,
+                    outcome: "ALREADY_RECORDED",
+                    source,
+                    responseJson: responsePayload as unknown as Prisma.InputJsonValue,
+                  },
+                });
+
+                return responsePayload;
+              }
+
+              const initialStatus = this.isLateTime(serverNow)
+                ? ("LATE" as AttendanceStatus)
+                : ("PRESENT" as AttendanceStatus);
+
+              const record = existing
+                ? await tx.attendanceRecord.update({
+                    where: { id: existing.id },
+                    data: {
+                      periodId: period.id,
+                      checkInTime: serverNow,
+                      status: initialStatus,
+                      deviceSource: "WEB_IP_GEO",
+                    },
+                  })
+                : await tx.attendanceRecord.create({
+                    data: {
+                      employeeId,
+                      periodId: period.id,
+                      workDate,
+                      checkInTime: serverNow,
+                      status: initialStatus,
+                      deviceSource: "WEB_IP_GEO",
+                      rawWorkingHours: new Prisma.Decimal(0),
+                    },
+                  });
+
+              const punchEvent = await tx.attendancePunchEvent.create({
+                data: {
+                  employeeId,
+                  attendanceRecordId: record.id,
+                  workDate,
+                  action: "IN",
+                  occurredAt: serverNow,
+                  siteId: effectiveEval.siteId,
+                  policyVersionId: effectiveEval.policyVersionId,
+                },
+              });
+
+              await tx.attendancePunchEvidence.create({
+                data: {
+                  eventId: punchEvent.id,
+                  normalizedClientIp: effectiveEval.normalizedClientIp,
+                  latitude: input.location.latitude,
+                  longitude: input.location.longitude,
+                  accuracyMeters: input.location.accuracyMeters,
+                  sampledAtClient: effectiveEval.sampledAt,
+                  distanceMeters: effectiveEval.distanceMeters,
+                },
+              });
+
+              await this.recalculateMonthlySummary(employeeId, period.id, month, year, tx);
+
+              const responsePayload: AttendancePunchResponseDto = {
+                receiptId,
+                eventId: punchEvent.id,
+                recordId: record.id,
+                action: "IN",
+                occurredAt: serverNow.toISOString(),
+                workDate: workDateStr,
+                siteId: effectiveEval.siteId,
+                siteName: effectiveEval.siteName,
+                policyVersion: effectiveEval.policyVersion,
+                checkInTime: record.checkInTime ? record.checkInTime.toISOString() : serverNow.toISOString(),
+                checkOutTime: record.checkOutTime ? record.checkOutTime.toISOString() : null,
+                status: record.status as any,
+                outcome: "RECORDED",
+                source: "WEB_IP_GEO",
+                replayed: false,
+              };
+
+              await tx.attendancePunchRequest.create({
+                data: {
+                  id: receiptId,
+                  employeeId,
+                  idempotencyKey: input.idempotencyKey,
+                  action: "IN",
+                  canonicalPayloadHash,
+                  eventId: punchEvent.id,
+                  attendanceRecordId: record.id,
+                  outcome: "RECORDED",
+                  source: "WEB_IP_GEO",
+                  responseJson: responsePayload as unknown as Prisma.InputJsonValue,
+                },
+              });
+
+              return responsePayload;
+            }
+
+            // --- ACTION: OUT ---
+            if (!existing || !existing.checkInTime) {
+              throw new AppError(
+                409,
+                "NO_CHECKIN_RECORD",
+                "Bạn chưa chấm Vào ca hôm nay nên chưa thể thực hiện chấm Tan ca."
+              );
+            }
+
+            const isProtectedStatus = ["ON_LEAVE", "HOLIDAY", "BUSINESS_TRIP"].includes(
+              existing.status
+            );
+            if (isProtectedStatus || existing.checkOutTime) {
+              const existingOutEvent = existing.punchEvents.find((e) => e.action === "OUT") ?? null;
+              const source = existing.deviceSource || "LEGACY";
+              const responsePayload: AttendancePunchResponseDto = {
+                receiptId,
+                eventId: existingOutEvent?.id ?? null,
+                recordId: existing.id,
+                action: "OUT",
+                occurredAt: (existing.checkOutTime ?? existing.checkInTime).toISOString(),
+                workDate: workDateStr,
+                siteId: existingOutEvent?.siteId ?? null,
+                siteName: existingOutEvent?.site?.name ?? null,
+                policyVersion: existingOutEvent?.policyVersion?.version ?? null,
+                checkInTime: existing.checkInTime.toISOString(),
+                checkOutTime: existing.checkOutTime ? existing.checkOutTime.toISOString() : null,
+                status: existing.status as any,
+                outcome: "ALREADY_RECORDED",
+                source,
+                replayed: false,
+              };
+
+              await tx.attendancePunchRequest.create({
+                data: {
+                  id: receiptId,
+                  employeeId,
+                  idempotencyKey: input.idempotencyKey,
+                  action: "OUT",
+                  canonicalPayloadHash,
+                  eventId: existingOutEvent?.id ?? null,
+                  attendanceRecordId: existing.id,
+                  outcome: "ALREADY_RECORDED",
+                  source,
+                  responseJson: responsePayload as unknown as Prisma.InputJsonValue,
+                },
+              });
+
+              return responsePayload;
+            }
+
+            const classified = this.classifyAttendanceStatus(existing.checkInTime, serverNow);
+            const record = await tx.attendanceRecord.update({
+              where: { id: existing.id },
+              data: {
+                periodId: period.id,
+                checkOutTime: serverNow,
+                rawWorkingHours: new Prisma.Decimal(classified.hours),
+                status: classified.status,
+                deviceSource: existing.deviceSource || "WEB_IP_GEO",
+              },
+            });
+
+            const punchEvent = await tx.attendancePunchEvent.create({
+              data: {
+                employeeId,
+                attendanceRecordId: record.id,
+                workDate,
+                action: "OUT",
+                occurredAt: serverNow,
+                siteId: effectiveEval.siteId,
+                policyVersionId: effectiveEval.policyVersionId,
+              },
+            });
+
+            await tx.attendancePunchEvidence.create({
+              data: {
+                eventId: punchEvent.id,
+                normalizedClientIp: effectiveEval.normalizedClientIp,
+                latitude: input.location.latitude,
+                longitude: input.location.longitude,
+                accuracyMeters: input.location.accuracyMeters,
+                sampledAtClient: effectiveEval.sampledAt,
+                distanceMeters: effectiveEval.distanceMeters,
+              },
+            });
+
+            await this.recalculateMonthlySummary(employeeId, period.id, month, year, tx);
+
+            const responsePayload: AttendancePunchResponseDto = {
+              receiptId,
+              eventId: punchEvent.id,
+              recordId: record.id,
+              action: "OUT",
+              occurredAt: serverNow.toISOString(),
+              workDate: workDateStr,
+              siteId: effectiveEval.siteId,
+              siteName: effectiveEval.siteName,
+              policyVersion: effectiveEval.policyVersion,
+              checkInTime: record.checkInTime ? record.checkInTime.toISOString() : null,
+              checkOutTime: record.checkOutTime
+                ? record.checkOutTime.toISOString()
+                : serverNow.toISOString(),
+              status: classified.status as any,
+              outcome: "RECORDED",
+              source: "WEB_IP_GEO",
+              replayed: false,
+            };
+
+            await tx.attendancePunchRequest.create({
+              data: {
+                id: receiptId,
+                employeeId,
+                idempotencyKey: input.idempotencyKey,
+                action: "OUT",
+                canonicalPayloadHash,
+                eventId: punchEvent.id,
+                attendanceRecordId: record.id,
+                outcome: "RECORDED",
+                source: "WEB_IP_GEO",
+                responseJson: responsePayload as unknown as Prisma.InputJsonValue,
+              },
+            });
+
+            return responsePayload;
+          }),
+        { maxAttempts: 3, retryOnUniqueConflict: true }
+      );
     } catch (err: any) {
       if (err instanceof AppError) throw err;
       if (isDbConnectionError(err)) {
@@ -1394,5 +2144,194 @@ export class AttendanceService {
       }
       throw err;
     }
+  }
+
+  /**
+   * GET /attendance/records/:recordId/evidence — Đối soát bằng chứng IP/GPS có kiểm tra phạm vi đơn vị/ALL và ghi AuditEvent.
+   * Không bao giờ đưa tọa độ thô vào AuditEvent diffData hay application logs.
+   */
+  public static async getRecordEvidence(
+    recordId: string,
+    currentUser: AuthUser,
+    auditMeta?: AttendanceAuditMeta
+  ): Promise<AttendanceRecordEvidenceDto> {
+    try {
+      const record = await prisma.attendanceRecord.findUnique({
+        where: { id: recordId },
+        include: {
+          employee: {
+            select: {
+              id: true,
+              employeeCode: true,
+              fullName: true,
+              assignments: {
+                where: { status: "ACTIVE" },
+                select: { unitId: true, assignmentType: true },
+              },
+            },
+          },
+          punchEvents: {
+            include: {
+              site: { select: { id: true, code: true, name: true } },
+              policyVersion: { select: { id: true, version: true } },
+              evidence: true,
+            },
+            orderBy: { occurredAt: "asc" },
+          },
+        },
+      });
+
+      if (!record) {
+        throw new AppError(404, "RECORD_NOT_FOUND", "Không tìm thấy bản ghi chấm công yêu cầu.");
+      }
+
+      const isGlobalScope = currentUser.roles.some((r) =>
+        ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
+      );
+
+      if (!isGlobalScope) {
+        if (!currentUser.unitsManaged || currentUser.unitsManaged.length === 0) {
+          throw new AppError(
+            403,
+            "FORBIDDEN",
+            "Bạn không có phạm vi quản lý đơn vị để xem bằng chứng chấm công."
+          );
+        }
+
+        const allowedUnitIds = new Set<string>();
+        for (const managedId of currentUser.unitsManaged) {
+          allowedUnitIds.add(managedId);
+          const descendants = await UnitService.getDescendantUnitIds(managedId);
+          descendants.forEach((d) => allowedUnitIds.add(d));
+        }
+
+        const empUnitIds = record.employee.assignments.map((a) => a.unitId);
+        const inScope = empUnitIds.some((uid) => allowedUnitIds.has(uid));
+        if (!inScope) {
+          throw new AppError(
+            403,
+            "FORBIDDEN",
+            "Bạn chỉ được phép xem bằng chứng chấm công của nhân sự thuộc đơn vị mình quản lý."
+          );
+        }
+      }
+
+      const workDateStr = record.workDate.toISOString().split("T")[0]!;
+      const activeEvidenceCount = record.punchEvents.filter(
+        (ev) => ev.evidence && !ev.evidence.purgedAt
+      ).length;
+
+      // Ghi AuditEvent truy cập bằng chứng (tuyệt đối KHÔNG lưu tọa độ thô vào diffData)
+      await prisma.auditEvent.create({
+        data: {
+          userId: currentUser.id,
+          action: "ATTENDANCE_EVIDENCE_VIEWED",
+          entityName: "AttendanceRecord",
+          entityId: record.id,
+          ipAddress: auditMeta?.ipAddress ?? null,
+          userAgent: auditMeta?.userAgent ?? null,
+          diffData: {
+            employeeId: record.employeeId,
+            workDate: workDateStr,
+            eventCount: record.punchEvents.length,
+            activeEvidenceCount,
+          },
+        },
+      });
+
+      return {
+        recordId: record.id,
+        employeeId: record.employeeId,
+        employeeCode: record.employee.employeeCode,
+        fullName: record.employee.fullName,
+        workDate: workDateStr,
+        status: record.status as any,
+        checkInTime: record.checkInTime ? record.checkInTime.toISOString() : null,
+        checkOutTime: record.checkOutTime ? record.checkOutTime.toISOString() : null,
+        deviceSource: record.deviceSource,
+        isLegacySource: Boolean(
+          (record.checkInTime || record.checkOutTime) && record.punchEvents.length === 0
+        ),
+        events: record.punchEvents.map((ev) => {
+          const hasValidEvidence = Boolean(ev.evidence && !ev.evidence.purgedAt);
+          return {
+            eventId: ev.id,
+            action: ev.action as any,
+            occurredAt: ev.occurredAt.toISOString(),
+            siteId: ev.site.id,
+            siteCode: ev.site.code,
+            siteName: ev.site.name,
+            policyVersionId: ev.policyVersion.id,
+            policyVersion: ev.policyVersion.version,
+            evidencePurged: !hasValidEvidence,
+            evidence:
+              hasValidEvidence && ev.evidence
+                ? {
+                    normalizedClientIp: ev.evidence.normalizedClientIp,
+                    latitude: ev.evidence.latitude,
+                    longitude: ev.evidence.longitude,
+                    accuracyMeters: ev.evidence.accuracyMeters,
+                    sampledAtClient: ev.evidence.sampledAtClient.toISOString(),
+                    distanceMeters: ev.evidence.distanceMeters,
+                    capturedAt: ev.evidence.createdAt.toISOString(),
+                  }
+                : null,
+          };
+        }),
+      };
+    } catch (err: any) {
+      if (err instanceof AppError) throw err;
+      if (isDbConnectionError(err)) {
+        throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể kết nối cơ sở dữ liệu.");
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Đã ngừng hoạt động: chấm công khuôn mặt/kiosk trực tiếp bị thu hồi vĩnh viễn (410 ENDPOINT_RETIRED).
+   */
+  public static async faceCheckIn(
+    _employeeId: string,
+    _params: {
+      snapshot?: string;
+      deviceSource?: string;
+      timestamp?: Date;
+    } = {}
+  ): Promise<never> {
+    throw new AppError(
+      410,
+      "ENDPOINT_RETIRED",
+      "Chức năng chấm công khuôn mặt/kiosk đã ngừng hoạt động. Vui lòng sử dụng chấm công cá nhân qua IP trường và vị trí (POST /api/v1/attendance/punch)."
+    );
+  }
+
+  /**
+   * Đã ngừng hoạt động: chấm công khuôn mặt/kiosk trực tiếp bị thu hồi vĩnh viễn (410 ENDPOINT_RETIRED).
+   */
+  public static async faceCheckOut(
+    _employeeId: string,
+    _params: {
+      snapshot?: string;
+      deviceSource?: string;
+      timestamp?: Date;
+    } = {}
+  ): Promise<never> {
+    throw new AppError(
+      410,
+      "ENDPOINT_RETIRED",
+      "Chức năng chấm công khuôn mặt/kiosk đã ngừng hoạt động. Vui lòng sử dụng chấm công cá nhân qua IP trường và vị trí (POST /api/v1/attendance/punch)."
+    );
+  }
+
+  /**
+   * Đã ngừng hoạt động: reset chấm công trực tiếp bị thu hồi; mọi điều chỉnh sau chấm sử dụng quy trình giải trình có duyệt và audit.
+   */
+  public static async resetTodayAttendance(_employeeId: string): Promise<never> {
+    throw new AppError(
+      410,
+      "ENDPOINT_RETIRED",
+      "Chức năng reset bản ghi chấm công trực tiếp đã ngừng hoạt động. Vui lòng sử dụng quy trình đơn giải trình/điều chỉnh công có phê duyệt."
+    );
   }
 }

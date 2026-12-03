@@ -11,7 +11,6 @@ import {
   RefreshCw,
   Scan,
   ShieldCheck,
-  Sparkles,
   User,
   X,
   AlertCircle,
@@ -443,8 +442,8 @@ export function FaceCheckInModal({
           type: 'success',
           title:
             type === 'checkin'
-              ? '✅ Điểm Danh Vào Ca (Check-in) Thành Công!'
-              : '✅ Xác Nhận Hết Ca (Check-out) Thành Công!',
+              ? 'Điểm Danh Vào Ca (Check-in) Thành Công!'
+              : 'Xác Nhận Hết Ca (Check-out) Thành Công!',
           details: `Hệ thống Face ID đã ghi nhận dữ liệu công của ${
             user?.fullName || 'CBGV'
           } vào kỳ công tháng.`,
@@ -544,7 +543,7 @@ export function FaceCheckInModal({
             </div>
           </div>
           <button
-            onClick={onClose}
+            type="button" aria-label="Đóng hộp thoại điểm danh khuôn mặt" onClick={onClose}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white transition cursor-pointer"
           >
             <X size={20} />
@@ -572,32 +571,42 @@ export function FaceCheckInModal({
           <div className="absolute top-4 left-1/2 -translate-x-1/2 rounded-full bg-slate-900/85 backdrop-blur border border-slate-700/80 px-4 py-1.5 text-xs font-medium flex items-center gap-2.5 shadow-xl">
             {scanProgress >= 100 ? (
               <span className="text-emerald-400 font-bold flex items-center gap-1.5">
-                <CheckCircle2 size={14} className="text-emerald-400 animate-bounce" />
+                <CheckCircle2 size={14} className="text-emerald-400" />
                 Đã nhận diện thành công! Đang lưu điểm danh...
               </span>
             ) : scanProgress > 0 ? (
               <span className="text-emerald-400 font-medium flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
+                <span className="h-2 w-2 rounded-full bg-emerald-400" />
                 Đang tự động nhận diện: {scanProgress}% (Vui lòng giữ nguyên)
               </span>
             ) : (
               <span className="text-sky-300 font-medium flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-sky-400 animate-pulse" />
+                <span className="h-2 w-2 rounded-full bg-sky-400" />
                 Đưa khuôn mặt vào giữa khung tròn để tự động nhận diện
               </span>
             )}
           </div>
 
           {/* Terminal Mode Badge */}
-          <div className="absolute bottom-3 left-4 rounded-md bg-slate-950/80 px-2 py-1 text-[10px] font-mono text-slate-400 border border-slate-800">
-            {stream ? '📷 WEBCAM TRỰC TIẾP' : '🤖 MÁY QUÉT SINH TRẮC HỌC AI'}
+          <div className="absolute bottom-3 left-4 rounded-md bg-slate-950/80 px-2 py-1 text-[10px] font-mono text-slate-400 border border-slate-800 flex items-center gap-1.5">
+            {stream ? (
+              <>
+                <Camera size={12} />
+                <span>WEBCAM TRỰC TIẾP</span>
+              </>
+            ) : (
+              <>
+                <ShieldCheck size={12} />
+                <span>MÁY QUÉT SINH TRẮC HỌC</span>
+              </>
+            )}
           </div>
 
           {/* Progress bar line at top */}
           {scanProgress > 0 && scanProgress < 100 && (
             <div className="absolute top-0 left-0 right-0 h-1.5 bg-slate-800">
               <div
-                className="h-full bg-emerald-400 transition-all duration-75 shadow-lg shadow-emerald-500/50"
+                className="h-full bg-emerald-400 transition-[width] duration-75"
                 style={{ width: `${scanProgress}%` }}
               />
             </div>
@@ -662,7 +671,7 @@ export function FaceCheckInModal({
                   </button>
                 )}
                 <button
-                  onClick={onClose}
+                  type="button" onClick={onClose}
                   className="rounded-xl bg-brand-500 hover:bg-brand-600 px-6 py-2.5 text-xs font-bold text-white transition shadow-lg cursor-pointer"
                 >
                   {resultMessage.type === 'error' ? 'Đóng' : 'Hoàn tất & Đóng'}
@@ -675,7 +684,7 @@ export function FaceCheckInModal({
         {/* Action Footer: Single Explicit Action Based On Shift State */}
         <div className="border-t border-slate-800 bg-slate-950 p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2 text-xs text-slate-400">
-            <Zap size={15} className="text-amber-400 shrink-0 animate-pulse" />
+            <Zap size={15} className="text-amber-400 shrink-0" />
             <span>
               {activeAction === 'checkin' ? (
                 <span>

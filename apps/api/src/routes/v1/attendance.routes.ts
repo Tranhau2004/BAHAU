@@ -5,25 +5,87 @@ import {
   createAdjustmentRequest,
   importAttendanceData,
   lockPeriod,
-  faceCheckIn,
-  faceCheckOut,
-  FaceAttendanceSchema,
-  requireKioskAccess,
-  getKioskStatus,
-  kioskPunch,
-  kioskEnrollFace,
+  getPunchStatus,
+  punchAttendance,
+  listAttendanceSites,
+  createAttendanceSite,
+  updateAttendanceSitePolicy,
+  getAttendanceRecordEvidence,
+  retireLegacyAttendanceEndpoint,
 } from "../../controllers/attendance.controller.js";
-import { validateBody, validateQuery } from "../../middlewares/validate.middleware.js";
+import {
+  validateBody,
+  validateQuery,
+  validateParams,
+} from "../../middlewares/validate.middleware.js";
 import { requireAuth, requirePermission } from "../../middlewares/auth.middleware.js";
+import { attendancePunchRateLimiter } from "../../middlewares/rate-limit.middleware.js";
 import { asyncHandler } from "../../middlewares/async.middleware.js";
 import {
   AttendanceQuerySchema,
   CreateAttendanceAdjustmentSchema,
   ImportAttendanceBatchSchema,
   LockPeriodSchema,
+  AttendancePunchRequestSchema,
+  CreateAttendanceSiteSchema,
+  UpdateAttendanceSitePolicySchema,
+  AttendanceSiteIdParamSchema,
+  AttendanceRecordIdParamSchema,
 } from "@bahau/contracts";
 
 const router = Router();
+
+// Lấy trạng thái chấm công cá nhân hôm nay (chỉ đọc, không tạo period/record)
+router.get(
+  "/attendance/punch-status",
+  requireAuth,
+  requirePermission("attendance:view_own", "attendance:punch_own"),
+  asyncHandler(getPunchStatus)
+);
+
+// Chấm công cá nhân bằng IP công cộng trường + vị trí GPS
+router.post(
+  "/attendance/punch",
+  requireAuth,
+  requirePermission("attendance:punch_own"),
+  attendancePunchRateLimiter,
+  validateBody(AttendancePunchRequestSchema),
+  asyncHandler(punchAttendance)
+);
+
+// Quản trị danh mục cơ sở & phiên bản chính sách IP/GPS (HR/Admin)
+router.get(
+  "/attendance/sites",
+  requireAuth,
+  requirePermission("attendance:manage_policy"),
+  asyncHandler(listAttendanceSites)
+);
+
+router.post(
+  "/attendance/sites",
+  requireAuth,
+  requirePermission("attendance:manage_policy"),
+  validateBody(CreateAttendanceSiteSchema),
+  asyncHandler(createAttendanceSite)
+);
+
+router.put(
+  "/attendance/sites/:siteId/policy",
+  requireAuth,
+  requirePermission("attendance:manage_policy"),
+  validateParams(AttendanceSiteIdParamSchema),
+  validateBody(UpdateAttendanceSitePolicySchema),
+  asyncHandler(updateAttendanceSitePolicy)
+);
+
+// Xem bằng chứng IP/GPS chi tiết của một bản ghi chấm công (kiểm tra phạm vi đơn vị/ALL + ghi AuditEvent)
+router.get(
+  "/attendance/records/:recordId/evidence",
+  requireAuth,
+  requirePermission("attendance:view_evidence"),
+  validateParams(AttendanceRecordIdParamSchema),
+  asyncHandler(getAttendanceRecordEvidence)
+);
 
 // Lấy dữ liệu chấm công cá nhân theo tháng (Lớp 1, 2, 3)
 router.get(
@@ -42,7 +104,7 @@ router.get(
   asyncHandler(getMyAttendance)
 );
 
-// Lấy bảng công tổng hợp cấp đơn vị (Dành cho Quản lý & Phòng TCHC)
+// Lấy bảng công tổng hợp cấp đơn vị + bản ghi ngày để đối soát nguồn/cơ sở (Dành cho Quản lý & Phòng TCHC)
 router.get(
   "/attendance/unit",
   requireAuth,
@@ -60,7 +122,7 @@ router.post(
   asyncHandler(createAdjustmentRequest)
 );
 
-// Nạp dữ liệu quẹt thẻ thô từ máy điểm danh vân tay/khuôn mặt (Lớp 1)
+// Nạp dữ liệu quẹt thẻ thô từ máy điểm danh vân tay/khuôn mặt (Lớp 1 - thao tác đặc quyền có audit)
 router.post(
   "/attendance/import",
   requireAuth,
@@ -69,7 +131,7 @@ router.post(
   asyncHandler(importAttendanceData)
 );
 
-// Chốt & Khóa kỳ công tháng sang trạng thái bất biến (Lớp 3)
+// Chốt & Khóa kỳ công tháng sang trạng thái bất biến (Lớp 3 - thao tác đặc quyền có audit)
 router.post(
   "/attendance/lock-period",
   requireAuth,
@@ -78,27 +140,15 @@ router.post(
   asyncHandler(lockPeriod)
 );
 
-// Điểm danh vào ca bằng nhận diện khuôn mặt (Face Check-in)
-router.post(
-  "/attendance/face-checkin",
-  requireAuth,
-  requirePermission("attendance:view_own"),
-  validateBody(FaceAttendanceSchema),
-  asyncHandler(faceCheckIn)
-);
-
-// Điểm danh hết ca bằng nhận diện khuôn mặt (Face Check-out)
-router.post(
-  "/attendance/face-checkout",
-  requireAuth,
-  requirePermission("attendance:view_own"),
-  validateBody(FaceAttendanceSchema),
-  asyncHandler(faceCheckOut)
-);
-
-// Trạm Máy Chấm Công Kiosk Độc Lập (Face ID & Fingerprint)
-router.get("/attendance/kiosk-status", requireKioskAccess, asyncHandler(getKioskStatus));
-router.post("/attendance/kiosk-punch", requireKioskAccess, asyncHandler(kioskPunch));
-router.post("/attendance/kiosk-enroll", requireKioskAccess, asyncHandler(kioskEnrollFace));
+// =============================================================================
+// RETIRED LEGACY ENDPOINTS — luôn trả 410 ENDPOINT_RETIRED bất kể auth/API key/NODE_ENV/feature flag
+// =============================================================================
+router.all("/attendance/face-checkin", retireLegacyAttendanceEndpoint);
+router.all("/attendance/face-checkout", retireLegacyAttendanceEndpoint);
+router.all("/attendance/kiosk-status", retireLegacyAttendanceEndpoint);
+router.all("/attendance/kiosk-punch", retireLegacyAttendanceEndpoint);
+router.all("/attendance/kiosk-enroll", retireLegacyAttendanceEndpoint);
+router.all("/attendance/kiosk-reset", retireLegacyAttendanceEndpoint);
+router.all("/attendance/kiosk-descriptors", retireLegacyAttendanceEndpoint);
 
 export default router;

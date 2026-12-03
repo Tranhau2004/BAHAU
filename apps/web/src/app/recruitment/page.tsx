@@ -18,7 +18,7 @@ import {
   Plus,
   Scale,
   Search,
-  Sparkles,
+
   UserCheck,
   UserPlus,
   Users,
@@ -639,7 +639,7 @@ export default function RecruitmentPortalPage() {
                   </p>
                 </div>
                 <button
-                  onClick={() => setShowApplyModal(false)}
+                  type="button" aria-label="Đóng hộp thoại ứng tuyển" onClick={() => setShowApplyModal(false)}
                   className="text-stone-400 hover:text-stone-600 p-1 rounded-lg hover:bg-stone-100"
                 >
                   <X size={18} />
@@ -648,8 +648,8 @@ export default function RecruitmentPortalPage() {
 
               <div className="space-y-3 text-xs">
                 <div>
-                  <label className="block text-stone-700 font-semibold mb-1">Họ và tên ứng viên:</label>
-                  <input
+                  <label htmlFor="recruitment-page-tsx-1" className="block text-stone-700 font-semibold mb-1">Họ và tên ứng viên:</label>
+                  <input id="recruitment-page-tsx-1"
                     type="text"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
@@ -660,8 +660,8 @@ export default function RecruitmentPortalPage() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-stone-700 font-semibold mb-1">Email liên hệ:</label>
-                    <input
+                    <label htmlFor="recruitment-page-tsx-2" className="block text-stone-700 font-semibold mb-1">Email liên hệ:</label>
+                    <input id="recruitment-page-tsx-2"
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
@@ -670,8 +670,8 @@ export default function RecruitmentPortalPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-stone-700 font-semibold mb-1">Số điện thoại:</label>
-                    <input
+                    <label htmlFor="recruitment-page-tsx-3" className="block text-stone-700 font-semibold mb-1">Số điện thoại:</label>
+                    <input id="recruitment-page-tsx-3"
                       type="text"
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
@@ -683,8 +683,8 @@ export default function RecruitmentPortalPage() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-stone-700 font-semibold mb-1">Học vị cao nhất:</label>
-                    <select
+                    <label htmlFor="recruitment-page-tsx-4" className="block text-stone-700 font-semibold mb-1">Học vị cao nhất:</label>
+                    <select id="recruitment-page-tsx-4"
                       value={degree}
                       onChange={(e) => setDegree(e.target.value as RecruitmentDegree)}
                       className="w-full p-2 rounded-lg border border-stone-300 bg-white"
@@ -694,8 +694,8 @@ export default function RecruitmentPortalPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-stone-700 font-semibold mb-1">Năm sinh:</label>
-                    <input
+                    <label htmlFor="recruitment-page-tsx-5" className="block text-stone-700 font-semibold mb-1">Năm sinh:</label>
+                    <input id="recruitment-page-tsx-5"
                       type="number"
                       value={birthYear}
                       onChange={(e) => setBirthYear(Number(e.target.value))}
@@ -705,8 +705,8 @@ export default function RecruitmentPortalPage() {
                 </div>
 
                 <div>
-                  <label className="block text-stone-700 font-semibold mb-1">Cơ sở đào tạo tốt nghiệp:</label>
-                  <input
+                  <label htmlFor="recruitment-page-tsx-6" className="block text-stone-700 font-semibold mb-1">Cơ sở đào tạo tốt nghiệp:</label>
+                  <input id="recruitment-page-tsx-6"
                     type="text"
                     value={graduatedSchool}
                     onChange={(e) => setGraduatedSchool(e.target.value)}
@@ -716,10 +716,10 @@ export default function RecruitmentPortalPage() {
                 </div>
 
                 <div>
-                  <label className="block text-stone-700 font-semibold mb-1">
+                  <label htmlFor="recruitment-page-tsx-7" className="block text-stone-700 font-semibold mb-1">
                     Đường dẫn e-Portfolio đồ án / công trình (URL):
                   </label>
-                  <input
+                  <input id="recruitment-page-tsx-7"
                     type="text"
                     value={portfolioUrl}
                     onChange={(e) => setPortfolioUrl(e.target.value)}
@@ -729,10 +729,10 @@ export default function RecruitmentPortalPage() {
                 </div>
 
                 <div>
-                  <label className="block text-stone-700 font-semibold mb-1">
+                  <label htmlFor="recruitment-page-tsx-8" className="block text-stone-700 font-semibold mb-1">
                     Tóm tắt năng lực sáng tác & kinh nghiệm thực tế:
                   </label>
-                  <textarea
+                  <textarea id="recruitment-page-tsx-8"
                     rows={2}
                     value={portfolioSummary}
                     onChange={(e) => setPortfolioSummary(e.target.value)}
@@ -744,7 +744,7 @@ export default function RecruitmentPortalPage() {
 
               <div className="pt-3 border-t border-stone-200 flex justify-end gap-2">
                 <button
-                  onClick={() => setShowApplyModal(false)}
+                  type="button" onClick={() => setShowApplyModal(false)}
                   className="px-3 py-1.5 text-xs rounded-lg border border-stone-300 text-stone-700 hover:bg-stone-50"
                 >
                   Hủy

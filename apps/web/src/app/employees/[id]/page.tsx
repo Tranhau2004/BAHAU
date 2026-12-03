@@ -585,6 +585,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                   </p>
                 </div>
                 <button
+                  type="button"
+                  aria-label="Đóng hộp thoại thêm biến động công tác"
                   onClick={() => setShowAddEventModal(false)}
                   className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"
                 >
@@ -606,8 +608,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
 
               <form onSubmit={handleAddEventSubmit} className="space-y-3.5 text-xs">
                 <div>
-                  <label className="block font-semibold text-slate-700">Loại Biến Động Công Tác *</label>
-                  <select
+                  <label htmlFor="employees--id--page-tsx-1" className="block font-semibold text-slate-700">Loại Biến Động Công Tác *</label>
+                  <select id="employees--id--page-tsx-1"
                     value={eventForm.eventType}
                     onChange={(e) => setEventForm({ ...eventForm, eventType: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-blue-900 focus:outline-none"
@@ -622,8 +624,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700">Số Quyết Định Ban Hành</label>
-                  <input
+                  <label htmlFor="employees--id--page-tsx-2" className="block font-semibold text-slate-700">Số Quyết Định Ban Hành</label>
+                  <input id="employees--id--page-tsx-2"
                     type="text"
                     placeholder="Ví dụ: QD-BGH/2026-088"
                     value={eventForm.decisionNumber}
@@ -634,8 +636,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-semibold text-slate-700">Ngày Ký Quyết Định</label>
-                    <input
+                    <label htmlFor="employees--id--page-tsx-3" className="block font-semibold text-slate-700">Ngày Ký Quyết Định</label>
+                    <input id="employees--id--page-tsx-3"
                       type="date"
                       value={eventForm.decisionDate}
                       onChange={(e) => setEventForm({ ...eventForm, decisionDate: e.target.value })}
@@ -643,8 +645,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-700">Ngày Có Hiệu Lực *</label>
-                    <input
+                    <label htmlFor="employees--id--page-tsx-4" className="block font-semibold text-slate-700">Ngày Có Hiệu Lực *</label>
+                    <input id="employees--id--page-tsx-4"
                       type="date"
                       required
                       value={eventForm.effectiveDate}
@@ -657,8 +659,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                 {["APPOINTED", "TRANSFERRED", "CONCURRENT_ASSIGNED"].includes(eventForm.eventType) && (
                   <div className="grid grid-cols-2 gap-3 bg-blue-50/50 p-3 rounded-xl border border-blue-100">
                     <div>
-                      <label className="block font-semibold text-slate-700">Đơn Vị Mới</label>
-                      <select
+                      <label htmlFor="employees--id--page-tsx-5" className="block font-semibold text-slate-700">Đơn Vị Mới</label>
+                      <select id="employees--id--page-tsx-5"
                         value={eventForm.toUnitId}
                         onChange={(e) => setEventForm({ ...eventForm, toUnitId: e.target.value })}
                         className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-blue-900 focus:outline-none bg-white"
@@ -673,8 +675,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                     </div>
 
                     <div>
-                      <label className="block font-semibold text-slate-700">Vị Trí / Chức Vụ Mới</label>
-                      <select
+                      <label htmlFor="employees--id--page-tsx-6" className="block font-semibold text-slate-700">Vị Trí / Chức Vụ Mới</label>
+                      <select id="employees--id--page-tsx-6"
                         value={eventForm.toPositionId}
                         onChange={(e) => setEventForm({ ...eventForm, toPositionId: e.target.value })}
                         className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-blue-900 focus:outline-none bg-white"
@@ -691,8 +693,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                 )}
 
                 <div>
-                  <label className="block font-semibold text-slate-700">Ghi Chú Chi Tiết</label>
-                  <textarea
+                  <label htmlFor="employees--id--page-tsx-7" className="block font-semibold text-slate-700">Ghi Chú Chi Tiết</label>
+                  <textarea id="employees--id--page-tsx-7"
                     rows={2}
                     placeholder="Ghi chú nội dung quyết định..."
                     value={eventForm.note}

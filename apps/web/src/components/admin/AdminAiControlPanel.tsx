@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  Activity,
   AlertCircle,
   Bot,
   CheckCircle2,
@@ -18,7 +19,7 @@ import {
   Save,
   Send,
   ShieldCheck,
-  Sparkles,
+  SlidersHorizontal,
   Trash2,
   Zap,
 } from "lucide-react";
@@ -592,7 +593,7 @@ export function AdminAiControlPanel() {
             >
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-sm font-extrabold text-ink">
-                  <Sparkles size={16} className="text-brand-600" />
+                  <SlidersHorizontal size={16} className="text-brand-600" />
                   CODEX (OpenAI-Compatible)
                 </span>
                 {maskedInfo?.hasCodexApiKey && (
@@ -680,15 +681,16 @@ export function AdminAiControlPanel() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="ai-panel-codex-base-url" className="block text-xs font-bold text-slate-700 mb-1">
                     Base URL (HTTPS Whitelist)
                   </label>
                   <input
+                    id="ai-panel-codex-base-url"
                     type="url"
                     value={codexBaseUrl}
                     onChange={(e) => setCodexBaseUrl(e.target.value)}
                     placeholder="https://api.modelapi.vn/v1"
-                    className="w-full rounded-xl border border-line px-3 py-2 text-xs font-mono text-ink focus:border-brand-500 focus:outline-none"
+                    className="w-full rounded-xl border border-line px-3 py-2 text-xs font-mono text-ink focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-500"
                   />
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     {BASE_URL_PRESETS.map((preset) => (
@@ -705,11 +707,12 @@ export function AdminAiControlPanel() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="ai-panel-codex-api-key" className="block text-xs font-bold text-slate-700 mb-1">
                     Codex / OpenAI API Key (để trống nếu giữ nguyên key hiện tại)
                   </label>
                   <div className="relative">
                     <input
+                      id="ai-panel-codex-api-key"
                       type={showCodexKey ? "text" : "password"}
                       value={codexApiKey}
                       onChange={(e) => setCodexApiKey(e.target.value)}
@@ -719,7 +722,7 @@ export function AdminAiControlPanel() {
                           ? `Key đang chạy: ${maskedInfo.codexApiKeyMasked}`
                           : "sk-..."
                       }
-                      className="w-full rounded-xl border border-line px-3 py-2 pr-9 text-xs font-mono text-ink focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 pr-9 text-xs font-mono text-ink focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-500"
                     />
                     <button
                       type="button"
@@ -734,10 +737,11 @@ export function AdminAiControlPanel() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label htmlFor="ai-panel-codex-primary-preset" className="block text-xs font-bold text-slate-700 mb-1">
                       Primary Model (Tier 1)
                     </label>
                     <select
+                      id="ai-panel-codex-primary-preset"
                       value={
                         CODEX_MODEL_PRESETS.includes(codexPrimaryModel)
                           ? codexPrimaryModel
@@ -758,19 +762,22 @@ export function AdminAiControlPanel() {
                       <option value="__custom__">-- Nhập tên model tùy chỉnh --</option>
                     </select>
                     <input
+                      id="ai-panel-codex-primary-custom"
+                      aria-label="Tên Primary Model tùy chỉnh"
                       type="text"
                       value={codexPrimaryModel}
                       onChange={(e) => setCodexPrimaryModel(e.target.value)}
                       placeholder="Tên model tùy ý..."
-                      className="w-full rounded-xl border border-line px-3 py-1.5 text-xs font-mono text-ink focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-1.5 text-xs font-mono text-ink focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-500"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label htmlFor="ai-panel-codex-fallback-preset" className="block text-xs font-bold text-slate-700 mb-1">
                       Fallback Model (Tier 2)
                     </label>
                     <select
+                      id="ai-panel-codex-fallback-preset"
                       value={
                         CODEX_MODEL_PRESETS.includes(codexFallbackModel)
                           ? codexFallbackModel
@@ -791,11 +798,13 @@ export function AdminAiControlPanel() {
                       <option value="__custom__">-- Nhập tên model tùy chỉnh --</option>
                     </select>
                     <input
+                      id="ai-panel-codex-fallback-custom"
+                      aria-label="Tên Fallback Model tùy chỉnh"
                       type="text"
                       value={codexFallbackModel}
                       onChange={(e) => setCodexFallbackModel(e.target.value)}
                       placeholder="Tên fallback model..."
-                      className="w-full rounded-xl border border-line px-3 py-1.5 text-xs font-mono text-ink focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-1.5 text-xs font-mono text-ink focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-500"
                     />
                   </div>
                 </div>
@@ -819,11 +828,12 @@ export function AdminAiControlPanel() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="ai-panel-groq-api-key" className="block text-xs font-bold text-slate-700 mb-1">
                     Groq API Key (để trống nếu giữ nguyên)
                   </label>
                   <div className="relative">
                     <input
+                      id="ai-panel-groq-api-key"
                       type={showGroqKey ? "text" : "password"}
                       value={groqApiKey}
                       onChange={(e) => setGroqApiKey(e.target.value)}
@@ -833,7 +843,7 @@ export function AdminAiControlPanel() {
                           ? `Key đang chạy: ${maskedInfo.groqApiKeyMasked}`
                           : "gsk_..."
                       }
-                      className="w-full rounded-xl border border-line px-3 py-2 pr-9 text-xs font-mono text-ink focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 pr-9 text-xs font-mono text-ink focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-500"
                     />
                     <button
                       type="button"
@@ -847,11 +857,12 @@ export function AdminAiControlPanel() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="ai-panel-groq-primary-preset" className="block text-xs font-bold text-slate-700 mb-1">
                     Groq Primary Model
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <select
+                      id="ai-panel-groq-primary-preset"
                       value={
                         GROQ_MODEL_PRESETS.includes(groqPrimaryModel)
                           ? groqPrimaryModel
@@ -872,58 +883,63 @@ export function AdminAiControlPanel() {
                       <option value="__custom__">-- Tùy chỉnh --</option>
                     </select>
                     <input
+                      id="ai-panel-groq-primary-custom"
+                      aria-label="Tên Groq Primary Model tùy chỉnh"
                       type="text"
                       value={groqPrimaryModel}
                       onChange={(e) => setGroqPrimaryModel(e.target.value)}
                       placeholder="llama-3.3-70b-versatile"
-                      className="w-full rounded-xl border border-line px-3 py-2 text-xs font-mono text-ink focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 text-xs font-mono text-ink focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-500"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label htmlFor="ai-panel-temperature" className="block text-xs font-bold text-slate-700 mb-1">
                       Temperature (0–2)
                     </label>
                     <input
+                      id="ai-panel-temperature"
                       type="number"
                       step="0.1"
                       min="0"
                       max="2"
                       value={temperature}
                       onChange={(e) => setTemperature(e.target.value)}
-                      className="w-full rounded-xl border border-line px-3 py-2 text-xs font-mono text-ink focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 text-xs font-mono text-ink focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-500"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label htmlFor="ai-panel-timeout-ms" className="block text-xs font-bold text-slate-700 mb-1">
                       Timeout (ms)
                     </label>
                     <input
+                      id="ai-panel-timeout-ms"
                       type="number"
                       step="1000"
                       min="3000"
                       max="180000"
                       value={timeoutMs}
                       onChange={(e) => setTimeoutMs(e.target.value)}
-                      className="w-full rounded-xl border border-line px-3 py-2 text-xs font-mono text-ink focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 text-xs font-mono text-ink focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-500"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label htmlFor="ai-panel-daily-limit" className="block text-xs font-bold text-slate-700 mb-1">
                       Giới hạn lượt/ngày
                     </label>
                     <input
+                      id="ai-panel-daily-limit"
                       type="number"
                       min="0"
                       max="100000"
                       value={defaultUserDailyLimit}
                       onChange={(e) => setDefaultUserDailyLimit(e.target.value)}
                       placeholder="Không giới hạn"
-                      className="w-full rounded-xl border border-line px-3 py-2 text-xs font-mono text-ink focus:border-brand-500 focus:outline-none"
+                      className="w-full rounded-xl border border-line px-3 py-2 text-xs font-mono text-ink focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-500"
                     />
                   </div>
                 </div>
@@ -942,12 +958,12 @@ export function AdminAiControlPanel() {
               {testingConn ? (
                 <Loader2 size={14} className="animate-spin" />
               ) : (
-                <Sparkles size={14} />
+                <Activity size={14} />
               )}
               <span>
                 {testingConn
                   ? "Đang kiểm tra kết nối..."
-                  : "✦ Kiểm tra kết nối (Live Test)"}
+                  : "Kiểm tra kết nối (Live Test)"}
               </span>
             </button>
 
@@ -1125,41 +1141,44 @@ export function AdminAiControlPanel() {
                     return (
                       <div
                         key={sid}
-                        onClick={() => setSelectedSessionId(sid)}
-                        className={`p-3.5 cursor-pointer transition-colors ${
+                        className={`p-3.5 transition-colors ${
                           active
                             ? "bg-brand-50/70 border-l-4 border-brand-500"
                             : "hover:bg-slate-50"
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSessionId(sid)}
+                            className="flex-1 min-w-0 text-left cursor-pointer"
+                          >
                             <div className="text-xs font-bold text-ink truncate">
                               {sess.userName || sess.userEmail || sess.userId || "Người dùng"}
                             </div>
                             <div className="font-mono text-[10px] text-muted truncate">
                               {sid}
                             </div>
-                          </div>
-                          {isEscalated && (
-                            <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 border border-amber-200">
-                              Cần hỗ trợ
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
-                          <span>{turnsCount} lượt trao đổi</span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteSession(sid);
-                            }}
-                            title="Xóa phiên này"
-                            className="text-slate-400 hover:text-rose-600 p-0.5 cursor-pointer"
-                          >
-                            <Trash2 size={12} />
+                            <div className="mt-1.5 text-[10px] text-slate-500">
+                              {turnsCount} lượt trao đổi
+                            </div>
                           </button>
+                          <div className="flex flex-col items-end gap-1.5 shrink-0">
+                            {isEscalated && (
+                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 border border-amber-200">
+                                Cần hỗ trợ
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSession(sid)}
+                              aria-label={`Xóa phiên ${sid}`}
+                              title="Xóa phiên này"
+                              className="text-slate-400 hover:text-rose-600 p-0.5 cursor-pointer"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
@@ -1314,11 +1333,13 @@ export function AdminAiControlPanel() {
                     className="border-t border-line bg-slate-50/70 p-4 flex items-center gap-2"
                   >
                     <input
+                      id="ai-panel-admin-reply"
+                      aria-label="Phản hồi trực tiếp từ Phòng TCHC hoặc Admin"
                       type="text"
                       value={replyInput}
                       onChange={(e) => setReplyInput(e.target.value)}
                       placeholder="Nhập phản hồi trực tiếp từ Phòng TCHC / Admin tới phiên này..."
-                      className="flex-1 rounded-xl border border-line bg-white px-3.5 py-2.5 text-xs text-ink focus:border-brand-500 focus:outline-none"
+                      className="flex-1 rounded-xl border border-line bg-white px-3.5 py-2.5 text-xs text-ink focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-500"
                     />
                     <button
                       type="submit"

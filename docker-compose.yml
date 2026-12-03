@@ -15,8 +15,68 @@ services:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bahau_admin} -d ${POSTGRES_DB:-bahau_hrms}"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+
+  # Optional full-stack local Docker test:
+  #   docker compose --profile full up --build
+  migrator:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: migrator
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-bahau_admin}:${POSTGRES_PASSWORD:-bahau_secret_password_2026}@postgres:5432/${POSTGRES_DB:-bahau_hrms}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: api
+    init: true
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-bahau_admin}:${POSTGRES_PASSWORD:-bahau_secret_password_2026}@postgres:5432/${POSTGRES_DB:-bahau_hrms}?schema=public
+      SESSION_SECRET: ${SESSION_SECRET:-bahau_local_dev_session_secret_2026}
+      CORS_ALLOWED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      TRUST_PROXY: ${TRUST_PROXY:-loopback}
+      ATTENDANCE_PUNCH_ENABLED: ${ATTENDANCE_PUNCH_ENABLED:-true}
+    ports:
+      - "${API_PORT:-4000}:4000"
+    volumes:
+      - bahau_storage:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+
+  web:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: web
+    init: true
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      API_URL: http://api:4000
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
 
 volumes:
   postgres_data:
+    driver: local
+  bahau_storage:
     driver: local

@@ -17,7 +17,7 @@ import {
   ArrowRight,
   ShieldCheck,
   FileCheck,
-  Sparkles,
+
   Layers,
   ChevronRight,
   Download,
@@ -401,7 +401,7 @@ export default function PostgraduatePage() {
     <AuthGuard>
       <div className="space-y-6 max-w-7xl mx-auto pb-12">
         {/* Banner Header */}
-        <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl p-6 sm:p-8 shadow-xl relative overflow-hidden border border-slate-800">
+        <div className="bg-brand-700 text-white rounded-2xl p-6 sm:p-8 shadow-xl relative overflow-hidden border border-brand-800">
           <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-indigo-500/10 via-transparent to-transparent pointer-events-none" />
           <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
             <div>
@@ -423,7 +423,7 @@ export default function PostgraduatePage() {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 onClick={() => setIsCreateModalOpen(true)}
-                className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-xl shadow-lg shadow-indigo-600/30 flex items-center gap-2 transition-all active:scale-95"
+                className="px-4 py-2.5 bg-ochre-500 hover:bg-ochre-600 text-white text-sm font-semibold rounded-xl shadow-sm flex items-center gap-2 transition-colors"
               >
                 <Plus size={16} />
                 <span>Đăng ký Đề tài & Phân công CBHD</span>
@@ -431,7 +431,7 @@ export default function PostgraduatePage() {
 
               <Link
                 href="/postgraduate/councils"
-                className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-white/20 text-sm font-semibold rounded-xl flex items-center gap-2 transition-all"
+                className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-white/20 text-sm font-semibold rounded-xl flex items-center gap-2 transition-colors"
               >
                 <Award size={16} className="text-amber-300" />
                 <span>Hội đồng Đánh giá & Cấp bằng</span>
@@ -495,7 +495,8 @@ export default function PostgraduatePage() {
               <input
                 type="text"
                 placeholder="Tìm tên học viên, mã số, đề tài, CBHD..."
-                value={searchQuery}
+                aria-label="Tìm học viên"
+                  value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full pl-9 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white"
               />
@@ -504,7 +505,8 @@ export default function PostgraduatePage() {
             {/* Filter Dropdowns */}
             <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
               <select
-                value={selectedDegree}
+                aria-label="Lọc theo trình độ đào tạo"
+                  value={selectedDegree}
                 onChange={(e) => setSelectedDegree(e.target.value)}
                 className="px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
@@ -514,7 +516,8 @@ export default function PostgraduatePage() {
               </select>
 
               <select
-                value={selectedSpec}
+                aria-label="Lọc theo chuyên ngành"
+                  value={selectedSpec}
                 onChange={(e) => setSelectedSpec(e.target.value)}
                 className="px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
@@ -525,7 +528,8 @@ export default function PostgraduatePage() {
               </select>
 
               <select
-                value={selectedStatus}
+                aria-label="Lọc theo trạng thái"
+                  value={selectedStatus}
                 onChange={(e) => setSelectedStatus(e.target.value)}
                 className="px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
@@ -692,7 +696,7 @@ export default function PostgraduatePage() {
                   </div>
                 </div>
                 <button
-                  onClick={() => setIsCreateModalOpen(false)}
+                  type="button" aria-label="Đóng hộp thoại đăng ký đề tài sau đại học" onClick={() => setIsCreateModalOpen(false)}
                   className="p-2 hover:bg-slate-100 text-slate-400 hover:text-slate-600 rounded-lg"
                 >
                   <X size={18} />
@@ -702,8 +706,8 @@ export default function PostgraduatePage() {
               <form onSubmit={handleCreateStudent} className="space-y-4 pt-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Mã học viên / NCS *</label>
-                    <input
+                    <label htmlFor="postgraduate-page-tsx-1" className="block text-xs font-semibold text-slate-700 mb-1">Mã học viên / NCS *</label>
+                    <input id="postgraduate-page-tsx-1"
                       type="text"
                       required
                       placeholder="VD: NCS2025-KT02"
@@ -714,8 +718,8 @@ export default function PostgraduatePage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Họ và tên học viên *</label>
-                    <input
+                    <label htmlFor="postgraduate-page-tsx-2" className="block text-xs font-semibold text-slate-700 mb-1">Họ và tên học viên *</label>
+                    <input id="postgraduate-page-tsx-2"
                       type="text"
                       required
                       placeholder="VD: ThS.KTS. Hoàng Minh Trí"
@@ -728,8 +732,8 @@ export default function PostgraduatePage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Trình độ đào tạo</label>
-                    <select
+                    <label htmlFor="postgraduate-page-tsx-3" className="block text-xs font-semibold text-slate-700 mb-1">Trình độ đào tạo</label>
+                    <select id="postgraduate-page-tsx-3"
                       value={formDegree}
                       onChange={(e) => setFormDegree(e.target.value as PostgradDegreeLevel)}
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -740,8 +744,8 @@ export default function PostgraduatePage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Chuyên ngành</label>
-                    <select
+                    <label htmlFor="postgraduate-page-tsx-4" className="block text-xs font-semibold text-slate-700 mb-1">Chuyên ngành</label>
+                    <select id="postgraduate-page-tsx-4"
                       value={formSpec}
                       onChange={(e) => setFormSpec(e.target.value as PostgradSpecialization)}
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -753,8 +757,8 @@ export default function PostgraduatePage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Khóa tuyển sinh</label>
-                    <input
+                    <label htmlFor="postgraduate-page-tsx-5" className="block text-xs font-semibold text-slate-700 mb-1">Khóa tuyển sinh</label>
+                    <input id="postgraduate-page-tsx-5"
                       type="number"
                       value={formCohort}
                       onChange={(e) => setFormCohort(Number(e.target.value))}
@@ -764,10 +768,10 @@ export default function PostgraduatePage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  <label htmlFor="postgraduate-page-tsx-6" className="block text-xs font-semibold text-slate-700 mb-1">
                     Tên đề tài Luận văn Thạc sĩ / Luận án Tiến sĩ *
                   </label>
-                  <input
+                  <input id="postgraduate-page-tsx-6"
                     type="text"
                     required
                     placeholder="VD: Cấu trúc cảnh quan sinh thái đô thị..."
@@ -788,19 +792,22 @@ export default function PostgraduatePage() {
                     <input
                       type="text"
                       placeholder="Tên CBHD 1"
-                      value={formSup1Name}
+                      aria-label="Tên cán bộ hướng dẫn 1"
+                  value={formSup1Name}
                       onChange={(e) => setFormSup1Name(e.target.value)}
                       className="px-2.5 py-1.5 border border-slate-300 rounded bg-white"
                     />
                     <input
                       type="text"
                       placeholder="Mã CBGV"
-                      value={formSup1Code}
+                      aria-label="Mã cán bộ hướng dẫn 1"
+                  value={formSup1Code}
                       onChange={(e) => setFormSup1Code(e.target.value)}
                       className="px-2.5 py-1.5 border border-slate-300 rounded bg-white font-mono"
                     />
                     <select
-                      value={formSup1Role}
+                      aria-label="Vai trò cán bộ hướng dẫn 1"
+                  value={formSup1Role}
                       onChange={(e) => setFormSup1Role(e.target.value as SupervisionRole)}
                       className="px-2 py-1.5 border border-slate-300 rounded bg-white"
                     >
@@ -810,7 +817,8 @@ export default function PostgraduatePage() {
                     <input
                       type="text"
                       placeholder="Học hàm / học vị"
-                      value={formSup1Title}
+                      aria-label="Học hàm hoặc học vị cán bộ hướng dẫn 1"
+                  value={formSup1Title}
                       onChange={(e) => setFormSup1Title(e.target.value)}
                       className="px-2.5 py-1.5 border border-slate-300 rounded bg-white"
                     />
@@ -821,19 +829,22 @@ export default function PostgraduatePage() {
                     <input
                       type="text"
                       placeholder="Tên CBHD 2 (nếu có)"
-                      value={formSup2Name}
+                      aria-label="Tên cán bộ hướng dẫn 2"
+                  value={formSup2Name}
                       onChange={(e) => setFormSup2Name(e.target.value)}
                       className="px-2.5 py-1.5 border border-slate-300 rounded bg-white"
                     />
                     <input
                       type="text"
                       placeholder="Mã CBGV"
-                      value={formSup2Code}
+                      aria-label="Mã cán bộ hướng dẫn 2"
+                  value={formSup2Code}
                       onChange={(e) => setFormSup2Code(e.target.value)}
                       className="px-2.5 py-1.5 border border-slate-300 rounded bg-white font-mono"
                     />
                     <select
-                      value={formSup2Role}
+                      aria-label="Vai trò cán bộ hướng dẫn 2"
+                  value={formSup2Role}
                       onChange={(e) => setFormSup2Role(e.target.value as SupervisionRole)}
                       className="px-2 py-1.5 border border-slate-300 rounded bg-white"
                     >
@@ -843,7 +854,8 @@ export default function PostgraduatePage() {
                     <input
                       type="text"
                       placeholder="Học hàm / học vị"
-                      value={formSup2Title}
+                      aria-label="Học hàm hoặc học vị cán bộ hướng dẫn 2"
+                  value={formSup2Title}
                       onChange={(e) => setFormSup2Title(e.target.value)}
                       className="px-2.5 py-1.5 border border-slate-300 rounded bg-white"
                     />

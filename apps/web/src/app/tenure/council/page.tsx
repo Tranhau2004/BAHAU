@@ -17,7 +17,7 @@ import {
   Scale,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
+
   Users,
   Vote,
   XCircle,
@@ -658,6 +658,8 @@ export default function TenureCouncilPage() {
                   </p>
                 </div>
                 <button
+                  type="button"
+                  aria-label="Đóng hộp thoại biểu quyết tín nhiệm"
                   onClick={() => setShowVoteModal(false)}
                   className="text-stone-400 hover:text-stone-600 p-1 rounded-lg hover:bg-stone-100"
                 >
@@ -667,10 +669,11 @@ export default function TenureCouncilPage() {
 
               <div className="space-y-3.5 text-xs">
                 <div>
-                  <label className="block text-stone-700 font-semibold mb-1">
+                  <label htmlFor="tenure-council-total-voters" className="block text-stone-700 font-semibold mb-1">
                     Tổng số thành viên Hội đồng có mặt:
                   </label>
                   <input
+                    id="tenure-council-total-voters"
                     type="number"
                     min={1}
                     value={totalVoters}
@@ -680,10 +683,11 @@ export default function TenureCouncilPage() {
                 </div>
 
                 <div>
-                  <label className="block text-stone-700 font-semibold mb-1">
+                  <label htmlFor="tenure-council-votes-yes" className="block text-stone-700 font-semibold mb-1">
                     Số phiếu tán thành (Đồng ý đề nghị bổ nhiệm):
                   </label>
                   <input
+                    id="tenure-council-votes-yes"
                     type="number"
                     min={0}
                     max={totalVoters}
@@ -736,14 +740,15 @@ export default function TenureCouncilPage() {
                 </div>
 
                 <div>
-                  <label className="block text-stone-700 font-semibold mb-1">
+                  <label htmlFor="tenure-council-notes" className="block text-stone-700 font-semibold mb-1">
                     Ghi chú / Nhận xét của Hội đồng:
                   </label>
                   <textarea
+                    id="tenure-council-notes"
                     rows={2}
                     value={councilNotes}
                     onChange={(e) => setCouncilNotes(e.target.value)}
-                    className="w-full p-2 rounded-lg border border-stone-300 focus:outline-none focus:ring-1 focus:ring-stone-900"
+                    className="w-full p-2 rounded-lg border border-stone-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-stone-900"
                   />
                 </div>
               </div>
@@ -779,6 +784,8 @@ export default function TenureCouncilPage() {
                   </h3>
                 </div>
                 <button
+                  type="button"
+                  aria-label="Đóng hộp thoại ký số ban hành quyết định"
                   onClick={() => setShowPkiModal(false)}
                   className="text-stone-400 hover:text-stone-600 p-1 rounded-lg hover:bg-stone-100"
                 >
@@ -795,10 +802,11 @@ export default function TenureCouncilPage() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-stone-700 font-semibold mb-1">
+                    <label htmlFor="tenure-council-resolution-num" className="block text-stone-700 font-semibold mb-1">
                       Số Quyết định ban hành:
                     </label>
                     <input
+                      id="tenure-council-resolution-num"
                       type="text"
                       value={resolutionNum}
                       onChange={(e) => setResolutionNum(e.target.value)}
@@ -806,10 +814,11 @@ export default function TenureCouncilPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-stone-700 font-semibold mb-1">
-                      Hệ số lương mới (NĐ 204/2004 & TT 40):
+                    <label htmlFor="tenure-council-salary-coeff" className="block text-stone-700 font-semibold mb-1">
+                      Hệ số lương mới (NĐ 204/2004 &amp; TT 40):
                     </label>
                     <input
+                      id="tenure-council-salary-coeff"
                       type="number"
                       step={0.01}
                       value={newSalaryCoeff}
@@ -820,10 +829,11 @@ export default function TenureCouncilPage() {
                 </div>
 
                 <div>
-                  <label className="block text-stone-700 font-semibold mb-1">
-                    Cơ quan & Người ký số chứng thư:
+                  <label htmlFor="tenure-council-signer-name" className="block text-stone-700 font-semibold mb-1">
+                    Cơ quan &amp; Người ký số chứng thư:
                   </label>
                   <input
+                    id="tenure-council-signer-name"
                     type="text"
                     value={signerName}
                     onChange={(e) => setSignerName(e.target.value)}

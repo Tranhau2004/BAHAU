@@ -1,6 +1,5 @@
 import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
-import QRCode from "qrcode";
 import fs from "node:fs";
 import type { PayslipDto } from "@bahau/contracts";
 
@@ -75,11 +74,6 @@ export function amountToVietnameseWords(amount: number): string {
   return raw.charAt(0).toUpperCase() + raw.slice(1);
 }
 
-function formatBhxhCode(employeeCode?: string): string {
-  const digits = (employeeCode || "").replace(/\D/g, "");
-  return digits ? `4820${digits.padStart(6, "0")}` : "4820000000";
-}
-
 function getLastDayOfMonth(month: number, year: number): number {
   return new Date(year, month, 0).getDate();
 }
@@ -130,6 +124,18 @@ async function loadVietnameseFonts(pdfDoc: PDFDocument): Promise<FontBundle> {
       italic: "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
       boldItalic: "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
     },
+    {
+      regular: "/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf",
+      bold: "/usr/share/fonts/truetype/liberation2/LiberationSerif-Bold.ttf",
+      italic: "/usr/share/fonts/truetype/liberation2/LiberationSerif-Italic.ttf",
+      boldItalic: "/usr/share/fonts/truetype/liberation2/LiberationSerif-BoldItalic.ttf",
+    },
+    {
+      regular: "/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf",
+      bold: "/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf",
+      italic: "/usr/share/fonts/truetype/noto/NotoSerif-Italic.ttf",
+      boldItalic: "/usr/share/fonts/truetype/noto/NotoSerif-BoldItalic.ttf",
+    },
   ];
 
   for (const family of fontFamilies) {
@@ -169,14 +175,21 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
   const page = pdfDoc.addPage([595.28, 841.89]);
   const { width, height } = page.getSize();
   const fonts = await loadVietnameseFonts(pdfDoc);
+  const fallbackCharacters = fonts.isUnicode
+    ? null
+    : new Set(fonts.regular.getCharacterSet().map((codePoint) => String.fromCodePoint(codePoint)));
 
   const sanitize = (text: string): string => {
-    if (fonts.isUnicode) return text;
-    return text
+    const singleLineText = text.replace(/[\r\n\t\f\v]+/g, " ");
+    if (!fallbackCharacters) return singleLineText.normalize("NFC");
+    const latinText = singleLineText
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .replace(/đ/g, "d")
       .replace(/Đ/g, "D");
+    return Array.from(latinText, (character) =>
+      fallbackCharacters.has(character) ? character : "?"
+    ).join("");
   };
 
   const fmtNum = (val?: number | null): string =>
@@ -200,7 +213,6 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
     emerald: rgb(0.059, 0.318, 0.196),    // #0F5132
     emeraldText: rgb(0.02, 0.47, 0.34),
     crimson: rgb(0.6, 0.106, 0.106),      // #991B1B
-    stampRed: rgb(0.725, 0.11, 0.11),     // #B91C1C
     white: rgb(1, 1, 1),
   };
 
@@ -251,7 +263,15 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
   const monthStr = String(payslip.month).padStart(2, "0");
   const lastDay = getLastDayOfMonth(payslip.month, payslip.year);
   const slipNo = `PL-${monthStr}${payslip.year}-${payslip.employeeCode || "CBGV"}`;
-  const bhxhCode = formatBhxhCode(payslip.employeeCode);
+
+  const optionalDetailRows = [
+    payslip.workDaysDeduction,
+    payslip.achievementBonus,
+    payslip.overtimeWorkPay,
+    payslip.royaltyPayment,
+    payslip.postgradHonorarium,
+  ].filter((amount) => (amount ?? 0) > 0).length;
+  const detailRowHeight = optionalDetailRows >= 3 ? 16 : 18;
 
   const section1Total =
     (payslip.baseSalary || 0) +
@@ -271,18 +291,13 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
   const totalDeductions =
     (payslip.totalInsurance || 0) + (payslip.personalIncomeTax || 0);
 
-  const insuranceBase =
-    payslip.insurableBase ??
-    ((payslip.baseSalary || 0) +
-      (payslip.leadershipAllowance || 0) +
-      (payslip.seniorityAllowance || 0));
-  const waiveEmployer =
-    insuranceBase <= 0 ||
-    ((payslip.totalInsurance || 0) === 0 && payslip.insurableBase === 0);
-  const orgBhxh = waiveEmployer ? 0 : Math.round(insuranceBase * 0.175);
-  const orgBhyt = waiveEmployer ? 0 : Math.round(insuranceBase * 0.03);
-  const orgBhtn = waiveEmployer ? 0 : Math.round(insuranceBase * 0.01);
-  const orgInsTotal = orgBhxh + orgBhyt + orgBhtn;
+  const insuranceBase = payslip.insurableBase ?? null;
+  const orgBhxh = insuranceBase === null ? null : Math.round(insuranceBase * 0.175);
+  const orgBhyt = insuranceBase === null ? null : Math.round(insuranceBase * 0.03);
+  // Nhà trường và người lao động đều đóng 1% trên cùng mức lương đóng BHTN.
+  const orgBhtn = payslip.unemploymentInsurance ?? null;
+  const orgInsTotal =
+    orgBhxh === null || orgBhyt === null || orgBhtn === null ? null : orgBhxh + orgBhyt + orgBhtn;
 
   // =========================================================================
   // 1. TOP ACCENT BAR & HEADER HÀNH CHÍNH CHUẨN NGHỊ ĐỊNH 30/2020/NĐ-CP
@@ -314,7 +329,15 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
     thickness: 0.8,
     color: COLORS.navy,
   });
-  drawCentered(page, `Số: ${slipNo}`, leftCenterX, height - 77, 8.5, fonts.italic, COLORS.slate);
+  drawCentered(
+    page,
+    truncateText(`Số: ${slipNo}`, 244, 8.5, fonts.italic),
+    leftCenterX,
+    height - 77,
+    8.5,
+    fonts.italic,
+    COLORS.slate
+  );
 
   // Cột phải: Quốc hiệu & Tiêu ngữ
   drawCentered(
@@ -428,10 +451,10 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
       }`,
     ],
     [
-      "Mã sổ BHXH:",
-      bhxhCode,
       "Xếp loại KPI tháng:",
       `Loại ${payslip.kpiRanking} (Hệ số ${payslip.kpiBonusCoefficient}x)`,
+      "",
+      "",
     ],
   ];
 
@@ -452,20 +475,22 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
       color: idx === 0 ? COLORS.navy : COLORS.ink,
     });
 
-    page.drawText(sanitize(rLabel), {
-      x: midInfoX + 12,
-      y: rowY,
-      size: 9,
-      font: fonts.regular,
-      color: COLORS.slate,
-    });
-    page.drawText(truncateText(rVal, 128, 9.2, fonts.bold), {
-      x: midInfoX + 108,
-      y: rowY,
-      size: 9.2,
-      font: idx === 0 ? fonts.bold : fonts.regular,
-      color: COLORS.ink,
-    });
+    if (rLabel) {
+      page.drawText(sanitize(rLabel), {
+        x: midInfoX + 12,
+        y: rowY,
+        size: 9,
+        font: fonts.regular,
+        color: COLORS.slate,
+      });
+      page.drawText(truncateText(rVal, 128, 9.2, fonts.bold), {
+        x: midInfoX + 108,
+        y: rowY,
+        size: 9.2,
+        font: idx === 0 ? fonts.bold : fonts.regular,
+        color: COLORS.ink,
+      });
+    }
   });
 
   // =========================================================================
@@ -614,28 +639,28 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
   });
 
   drawTableGridRow({
-    rowH: 18,
+    rowH: detailRowHeight,
     stt: "1",
     label: "Lương ngạch bậc cơ sở",
     note: `HS ${Number(payslip.salaryCoefficient).toFixed(2)} x ${fmtNum(payslip.baseSalaryRate)}`,
     amount: fmtNum(payslip.baseSalary),
   });
   drawTableGridRow({
-    rowH: 18,
+    rowH: detailRowHeight,
     stt: "2",
     label: "Phụ cấp chức vụ lãnh đạo",
     note: payslip.leadershipAllowance > 0 ? "Theo chức vụ" : "—",
     amount: fmtNum(payslip.leadershipAllowance),
   });
   drawTableGridRow({
-    rowH: 18,
+    rowH: detailRowHeight,
     stt: "3",
     label: "Phụ cấp thâm niên nghề giáo",
     note: payslip.seniorityAllowance > 0 ? "Theo thâm niên" : "—",
     amount: fmtNum(payslip.seniorityAllowance),
   });
   drawTableGridRow({
-    rowH: 18,
+    rowH: detailRowHeight,
     stt: "4",
     label: "Phụ cấp ưu đãi đứng lớp nhà giáo",
     note: payslip.pedagogicalAllowance > 0 ? "30%" : "—",
@@ -643,10 +668,10 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
   });
   if ((payslip.workDaysDeduction || 0) > 0) {
     drawTableGridRow({
-      rowH: 18,
+      rowH: detailRowHeight,
       stt: "5",
-      label: "Giảm trừ nghỉ không hưởng lương",
-      note: `${payslip.unpaidLeaveDays} ngày`,
+      label: "Điều chỉnh lương theo ngày công",
+      note: `${payslip.actualWorkDays}/${payslip.standardWorkDays} ngày công`,
       amount: `-${fmtNum(payslip.workDaysDeduction)}`,
       amountColor: COLORS.crimson,
     });
@@ -666,14 +691,14 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
 
   let sec2Idx = 1;
   drawTableGridRow({
-    rowH: 18,
+    rowH: detailRowHeight,
     stt: String(sec2Idx++),
     label: "Thưởng hiệu quả công việc (KPI)",
     note: `Loại ${payslip.kpiRanking} (${payslip.kpiBonusCoefficient}x)`,
     amount: fmtNum(payslip.kpiExtraIncome),
   });
   drawTableGridRow({
-    rowH: 18,
+    rowH: detailRowHeight,
     stt: String(sec2Idx++),
     label: "Thù lao vượt giờ giảng dạy / Studio Kiến trúc",
     note: `${payslip.overtimeTeachingHours || 0} giờ`,
@@ -681,7 +706,7 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
   });
   if ((payslip.achievementBonus || 0) > 0) {
     drawTableGridRow({
-      rowH: 18,
+      rowH: detailRowHeight,
       stt: String(sec2Idx++),
       label: "Khen thưởng thành tích & Đóng góp",
       note: "Thưởng đợt",
@@ -690,7 +715,7 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
   }
   if ((payslip.overtimeWorkPay || 0) > 0) {
     drawTableGridRow({
-      rowH: 18,
+      rowH: detailRowHeight,
       stt: String(sec2Idx++),
       label: "Tiền công làm thêm giờ (OT)",
       note: `${payslip.overtimeWorkHours || 0} giờ`,
@@ -699,7 +724,7 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
   }
   if ((payslip.royaltyPayment || 0) > 0) {
     drawTableGridRow({
-      rowH: 18,
+      rowH: detailRowHeight,
       stt: String(sec2Idx++),
       label: "Thù lao NCKH & Nhuận bút thiết kế",
       note: "Nghiên cứu",
@@ -708,7 +733,7 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
   }
   if ((payslip.postgradHonorarium || 0) > 0) {
     drawTableGridRow({
-      rowH: 18,
+      rowH: detailRowHeight,
       stt: String(sec2Idx++),
       label: "Thù lao Hội đồng Sau đại học",
       note: "Hội đồng",
@@ -738,13 +763,13 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
     stt: "III",
     label: "CÁC KHOẢN KHẤU TRỪ NGHĨA VỤ (B)",
     note: "Trừ vào lương",
-    amount: totalDeductions > 0 ? `-${fmtNum(totalDeductions)}` : "0",
+    amount: fmtNum(totalDeductions),
     bold: true,
     textColor: COLORS.crimson,
   });
 
   drawTableGridRow({
-    rowH: 18,
+    rowH: detailRowHeight,
     stt: "1",
     label: "Bảo hiểm xã hội bắt buộc (BHXH)",
     note: "8,0%",
@@ -752,7 +777,7 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
     amountColor: payslip.socialInsurance > 0 ? COLORS.crimson : COLORS.slate,
   });
   drawTableGridRow({
-    rowH: 18,
+    rowH: detailRowHeight,
     stt: "2",
     label: "Bảo hiểm y tế (BHYT)",
     note: "1,5%",
@@ -760,7 +785,7 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
     amountColor: payslip.healthInsurance > 0 ? COLORS.crimson : COLORS.slate,
   });
   drawTableGridRow({
-    rowH: 18,
+    rowH: detailRowHeight,
     stt: "3",
     label: "Bảo hiểm thất nghiệp (BHTN)",
     note: "1,0%",
@@ -768,7 +793,7 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
     amountColor: payslip.unemploymentInsurance > 0 ? COLORS.crimson : COLORS.slate,
   });
   drawTableGridRow({
-    rowH: 18,
+    rowH: detailRowHeight,
     stt: "4",
     label: "Thuế thu nhập cá nhân (TNCN)",
     note: "Lũy tiến 7 bậc",
@@ -857,7 +882,7 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
   y = netBottomY;
 
   // =========================================================================
-  // 6. MỤC IV: QUỸ BHXH ĐƠN VỊ ĐÓNG CHO CÁN BỘ (21.5% — KHÔNG TRỪ VÀO LƯƠNG)
+  // 6. MỤC IV: CÁC KHOẢN BẢO HIỂM NHÀ TRƯỜNG ĐÓNG
   // =========================================================================
   y -= 9;
   const orgHeaderH = 18;
@@ -872,7 +897,7 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
     borderWidth: 0.6,
   });
   page.drawText(
-    sanitize("IV. QUỸ BẢO HIỂM XÃ HỘI NHÀ TRƯỜNG ĐÓNG CHO CÁN BỘ (21,5% — KHÔNG TRỪ VÀO LƯƠNG)"),
+    sanitize("IV. CÁC KHOẢN BẢO HIỂM NHÀ TRƯỜNG ĐÓNG (KHÔNG TRỪ VÀO LƯƠNG)"),
     {
       x: marginX + 8,
       y: y - orgHeaderH + 5.5,
@@ -894,11 +919,11 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
   });
 
   const orgCols = [
-    { title: "Lương đóng BH:", val: fmtNum(insuranceBase) },
-    { title: "BHXH (17,5%):", val: fmtNum(orgBhxh) },
-    { title: "BHYT (3,0%):", val: fmtNum(orgBhyt) },
-    { title: "BHTN (1,0%):", val: fmtNum(orgBhtn) },
-    { title: "Tổng ĐV (21,5%):", val: fmtVnd(orgInsTotal), bold: true },
+    { title: "Lương đóng BHXH/BHYT:", amount: insuranceBase },
+    { title: "BHXH (17,5%):", amount: orgBhxh },
+    { title: "BHYT (3,0%):", amount: orgBhyt },
+    { title: "BHTN (1,0%):", amount: orgBhtn },
+    { title: "Tổng ĐV:", amount: orgInsTotal, bold: true },
   ];
   const orgStep = contentWidth / orgCols.length;
   orgCols.forEach((c, idx) => {
@@ -912,9 +937,10 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
       });
     }
     drawCentered(page, c.title, cx + orgStep / 2, y - 9.5, 7.3, fonts.regular, COLORS.slate);
+    const formatAmount = c.bold ? fmtVnd : fmtNum;
     drawCentered(
       page,
-      c.val,
+      c.amount === null ? "—" : formatAmount(c.amount),
       cx + orgStep / 2,
       y - 20.5,
       8.4,
@@ -925,216 +951,78 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
   y -= orgBodyH;
 
   // =========================================================================
-  // 7. KHU VỰC CHỮ KÝ HÀNH CHÍNH 3 CỘT (NGƯỜI NHẬN · NGƯỜI LẬP · PHÒNG KH-TC)
+  // 7. THÔNG TIN THUẾ THU NHẬP CÁ NHÂN
   // =========================================================================
-  const sigTopY = Math.min(y - 16, 222);
-  const sigColW = contentWidth / 3;
-  const sigC1X = marginX + sigColW * 0.5;
-  const sigC2X = marginX + sigColW * 1.5;
-  const sigC3X = marginX + sigColW * 2.5;
-  const sigNameY = sigTopY - 84;
-
-  // Cột 1: Người nhận lương
-  drawCentered(page, "NGƯỜI NHẬN LƯƠNG", sigC1X, sigTopY, 9, fonts.bold, COLORS.ink);
-  drawCentered(page, "(Ký, ghi rõ họ tên)", sigC1X, sigTopY - 12, 8, fonts.italic, COLORS.slate);
-  page.drawLine({
-    start: { x: sigC1X - 48, y: sigNameY + 14 },
-    end: { x: sigC1X + 48, y: sigNameY + 14 },
-    thickness: 0.5,
-    dashArray: [2, 2],
-    color: COLORS.borderDark,
-  });
-  drawCentered(
-    page,
-    truncateText(payslip.employeeName, sigColW - 14, 9, fonts.bold),
-    sigC1X,
-    sigNameY,
-    9,
-    fonts.bold,
-    COLORS.navy
-  );
-
-  // Cột 2: Người lập biểu
-  drawCentered(page, "NGƯỜI LẬP BIỂU", sigC2X, sigTopY, 9, fonts.bold, COLORS.ink);
-  drawCentered(page, "(Ký, ghi rõ họ tên)", sigC2X, sigTopY - 12, 8, fonts.italic, COLORS.slate);
-  page.drawLine({
-    start: { x: sigC2X - 48, y: sigNameY + 14 },
-    end: { x: sigC2X + 48, y: sigNameY + 14 },
-    thickness: 0.5,
-    dashArray: [2, 2],
-    color: COLORS.borderDark,
-  });
-  drawCentered(
-    page,
-    "Chuyên viên Nhân sự - Tiền lương",
-    sigC2X,
-    sigNameY,
-    8.5,
-    fonts.bold,
-    COLORS.ink
-  );
-
-  // Cột 3: Phòng Kế hoạch - Tài chính (kèm dấu đỏ Ký số PKI)
-  drawCentered(page, "PHÒNG KẾ HOẠCH - TÀI CHÍNH", sigC3X, sigTopY, 9, fonts.bold, COLORS.ink);
-  drawCentered(page, "(Ký số & đóng dấu xác nhận)", sigC3X, sigTopY - 12, 8, fonts.italic, COLORS.slate);
-
-  const stampW = 166;
-  const stampH = 44;
-  const stampX = sigC3X - stampW / 2;
-  const stampY = sigNameY + 15;
-
-  page.drawRectangle({
-    x: stampX,
-    y: stampY,
-    width: stampW,
-    height: stampH,
-    color: rgb(1, 0.965, 0.965),
-    borderColor: COLORS.stampRed,
-    borderWidth: 1,
-  });
-  page.drawRectangle({
-    x: stampX + 2.5,
-    y: stampY + 2.5,
-    width: stampW - 5,
-    height: stampH - 5,
-    borderColor: rgb(0.9, 0.58, 0.58),
-    borderWidth: 0.4,
-  });
-  page.drawText(sanitize("ĐÃ KÝ SỐ ĐIỆN TỬ (DAU PKI)"), {
-    x: stampX + 8,
-    y: stampY + stampH - 12,
-    size: 7.8,
-    font: fonts.bold,
-    color: COLORS.stampRed,
-  });
-  page.drawText(sanitize("Trường ĐH Kiến trúc Đà Nẵng"), {
-    x: stampX + 8,
-    y: stampY + stampH - 22.5,
-    size: 7.2,
-    font: fonts.regular,
-    color: COLORS.crimson,
-  });
-  page.drawText(sanitize("CTS: VN-DAU-CA-8899A1-2026"), {
-    x: stampX + 8,
-    y: stampY + stampH - 32,
-    size: 7,
-    font: fonts.regular,
-    color: COLORS.crimson,
-  });
-  page.drawText(sanitize(`Ngày ký: ${lastDay}/${monthStr}/${payslip.year}`), {
-    x: stampX + 8,
-    y: stampY + 4.5,
-    size: 6.9,
-    font: fonts.italic,
-    color: COLORS.crimson,
-  });
-
-  drawCentered(
-    page,
-    "Trưởng phòng Kế hoạch - Tài chính",
-    sigC3X,
-    sigNameY,
-    8.5,
-    fonts.bold,
-    COLORS.ink
-  );
-
-  // =========================================================================
-  // 8. KHUNG XÁC THỰC QR & ĐỐI SOÁT THUẾ TNCN (GỌN GÀNG ĐÁY PHIẾU)
-  // =========================================================================
-  const verifyBoxH = 54;
-  const verifyBoxY = 48;
+  const taxBoxHeight = 22;
+  const taxBoxTop = y - 8;
+  const taxBoxBottom = taxBoxTop - taxBoxHeight;
+  const familyDeduction = (payslip.personalDeduction ?? 11000000) + (payslip.dependentDeduction ?? 0);
   page.drawRectangle({
     x: marginX,
-    y: verifyBoxY,
+    y: taxBoxBottom,
     width: contentWidth,
-    height: verifyBoxH,
+    height: taxBoxHeight,
     color: COLORS.bgSoft,
     borderColor: COLORS.border,
     borderWidth: 0.6,
   });
-
-  const qrSize = 44;
-  const qrX = marginX + 6;
-  const qrY = verifyBoxY + (verifyBoxH - qrSize) / 2;
-
-  try {
-    const qrPayload = `DAU-HRMS|${slipNo}|${payslip.employeeCode}|T${monthStr}/${payslip.year}|NET:${Math.round(
-      payslip.netSalary || 0
-    )}`;
-    const qrBuffer = await QRCode.toBuffer(qrPayload, {
-      type: "png",
-      width: 160,
-      margin: 1,
-      color: { dark: "#16325C", light: "#FFFFFF" },
-    });
-    const qrImage = await pdfDoc.embedPng(qrBuffer);
-    page.drawImage(qrImage, { x: qrX, y: qrY, width: qrSize, height: qrSize });
-  } catch {
-    // Bỏ qua nếu không thể tạo ảnh QR
-  }
-
-  const metaX = qrX + qrSize + 10;
-  const familyDeduction =
-    (payslip.personalDeduction ?? 11000000) + (payslip.dependentDeduction ?? 0);
-
-  page.drawText(sanitize("XÁC THỰC PHIẾU LƯƠNG ĐIỆN TỬ"), {
-    x: metaX,
-    y: verifyBoxY + verifyBoxH - 14,
-    size: 8.2,
+  page.drawText(sanitize("THUẾ TNCN"), {
+    x: marginX + 8,
+    y: taxBoxBottom + 7.5,
+    size: 8,
     font: fonts.bold,
     color: COLORS.navy,
   });
-  page.drawText(sanitize(`Mã tra cứu: ${slipNo}`), {
-    x: metaX,
-    y: verifyBoxY + verifyBoxH - 26,
-    size: 7.8,
-    font: fonts.regular,
-    color: COLORS.slate,
-  });
-  page.drawText(sanitize("Quét mã QR để đối chiếu tính toàn vẹn dữ liệu."), {
-    x: metaX,
-    y: verifyBoxY + verifyBoxH - 38,
-    size: 7.5,
-    font: fonts.italic,
-    color: COLORS.muted,
-  });
-
-  // Cột phải trong khung xác thực: Thông tin giảm trừ thuế TNCN
-  const taxMetaX = marginX + 310;
-  page.drawLine({
-    start: { x: taxMetaX - 10, y: verifyBoxY + 8 },
-    end: { x: taxMetaX - 10, y: verifyBoxY + verifyBoxH - 8 },
-    thickness: 0.5,
-    color: COLORS.border,
-  });
-  page.drawText(sanitize("ĐỐI SOÁT THUẾ THU NHẬP CÁ NHÂN"), {
-    x: taxMetaX,
-    y: verifyBoxY + verifyBoxH - 14,
-    size: 8.2,
-    font: fonts.bold,
-    color: COLORS.navy,
-  });
-  page.drawText(
-    sanitize(`Giảm trừ gia cảnh: ${fmtNum(familyDeduction)} đ (${payslip.dependentCount || 0} NPT)`),
-    {
-      x: taxMetaX,
-      y: verifyBoxY + verifyBoxH - 26,
-      size: 7.8,
+  const taxDetails = [
+    `Giảm trừ gia cảnh: ${fmtNum(familyDeduction)} đ (${payslip.dependentCount ?? 0} NPT)`,
+    `Thu nhập tính thuế: ${fmtNum(payslip.taxableIncome)} đ`,
+  ];
+  taxDetails.forEach((detail, index) => {
+    page.drawText(truncateText(detail, 205, 8, fonts.regular), {
+      x: marginX + 91 + index * 217,
+      y: taxBoxBottom + 7.5,
+      size: 8,
       font: fonts.regular,
       color: COLORS.slate,
-    }
-  );
-  page.drawText(sanitize(`Thu nhập tính thuế: ${fmtNum(payslip.taxableIncome)} đ`), {
-    x: taxMetaX,
-    y: verifyBoxY + verifyBoxH - 38,
-    size: 7.8,
-    font: fonts.regular,
-    color: COLORS.slate,
+    });
   });
 
   // =========================================================================
-  // 9. CHÂN TRANG (PAGE FOOTER)
+  // 8. KHU VỰC KÝ XÁC NHẬN
+  // =========================================================================
+  const sigTopY = taxBoxBottom - 16;
+  const sigNameY = sigTopY - 72;
+  const sigColWidth = contentWidth / 3;
+  const signatureColumns = [
+    { title: "NGƯỜI NHẬN LƯƠNG", note: "(Ký, ghi rõ họ tên)", name: payslip.employeeName },
+    { title: "NGƯỜI LẬP BIỂU", note: "(Ký, ghi rõ họ tên)", name: "Chuyên viên Nhân sự - Tiền lương" },
+    { title: "PHÒNG KẾ HOẠCH - TÀI CHÍNH", note: "(Ký, đóng dấu xác nhận)", name: "Trưởng phòng Kế hoạch - Tài chính" },
+  ];
+
+  signatureColumns.forEach(({ title, note, name }, index) => {
+    const centerX = marginX + sigColWidth * (index + 0.5);
+    drawCentered(page, title, centerX, sigTopY, 9, fonts.bold, COLORS.ink);
+    drawCentered(page, note, centerX, sigTopY - 12, 8, fonts.italic, COLORS.slate);
+    page.drawLine({
+      start: { x: centerX - 48, y: sigNameY + 14 },
+      end: { x: centerX + 48, y: sigNameY + 14 },
+      thickness: 0.5,
+      dashArray: [2, 2],
+      color: COLORS.borderDark,
+    });
+    drawCentered(
+      page,
+      truncateText(name, sigColWidth - 14, 8.5, fonts.bold),
+      centerX,
+      sigNameY,
+      8.5,
+      fonts.bold,
+      COLORS.ink
+    );
+  });
+
+  // =========================================================================
+  // 9. CHÂN TRANG
   // =========================================================================
   page.drawLine({
     start: { x: marginX, y: 36 },
@@ -1144,7 +1032,7 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
   });
   page.drawText(
     sanitize(
-      "Phiếu lương điện tử được phát hành tự động từ Hệ thống BAHAU HRMS — Trường Đại học Kiến trúc Đà Nẵng"
+      "Phiếu lương do Hệ thống BAHAU HRMS lập tự động. Chưa ký số."
     ),
     {
       x: marginX,

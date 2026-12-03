@@ -64,7 +64,7 @@ export function ApiHealthStatus() {
           <span
             className={`inline-block h-3 w-3 rounded-full ${
               loading
-                ? "animate-pulse bg-amber-400"
+                ? "bg-amber-400"
                 : health?.status === "ok"
                 ? "bg-emerald-500"
                 : "bg-rose-500"

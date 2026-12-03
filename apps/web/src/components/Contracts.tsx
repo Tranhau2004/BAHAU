@@ -591,7 +591,7 @@ export function Contracts() {
             <CheckCircle2 size={17} className="text-emerald-600 shrink-0" />
             <span>{toastMessage}</span>
           </div>
-          <button onClick={() => setToastMessage(null)} className="p-1 text-emerald-600 hover:text-emerald-900">
+          <button type="button" aria-label="Đóng thông báo" onClick={() => setToastMessage(null)} className="p-1 text-emerald-600 hover:text-emerald-900">
             <X size={15} />
           </button>
         </div>
@@ -676,6 +676,7 @@ export function Contracts() {
           <div className="relative flex-1 min-w-[240px]">
             <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
+              aria-label="Tìm hợp đồng theo tên, mã cán bộ hoặc số hợp đồng"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Tìm theo họ tên, mã CBGV hoặc số hợp đồng…"
@@ -686,6 +687,7 @@ export function Contracts() {
           <div className="flex flex-wrap items-center gap-2">
             {activeTab === 'expiring' && (
               <select
+                aria-label="Lọc theo thời hạn hợp đồng"
                 value={expiringBucket}
                 onChange={(e) => setExpiringBucket(e.target.value as 'ALL' | '30' | '60' | '90')}
                 className="rounded-lg border border-line bg-white px-3 py-2 text-xs sm:text-sm text-ink outline-none focus:border-brand-500"
@@ -701,6 +703,7 @@ export function Contracts() {
               <div className="flex items-center gap-2">
                 <Filter size={15} className="text-slate-400 shrink-0 hidden sm:block" />
                 <select
+                  aria-label="Lọc theo đơn vị"
                   value={selectedUnit}
                   onChange={(e) => setSelectedUnit(e.target.value)}
                   className="rounded-lg border border-line bg-white px-3 py-2 text-xs sm:text-sm text-ink outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
@@ -828,7 +831,7 @@ export function Contracts() {
                 </div>
               </div>
               <button
-                onClick={() => setSelectedContract(null)}
+                type="button" aria-label="Đóng hồ sơ hợp đồng lao động" onClick={() => setSelectedContract(null)}
                 className="p-1 rounded-lg text-slate-400 hover:bg-slate-200 hover:text-ink"
               >
                 <X size={17} />
@@ -918,7 +921,7 @@ export function Contracts() {
                   {renewTarget.employeeName} ({renewTarget.employeeCode}) · HĐ cũ: {renewTarget.contractNumber}
                 </p>
               </div>
-              <button onClick={() => setRenewTarget(null)} className="p-1 text-slate-400 hover:text-ink">
+              <button aria-label="Đóng tái ký hợp đồng" onClick={() => setRenewTarget(null)} className="p-1 text-slate-400 hover:text-ink">
                 <X size={18} />
               </button>
             </div>
@@ -935,7 +938,8 @@ export function Contracts() {
                 <input
                   required
                   minLength={3}
-                  value={renewForm.contractNumber}
+                  aria-label="Số hợp đồng mới"
+                    value={renewForm.contractNumber}
                   onChange={(e) => setRenewForm({ ...renewForm, contractNumber: e.target.value })}
                   className="mt-1 w-full rounded-lg border border-line px-3 py-2"
                 />
@@ -944,6 +948,7 @@ export function Contracts() {
                 <div>
                   <label className="block font-semibold text-slate-700">Loại hợp đồng *</label>
                   <select
+                    aria-label="Loại hợp đồng mới"
                     value={renewForm.contractType}
                     onChange={(e) => setRenewForm({ ...renewForm, contractType: e.target.value as ContractType })}
                     className="mt-1 w-full rounded-lg border border-line px-3 py-2 bg-white"
@@ -961,6 +966,7 @@ export function Contracts() {
                     step="0.01"
                     min="0.1"
                     required
+                    aria-label="Hệ số lương mới"
                     value={renewForm.salaryCoefficient}
                     onChange={(e) => setRenewForm({ ...renewForm, salaryCoefficient: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-line px-3 py-2"
@@ -973,6 +979,7 @@ export function Contracts() {
                   <input
                     type="date"
                     required
+                    aria-label="Ngày ký mới"
                     value={renewForm.signedDate}
                     onChange={(e) => setRenewForm({ ...renewForm, signedDate: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-line px-3 py-2"
@@ -983,6 +990,7 @@ export function Contracts() {
                   <input
                     type="date"
                     required
+                    aria-label="Ngày hiệu lực mới"
                     value={renewForm.effectiveDate}
                     onChange={(e) => setRenewForm({ ...renewForm, effectiveDate: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-line px-3 py-2"
@@ -994,7 +1002,8 @@ export function Contracts() {
                     <input
                       type="date"
                       required
-                      value={renewForm.expiryDate}
+                      aria-label="Ngày hết hạn mới"
+                    value={renewForm.expiryDate}
                       onChange={(e) => setRenewForm({ ...renewForm, expiryDate: e.target.value })}
                       className="mt-1 w-full rounded-lg border border-line px-3 py-2"
                     />
@@ -1020,7 +1029,7 @@ export function Contracts() {
           <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-line pb-3">
               <h3 className="text-base font-bold text-ink">Ký Mới Hợp Đồng Lao Động</h3>
-              <button onClick={() => setShowCreateModal(false)} className="p-1 text-slate-400 hover:text-ink">
+              <button aria-label="Đóng tạo hợp đồng" onClick={() => setShowCreateModal(false)} className="p-1 text-slate-400 hover:text-ink">
                 <X size={18} />
               </button>
             </div>
@@ -1036,7 +1045,8 @@ export function Contracts() {
                 <label className="block font-semibold text-slate-700">Cán bộ giảng viên *</label>
                 <select
                   required
-                  value={createForm.employeeId}
+                  aria-label="Cán bộ giảng viên"
+                    value={createForm.employeeId}
                   onChange={(e) => setCreateForm({ ...createForm, employeeId: e.target.value })}
                   className="mt-1 w-full rounded-lg border border-line px-3 py-2 bg-white"
                 >
@@ -1054,7 +1064,8 @@ export function Contracts() {
                   required
                   minLength={3}
                   placeholder="VD: HĐLĐ-DAU/2026-101"
-                  value={createForm.contractNumber}
+                  aria-label="Số hợp đồng"
+                    value={createForm.contractNumber}
                   onChange={(e) => setCreateForm({ ...createForm, contractNumber: e.target.value })}
                   className="mt-1 w-full rounded-lg border border-line px-3 py-2"
                 />
@@ -1063,6 +1074,7 @@ export function Contracts() {
                 <div>
                   <label className="block font-semibold text-slate-700">Loại hợp đồng *</label>
                   <select
+                    aria-label="Loại hợp đồng"
                     value={createForm.contractType}
                     onChange={(e) => setCreateForm({ ...createForm, contractType: e.target.value as ContractType })}
                     className="mt-1 w-full rounded-lg border border-line px-3 py-2 bg-white"
@@ -1081,6 +1093,7 @@ export function Contracts() {
                     step="0.01"
                     min="0.1"
                     required
+                    aria-label="Hệ số lương"
                     value={createForm.salaryCoefficient}
                     onChange={(e) => setCreateForm({ ...createForm, salaryCoefficient: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-line px-3 py-2"
@@ -1093,6 +1106,7 @@ export function Contracts() {
                   <input
                     type="date"
                     required
+                    aria-label="Ngày ký"
                     value={createForm.signedDate}
                     onChange={(e) => setCreateForm({ ...createForm, signedDate: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-line px-3 py-2"
@@ -1103,6 +1117,7 @@ export function Contracts() {
                   <input
                     type="date"
                     required
+                    aria-label="Ngày hiệu lực"
                     value={createForm.effectiveDate}
                     onChange={(e) => setCreateForm({ ...createForm, effectiveDate: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-line px-3 py-2"
@@ -1114,7 +1129,8 @@ export function Contracts() {
                     <input
                       type="date"
                       required
-                      value={createForm.expiryDate}
+                      aria-label="Ngày hết hạn"
+                    value={createForm.expiryDate}
                       onChange={(e) => setCreateForm({ ...createForm, expiryDate: e.target.value })}
                       className="mt-1 w-full rounded-lg border border-line px-3 py-2"
                     />

@@ -13,7 +13,7 @@ import {
   Loader2,
   Pin,
   ShieldCheck,
-  Sparkles,
+
 } from "lucide-react";
 import { AuthGuard } from "../../components/AuthGuard";
 import { useAuth } from "../../context/AuthContext";
@@ -739,7 +739,7 @@ function AiAssistantConversation({ userId }: { userId: string }) {
         {/* Main Chatbox: Giao diện Trò chuyện Streaming */}
         <div className="lg:col-span-3 flex flex-col rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
           {/* Chat Header */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4 bg-gradient-to-r from-blue-900 to-indigo-900 text-white">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4 bg-brand-700 text-white">
             <div className="flex items-center space-x-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/10 font-bold">
                 <Bot size={22} className="text-amber-300" />
@@ -781,7 +781,7 @@ function AiAssistantConversation({ userId }: { userId: string }) {
               </button>
 
               <span className="rounded-full bg-emerald-500/20 border border-emerald-400 px-2.5 py-0.5 text-xs font-semibold text-emerald-300 flex items-center space-x-1">
-                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span className="h-2 w-2 rounded-full bg-emerald-400" />
                 <span>Sẵn sàng</span>
               </span>
             </div>
@@ -954,7 +954,7 @@ function AiAssistantConversation({ userId }: { userId: string }) {
                             onClick={() => handleSend(followUp)}
                             className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50/70 px-3 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100 transition cursor-pointer"
                           >
-                            <Sparkles size={11} className="text-indigo-600" />
+                            <Lightbulb size={11} className="text-indigo-600" />
                             <span>{followUp}</span>
                           </button>
                         ))}
@@ -984,11 +984,11 @@ function AiAssistantConversation({ userId }: { userId: string }) {
                   {streamingContent ? (
                     <div>
                       <AiMarkdown content={streamingContent} />
-                      <span className="inline-block w-1.5 h-4 ml-1 align-middle bg-blue-700 animate-pulse" />
+                      <span className="inline-block w-1.5 h-4 ml-1 align-middle bg-blue-700" />
                     </div>
                   ) : (
                     <div className="flex items-center gap-2 text-xs text-slate-500 italic">
-                      <span className="h-2 w-2 rounded-full bg-blue-600 animate-ping" />
+                      <span className="h-2 w-2 rounded-full bg-blue-600" />
                       <span>
                         {agentStatus ||
                           "Trợ lý AI đang tra cứu dữ liệu & quy chế DAU..."}
@@ -1040,6 +1040,7 @@ function AiAssistantConversation({ userId }: { userId: string }) {
                 type="text"
                 value={inputQuery}
                 onChange={(e) => setInputQuery(e.target.value)}
+                aria-label="Câu hỏi gửi trợ lý AI"
                 placeholder="Đặt câu hỏi về quy chế, số dư phép, phiếu lương, hoặc yêu cầu soạn đơn..."
                 className="flex-1 rounded-xl border border-slate-300 px-4 py-3 text-sm focus:border-blue-900 focus:outline-none focus:ring-1 focus:ring-blue-900"
               />

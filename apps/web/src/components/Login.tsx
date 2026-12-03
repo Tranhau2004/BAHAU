@@ -205,15 +205,12 @@ export function Login({
               </Button>
             </form>
 
-            <div className="mt-4">
-              <button
-                type="button"
-                onClick={() => router.push('/checkin')}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-4 py-2.5 text-xs font-bold text-emerald-800 transition cursor-pointer shadow-2xs"
-              >
-                <ShieldCheck size={15} className="text-emerald-600" />
-                <span>Mở Giao Diện Máy Chấm Công Riêng (Check-in / Check-out Kiosk)</span>
-              </button>
+            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-[11px] text-slate-600 flex items-center gap-2">
+              <ShieldCheck size={15} className="text-brand-600 shrink-0" />
+              <span>
+                Trạm Kiosk cũ đã ngừng hoạt động. Cán bộ đăng nhập tài khoản cá nhân để chấm công tại mục{' '}
+                <strong className="text-ink">Chấm công &amp; Khung giờ</strong>.
+              </span>
             </div>
 
             {isDevMode && (

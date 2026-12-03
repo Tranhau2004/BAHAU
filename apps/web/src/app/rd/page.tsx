@@ -19,7 +19,7 @@ import {
   ShieldCheck,
   FileCheck,
   Percent,
-  Sparkles,
+
   Layers,
   ChevronRight,
   Download,
@@ -450,7 +450,7 @@ export default function RdProjectsPage() {
     <AuthGuard>
       <div className="space-y-6 max-w-7xl mx-auto pb-12">
         {/* Banner Header */}
-        <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl p-6 sm:p-8 shadow-xl relative overflow-hidden border border-slate-800">
+        <div className="bg-brand-700 text-white rounded-2xl p-6 sm:p-8 shadow-xl relative overflow-hidden border border-brand-800">
           <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-indigo-500/10 via-transparent to-transparent pointer-events-none" />
           <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
             <div>
@@ -472,7 +472,7 @@ export default function RdProjectsPage() {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 onClick={() => setIsCreateModalOpen(true)}
-                className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-xl shadow-lg shadow-indigo-600/30 flex items-center gap-2 transition-all active:scale-95"
+                className="px-4 py-2.5 bg-ochre-500 hover:bg-ochre-600 text-white text-sm font-semibold rounded-xl shadow-sm flex items-center gap-2 transition-colors"
               >
                 <Plus size={16} />
                 <span>Đăng ký Đề cương / Hợp đồng</span>
@@ -480,7 +480,7 @@ export default function RdProjectsPage() {
 
               <Link
                 href="/rd/royalty"
-                className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-white/20 text-sm font-semibold rounded-xl flex items-center gap-2 transition-all"
+                className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-white/20 text-sm font-semibold rounded-xl flex items-center gap-2 transition-colors"
               >
                 <Award size={16} className="text-amber-300" />
                 <span>Hội đồng & Quyết toán Nhuận bút</span>
@@ -544,7 +544,8 @@ export default function RdProjectsPage() {
               <input
                 type="text"
                 placeholder="Tìm tên đề tài, mã số, chủ nhiệm / chủ trì..."
-                value={searchQuery}
+                aria-label="Tìm đề tài và dự án"
+                  value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full pl-9 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white"
               />
@@ -553,7 +554,8 @@ export default function RdProjectsPage() {
             {/* Filter Dropdowns */}
             <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
               <select
-                value={selectedType}
+                aria-label="Lọc theo loại công trình"
+                  value={selectedType}
                 onChange={(e) => setSelectedType(e.target.value)}
                 className="px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
@@ -564,7 +566,8 @@ export default function RdProjectsPage() {
               </select>
 
               <select
-                value={selectedLevel}
+                aria-label="Lọc theo cấp quản lý"
+                  value={selectedLevel}
                 onChange={(e) => setSelectedLevel(e.target.value)}
                 className="px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
@@ -576,7 +579,8 @@ export default function RdProjectsPage() {
               </select>
 
               <select
-                value={selectedStatus}
+                aria-label="Lọc theo trạng thái"
+                  value={selectedStatus}
                 onChange={(e) => setSelectedStatus(e.target.value)}
                 className="px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
@@ -759,7 +763,7 @@ export default function RdProjectsPage() {
                   </div>
                 </div>
                 <button
-                  onClick={() => setIsCreateModalOpen(false)}
+                  type="button" aria-label="Đóng hộp thoại đăng ký đề tài NCKH" onClick={() => setIsCreateModalOpen(false)}
                   className="p-2 hover:bg-slate-100 text-slate-400 hover:text-slate-600 rounded-lg"
                 >
                   <X size={18} />
@@ -768,10 +772,10 @@ export default function RdProjectsPage() {
 
               <form onSubmit={handleCreateProject} className="space-y-4 pt-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  <label htmlFor="rd-page-tsx-1" className="block text-xs font-semibold text-slate-700 mb-1">
                     Tên đề tài NCKH / Dự án Tư vấn Thiết kế *
                   </label>
-                  <input
+                  <input id="rd-page-tsx-1"
                     type="text"
                     required
                     placeholder="VD: Tư vấn thiết kế cảnh quan Quảng trường trung tâm..."
@@ -783,8 +787,8 @@ export default function RdProjectsPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Loại hình công trình</label>
-                    <select
+                    <label htmlFor="rd-page-tsx-2" className="block text-xs font-semibold text-slate-700 mb-1">Loại hình công trình</label>
+                    <select id="rd-page-tsx-2"
                       value={formType}
                       onChange={(e) => setFormType(e.target.value as RdProjectType)}
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -796,8 +800,8 @@ export default function RdProjectsPage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Cấp quản lý / Nguồn kinh phí</label>
-                    <select
+                    <label htmlFor="rd-page-tsx-3" className="block text-xs font-semibold text-slate-700 mb-1">Cấp quản lý / Nguồn kinh phí</label>
+                    <select id="rd-page-tsx-3"
                       value={formLevel}
                       onChange={(e) => setFormLevel(e.target.value as RdProjectLevel)}
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -812,10 +816,10 @@ export default function RdProjectsPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label htmlFor="rd-page-tsx-4" className="block text-xs font-semibold text-slate-700 mb-1">
                       Tổng kinh phí / Giá trị Hợp đồng (VNĐ) *
                     </label>
-                    <input
+                    <input id="rd-page-tsx-4"
                       type="number"
                       required
                       min={1000000}
@@ -827,10 +831,10 @@ export default function RdProjectsPage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label htmlFor="rd-page-tsx-5" className="block text-xs font-semibold text-slate-700 mb-1">
                       Tỷ lệ trích nộp Quỹ trường DAU (%)
                     </label>
-                    <input
+                    <input id="rd-page-tsx-5"
                       type="number"
                       min={10}
                       max={50}
@@ -846,8 +850,8 @@ export default function RdProjectsPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Ngày bắt đầu</label>
-                    <input
+                    <label htmlFor="rd-page-tsx-6" className="block text-xs font-semibold text-slate-700 mb-1">Ngày bắt đầu</label>
+                    <input id="rd-page-tsx-6"
                       type="date"
                       value={formStartDate}
                       onChange={(e) => setFormStartDate(e.target.value)}
@@ -855,8 +859,8 @@ export default function RdProjectsPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Ngày kết thúc</label>
-                    <input
+                    <label htmlFor="rd-page-tsx-7" className="block text-xs font-semibold text-slate-700 mb-1">Ngày kết thúc</label>
+                    <input id="rd-page-tsx-7"
                       type="date"
                       value={formEndDate}
                       onChange={(e) => setFormEndDate(e.target.value)}
@@ -864,8 +868,8 @@ export default function RdProjectsPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Đơn vị chủ trì</label>
-                    <select
+                    <label htmlFor="rd-page-tsx-8" className="block text-xs font-semibold text-slate-700 mb-1">Đơn vị chủ trì</label>
+                    <select id="rd-page-tsx-8"
                       value={formDepartment}
                       onChange={(e) => setFormDepartment(e.target.value)}
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -889,19 +893,22 @@ export default function RdProjectsPage() {
                     <input
                       type="text"
                       placeholder="Tên Chủ trì / Chủ nhiệm"
-                      value={formLeadName}
+                      aria-label="Tên chủ nhiệm"
+                  value={formLeadName}
                       onChange={(e) => setFormLeadName(e.target.value)}
                       className="px-2.5 py-1.5 border border-slate-300 rounded bg-white"
                     />
                     <input
                       type="text"
                       placeholder="Mã CBGV"
-                      value={formLeadCode}
+                      aria-label="Mã cán bộ chủ nhiệm"
+                  value={formLeadCode}
                       onChange={(e) => setFormLeadCode(e.target.value)}
                       className="px-2.5 py-1.5 border border-slate-300 rounded bg-white font-mono"
                     />
                     <select
-                      value={formLeadRole}
+                      aria-label="Vai trò chủ nhiệm"
+                  value={formLeadRole}
                       onChange={(e) => setFormLeadRole(e.target.value as RdTeamMemberRole)}
                       className="px-2 py-1.5 border border-slate-300 rounded bg-white"
                     >
@@ -913,7 +920,8 @@ export default function RdProjectsPage() {
                         type="number"
                         min={0}
                         max={100}
-                        value={formLeadPct}
+                        aria-label="Tỷ lệ chủ nhiệm"
+                  value={formLeadPct}
                         onChange={(e) => setFormLeadPct(Number(e.target.value))}
                         className="w-16 px-2 py-1.5 border border-slate-300 rounded bg-white"
                       />
@@ -926,19 +934,22 @@ export default function RdProjectsPage() {
                     <input
                       type="text"
                       placeholder="Tên Thành viên 2"
-                      value={formMember2Name}
+                      aria-label="Tên thành viên 2"
+                  value={formMember2Name}
                       onChange={(e) => setFormMember2Name(e.target.value)}
                       className="px-2.5 py-1.5 border border-slate-300 rounded bg-white"
                     />
                     <input
                       type="text"
                       placeholder="Mã CBGV"
-                      value={formMember2Code}
+                      aria-label="Mã cán bộ thành viên 2"
+                  value={formMember2Code}
                       onChange={(e) => setFormMember2Code(e.target.value)}
                       className="px-2.5 py-1.5 border border-slate-300 rounded bg-white font-mono"
                     />
                     <select
-                      value={formMember2Role}
+                      aria-label="Vai trò thành viên 2"
+                  value={formMember2Role}
                       onChange={(e) => setFormMember2Role(e.target.value as RdTeamMemberRole)}
                       className="px-2 py-1.5 border border-slate-300 rounded bg-white"
                     >
@@ -951,7 +962,8 @@ export default function RdProjectsPage() {
                         type="number"
                         min={0}
                         max={100}
-                        value={formMember2Pct}
+                        aria-label="Tỷ lệ thành viên 2"
+                  value={formMember2Pct}
                         onChange={(e) => setFormMember2Pct(Number(e.target.value))}
                         className="w-16 px-2 py-1.5 border border-slate-300 rounded bg-white"
                       />

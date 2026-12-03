@@ -879,6 +879,9 @@ export class WorkflowService {
               );
             }
 
+            // Level 2 canonical lock: share (employeeId, workDate) lock ordering with punch & import
+            await AttendanceService.acquireEmployeeDayLock(adj.employeeId, adj.workDate, tx);
+
             const adjUpdate = await tx.attendanceAdjustmentRequest.updateMany({
               where: { id: adj.id, status: "PENDING" },
               data: { status: "APPROVED" },

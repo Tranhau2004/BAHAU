@@ -155,10 +155,11 @@ export function NotificationDropdown() {
               </p>
             ) : (
               notifications.map((n) => (
-                <div
+                <button
+                  type="button"
                   key={n.id}
                   onClick={() => markAsRead(n.id)}
-                  className={`cursor-pointer py-2.5 px-2 rounded-lg transition-colors ${
+                  className={`w-full text-left cursor-pointer py-2.5 px-2 rounded-lg transition-colors ${
                     n.isRead ? "hover:bg-slate-50" : "bg-blue-50/60 hover:bg-blue-50"
                   }`}
                 >
@@ -183,7 +184,7 @@ export function NotificationDropdown() {
                   <p className="mt-1 pl-3.5 text-xs text-slate-600 line-clamp-2">
                     {n.content}
                   </p>
-                </div>
+                </button>
               ))
             )}
           </div>

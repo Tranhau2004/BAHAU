@@ -79,174 +79,13 @@ interface PeriodOption {
   isPkiSigned?: boolean;
 }
 
-const DEMO_PERIODS: PeriodOption[] = [
-  {
-    id: "00000000-0000-0000-0000-000000000001",
-    code: "KPI-2025-2026",
-    name: "Đánh giá & Xếp loại Cán bộ, Giảng viên Năm học 2025-2026",
-    academicYear: "2025-2026",
-    status: "OPEN",
-    isPkiSigned: false,
-  },
-];
-
-const DEMO_EVALUATIONS: KpiEvaluationSummary[] = [
-  {
-    id: "eval-dau-001",
-    periodId: "00000000-0000-0000-0000-000000000001",
-    periodName: "Đánh giá & Xếp loại Cán bộ, Giảng viên Năm học 2025-2026",
-    academicYear: "2025-2026",
-    templateId: "00000000-0000-0000-0000-000000000001",
-    templateName: "Bộ Tiêu chuẩn 3 Trụ Cột Đánh giá Giảng viên DAU",
-    targetType: "LECTURER",
-    employeeId: "DAU260001-ID",
-    employeeCode: "DAU260001",
-    employeeName: "PGS.TS. Trần Thị Bình",
-    unitName: "Khoa Kiến trúc",
-    positionName: "Trưởng khoa",
-    managerId: "DAU260005-ID",
-    managerName: "GS.TS. Nguyễn Hiệu Trưởng",
-    status: "IN_REVIEW",
-    totalSelfScore: 94.0,
-    totalManagerScore: 95.0,
-    totalFinalScore: 95.0,
-    ranking: "EXCELLENT",
-    teachingScore: 48.0,
-    researchScore: 33.0,
-    serviceScore: 14.0,
-    honorTitle: "CHIEN_SI_THI_DUA_CO_SO",
-    councilVote: {
-      votesYes: 7,
-      votesNo: 0,
-      totalVoters: 7,
-      approvalRatio: 100.0,
-      proposedHonorTitle: "CHIEN_SI_THI_DUA_CO_SO",
-      initiativeSummary: "Chủ nhiệm đề tài nghiên cứu đô thị biển thông minh và đồ án Studio 5 BIM",
-    },
-    managerComment: "Hoàn thành xuất sắc nhiệm vụ quản lý khoa và giảng dạy đồ án Studio kiến trúc.",
-    councilComment: "Hội đồng nhất trí biểu quyết 100% đề xuất Chiến sĩ thi đua cơ sở.",
-  },
-  {
-    id: "eval-dau-002",
-    periodId: "00000000-0000-0000-0000-000000000001",
-    periodName: "Đánh giá & Xếp loại Cán bộ, Giảng viên Năm học 2025-2026",
-    academicYear: "2025-2026",
-    templateId: "00000000-0000-0000-0000-000000000001",
-    templateName: "Bộ Tiêu chuẩn 3 Trụ Cột Đánh giá Giảng viên DAU",
-    targetType: "LECTURER",
-    employeeId: "DAU260003-ID",
-    employeeCode: "DAU260003",
-    employeeName: "ThS. Nguyễn Văn An",
-    unitName: "Khoa Kiến trúc",
-    positionName: "Giảng viên",
-    managerId: "DAU260001-ID",
-    managerName: "PGS.TS. Trần Thị Bình",
-    status: "SUBMITTED",
-    totalSelfScore: 91.5,
-    totalManagerScore: 90.0,
-    totalFinalScore: null,
-    ranking: "EXCELLENT",
-    teachingScore: 47.0,
-    researchScore: 30.5,
-    serviceScore: 14.0,
-    honorTitle: "LAO_DONG_TIEN_TIEN",
-    managerComment: "Giảng dạy nhiệt huyết, vượt giờ đồ án Studio xưởng.",
-  },
-  {
-    id: "eval-dau-003",
-    periodId: "00000000-0000-0000-0000-000000000001",
-    periodName: "Đánh giá & Xếp loại Cán bộ, Giảng viên Năm học 2025-2026",
-    academicYear: "2025-2026",
-    templateId: "00000000-0000-0000-0000-000000000001",
-    templateName: "Bộ Tiêu chuẩn 3 Trụ Cột Đánh giá Giảng viên DAU",
-    targetType: "LECTURER",
-    employeeId: "DAU260002-ID",
-    employeeCode: "DAU260002",
-    employeeName: "TS. Lê Hoàng Nam",
-    unitName: "Khoa Xây dựng",
-    positionName: "Phó Trưởng khoa",
-    managerId: "DAU260005-ID",
-    managerName: "GS.TS. Nguyễn Hiệu Trưởng",
-    status: "IN_REVIEW",
-    totalSelfScore: 86.0,
-    totalManagerScore: 86.0,
-    totalFinalScore: 86.0,
-    ranking: "GOOD",
-    teachingScore: 43.0,
-    researchScore: 29.0,
-    serviceScore: 14.0,
-    honorTitle: "LAO_DONG_TIEN_TIEN",
-    councilVote: {
-      votesYes: 6,
-      votesNo: 1,
-      totalVoters: 7,
-      approvalRatio: 85.7,
-      proposedHonorTitle: "LAO_DONG_TIEN_TIEN",
-    },
-    managerComment: "Hoàn thành tốt công tác quản lý chuyên môn và đào tạo.",
-  },
-  {
-    id: "eval-dau-004",
-    periodId: "00000000-0000-0000-0000-000000000001",
-    periodName: "Đánh giá & Xếp loại Cán bộ, Giảng viên Năm học 2025-2026",
-    academicYear: "2025-2026",
-    templateId: "00000000-0000-0000-0000-000000000001",
-    templateName: "Bộ Tiêu chuẩn 3 Trụ Cột Đánh giá Giảng viên DAU",
-    targetType: "LECTURER",
-    employeeId: "DAU260004-ID",
-    employeeCode: "DAU260004",
-    employeeName: "ThS. Phạm Thị Mai",
-    unitName: "Khoa Quy hoạch",
-    positionName: "Giảng viên",
-    managerId: "DAU260005-ID",
-    managerName: "GS.TS. Nguyễn Hiệu Trưởng",
-    status: "SUBMITTED",
-    totalSelfScore: 78.5,
-    totalManagerScore: 78.0,
-    totalFinalScore: null,
-    ranking: "GOOD",
-    teachingScore: 40.0,
-    researchScore: 25.0,
-    serviceScore: 13.0,
-    honorTitle: "LAO_DONG_TIEN_TIEN",
-  },
-  {
-    id: "eval-dau-005",
-    periodId: "00000000-0000-0000-0000-000000000001",
-    periodName: "Đánh giá & Xếp loại Cán bộ, Giảng viên Năm học 2025-2026",
-    academicYear: "2025-2026",
-    templateId: "00000000-0000-0000-0000-000000000001",
-    templateName: "Bộ Tiêu chuẩn 3 Trụ Cột Đánh giá Giảng viên DAU",
-    targetType: "LECTURER",
-    employeeId: "DAU260005-ID",
-    employeeCode: "DAU260005",
-    employeeName: "GS.TS. Nguyễn Hiệu Trưởng",
-    unitName: "Ban Giám hiệu",
-    positionName: "Hiệu trưởng",
-    status: "FINALIZED",
-    totalSelfScore: 98.0,
-    totalManagerScore: 98.0,
-    totalFinalScore: 98.0,
-    ranking: "EXCELLENT",
-    teachingScore: 49.0,
-    researchScore: 35.0,
-    serviceScore: 14.0,
-    honorTitle: "CHIEN_SI_THI_DUA_CO_SO",
-    councilVote: {
-      votesYes: 9,
-      votesNo: 0,
-      totalVoters: 9,
-      approvalRatio: 100.0,
-      proposedHonorTitle: "CHIEN_SI_THI_DUA_CO_SO",
-      initiativeSummary: "Đề án chuyển đổi số toàn diện và quy hoạch phân khu DAU",
-    },
-  },
-];
-
 export default function KpiManagementPage() {
-  const [periods, setPeriods] = useState<PeriodOption[]>(DEMO_PERIODS);
-  const [selectedPeriodId, setSelectedPeriodId] = useState(DEMO_PERIODS[0].id);
-  const [evaluations, setEvaluations] = useState<KpiEvaluationSummary[]>(DEMO_EVALUATIONS);
+  const [periods, setPeriods] = useState<PeriodOption[]>([]);
+  const [selectedPeriodId, setSelectedPeriodId] = useState("");
+  const [evaluations, setEvaluations] = useState<KpiEvaluationSummary[]>([]);
+  const [loadingPeriods, setLoadingPeriods] = useState(true);
+  const [loadingEvaluations, setLoadingEvaluations] = useState(false);
+  const [evaluationsLoaded, setEvaluationsLoaded] = useState(false);
   const [filterUnit, setFilterUnit] = useState<string>("ALL");
   const [filterRanking, setFilterRanking] = useState<string>("ALL");
   const [filterHonor, setFilterHonor] = useState<string>("ALL");
@@ -254,13 +93,13 @@ export default function KpiManagementPage() {
 
   // Modals state
   const [selectedEvalForCouncilVote, setSelectedEvalForCouncilVote] = useState<KpiEvaluationSummary | null>(null);
-  const [councilVoteYes, setCouncilVoteYes] = useState<number>(7);
-  const [councilVoteTotal, setCouncilVoteTotal] = useState<number>(7);
+  const [councilVoteYes, setCouncilVoteYes] = useState<string>("");
+  const [councilVoteTotal, setCouncilVoteTotal] = useState<string>("");
   const [councilProposedHonor, setCouncilProposedHonor] = useState<string>("CHIEN_SI_THI_DUA_CO_SO");
   const [councilInitiativeSummary, setCouncilInitiativeSummary] = useState<string>("");
 
   const [selectedEvalForFinalize, setSelectedEvalForFinalize] = useState<KpiEvaluationSummary | null>(null);
-  const [finalScoreInput, setFinalScoreInput] = useState<number>(90);
+  const [finalScoreInput, setFinalScoreInput] = useState<string>("");
   const [finalRankingInput, setFinalRankingInput] = useState<"EXCELLENT" | "GOOD" | "SATISFACTORY" | "UNSATISFACTORY">("EXCELLENT");
   const [councilCommentInput, setCouncilCommentInput] = useState<string>("");
 
@@ -287,10 +126,9 @@ export default function KpiManagementPage() {
           return;
         }
         const pData = await periodRes.json();
-        if (pData.success && Array.isArray(pData.data) && pData.data.length > 0) {
-          setPeriods(pData.data);
-          setSelectedPeriodId(pData.data[0].id);
-        }
+        if (!pData.success || !Array.isArray(pData.data)) throw new Error("Dữ liệu kỳ đánh giá không hợp lệ.");
+        setPeriods(pData.data);
+        setSelectedPeriodId(pData.data[0]?.id ?? "");
       } catch (err) {
         if (active) {
           setActionMessage({
@@ -298,6 +136,8 @@ export default function KpiManagementPage() {
             text: err instanceof Error ? err.message : "Lỗi kết nối máy chủ khi tải kỳ đánh giá KPI.",
           });
         }
+      } finally {
+        if (active) setLoadingPeriods(false);
       }
     }
     loadPeriods();
@@ -309,6 +149,9 @@ export default function KpiManagementPage() {
   useEffect(() => {
     if (!selectedPeriodId) return;
     let active = true;
+    setEvaluations([]);
+    setEvaluationsLoaded(false);
+    setLoadingEvaluations(true);
     async function loadEvaluations() {
       try {
         const evalRes = await fetch(
@@ -327,9 +170,9 @@ export default function KpiManagementPage() {
           return;
         }
         const eData = await evalRes.json();
-        if (eData.success && Array.isArray(eData.data)) {
-          setEvaluations(eData.data);
-        }
+        if (!eData.success || !Array.isArray(eData.data)) throw new Error("Dữ liệu đánh giá không hợp lệ.");
+        setEvaluations(eData.data);
+        setEvaluationsLoaded(true);
       } catch (err) {
         if (active) {
           setActionMessage({
@@ -337,6 +180,8 @@ export default function KpiManagementPage() {
             text: err instanceof Error ? err.message : "Lỗi kết nối khi tải danh sách KPI đơn vị.",
           });
         }
+      } finally {
+        if (active) setLoadingEvaluations(false);
       }
     }
     loadEvaluations();
@@ -378,11 +223,16 @@ export default function KpiManagementPage() {
   const handleSubmitCouncilVote = async () => {
     if (!selectedEvalForCouncilVote) return;
     setActionMessage(null);
-
+    const yes = Number(councilVoteYes);
+    const total = Number(councilVoteTotal);
+    if (councilVoteYes === "" || councilVoteTotal === "" || !Number.isInteger(yes) || !Number.isInteger(total) || yes < 0 || total < 1 || yes > total) {
+      setActionMessage({ type: "error", text: "Nhập số phiếu hợp lệ và không vượt tổng số cử tri." });
+      return;
+    }
     try {
       const payload = {
-        votesYes: councilVoteYes,
-        totalVoters: councilVoteTotal,
+        votesYes: yes,
+        totalVoters: total,
         proposedHonorTitle: councilProposedHonor,
         initiativeSummary: councilInitiativeSummary || null,
       };
@@ -426,10 +276,14 @@ export default function KpiManagementPage() {
   const handleSubmitFinalize = async () => {
     if (!selectedEvalForFinalize) return;
     setActionMessage(null);
-
+    const score = Number(finalScoreInput);
+    if (finalScoreInput === "" || !Number.isFinite(score) || score < 0 || score > 100) {
+      setActionMessage({ type: "error", text: "Nhập điểm chốt từ 0 đến 100." });
+      return;
+    }
     try {
       const payload = {
-        finalScore: finalScoreInput,
+        finalScore: score,
         ranking: finalRankingInput,
         councilComment: councilCommentInput || null,
       };
@@ -573,11 +427,11 @@ export default function KpiManagementPage() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 w-full flex flex-wrap items-center gap-3">
             {/* Tải Biên bản PDF NĐ 30 */}
             <button
               onClick={downloadReportPdf}
-              disabled={isDownloadingPdf}
+              disabled={isDownloadingPdf || !evaluationsLoaded}
               className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg border border-gray-300 bg-white text-gray-800 hover:bg-gray-50 shadow-sm transition disabled:opacity-50"
             >
               <Download className="w-4 h-4 text-gray-600" />
@@ -587,7 +441,7 @@ export default function KpiManagementPage() {
             {/* Ký số PKI Toàn thể Kỳ thi đua */}
             <button
               onClick={handleFinalizeWithPki}
-              disabled={isSigningPki}
+              disabled={isSigningPki || !evaluationsLoaded}
               className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg bg-blue-700 hover:bg-blue-800 text-white shadow-md transition disabled:opacity-50"
             >
               <KeyRound className="w-4 h-4 text-blue-200" />
@@ -619,11 +473,12 @@ export default function KpiManagementPage() {
         )}
 
         {/* Khung Chỉ Tiêu & Rào Chắn Pháp Lý (Luật Thi đua, Khen thưởng 2022) */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        {(loadingPeriods || loadingEvaluations) && <p role="status">Đang tải dữ liệu đánh giá...</p>}
+        {evaluationsLoaded && <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-sm space-y-1">
             <span className="text-xs font-medium text-gray-500 uppercase">Tổng số CBGV đánh giá</span>
             <div className="text-2xl font-black text-gray-900">{totalEvaluated} cán bộ</div>
-            <span className="text-xs text-gray-500">100% hồ sơ đã nộp phiếu</span>
+            <span className="text-xs text-gray-500">Hồ sơ trong kỳ đã chọn</span>
           </div>
 
           <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-sm space-y-1">
@@ -678,18 +533,19 @@ export default function KpiManagementPage() {
               )}
             </span>
           </div>
-        </div>
+        </div>}
 
         {/* Bảng Bộ Lọc Tìm Kiếm */}
-        <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-gray-500 mb-1">Kỳ đánh giá:</label>
-              <select
+        <div className="min-w-0 bg-white p-4 rounded-xl border border-gray-200 shadow-sm flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0 w-full flex flex-wrap items-center gap-3">
+            <div className="min-w-0 max-w-full">
+              <label htmlFor="kpi-manage-field-1" className="block text-xs font-semibold text-gray-500 mb-1">Kỳ đánh giá:</label>
+              <select id="kpi-manage-field-1"
                 value={selectedPeriodId}
                 onChange={(e) => setSelectedPeriodId(e.target.value)}
-                className="text-xs border border-gray-300 rounded-lg px-3 py-1.5 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                className="max-w-full text-xs border border-gray-300 rounded-lg px-3 py-1.5 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
               >
+                {periods.length === 0 && <option value="">Không có kỳ đánh giá</option>}
                 {periods.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -699,11 +555,11 @@ export default function KpiManagementPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-gray-500 mb-1">Đơn vị (Khoa/Phòng):</label>
-              <select
+              <label htmlFor="kpi-manage-field-2" className="block text-xs font-semibold text-gray-500 mb-1">Đơn vị (Khoa/Phòng):</label>
+              <select id="kpi-manage-field-2"
                 value={filterUnit}
                 onChange={(e) => setFilterUnit(e.target.value)}
-                className="text-xs border border-gray-300 rounded-lg px-3 py-1.5 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                className="max-w-full text-xs border border-gray-300 rounded-lg px-3 py-1.5 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
               >
                 <option value="ALL">Tất cả đơn vị</option>
                 <option value="Khoa Kiến trúc">Khoa Kiến trúc</option>
@@ -714,11 +570,11 @@ export default function KpiManagementPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-gray-500 mb-1">Xếp loại thi đua:</label>
-              <select
+              <label htmlFor="kpi-manage-field-3" className="block text-xs font-semibold text-gray-500 mb-1">Xếp loại thi đua:</label>
+              <select id="kpi-manage-field-3"
                 value={filterRanking}
                 onChange={(e) => setFilterRanking(e.target.value)}
-                className="text-xs border border-gray-300 rounded-lg px-3 py-1.5 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                className="max-w-full text-xs border border-gray-300 rounded-lg px-3 py-1.5 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
               >
                 <option value="ALL">Tất cả xếp loại</option>
                 <option value="EXCELLENT">Loại A - Xuất sắc (≥ 90đ)</option>
@@ -729,11 +585,11 @@ export default function KpiManagementPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-gray-500 mb-1">Danh hiệu đề xuất:</label>
-              <select
+              <label htmlFor="kpi-manage-field-4" className="block text-xs font-semibold text-gray-500 mb-1">Danh hiệu đề xuất:</label>
+              <select id="kpi-manage-field-4"
                 value={filterHonor}
                 onChange={(e) => setFilterHonor(e.target.value)}
-                className="text-xs border border-gray-300 rounded-lg px-3 py-1.5 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                className="max-w-full text-xs border border-gray-300 rounded-lg px-3 py-1.5 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
               >
                 <option value="ALL">Tất cả danh hiệu</option>
                 <option value="CHIEN_SI_THI_DUA_CO_SO">Chiến sĩ thi đua cơ sở</option>
@@ -743,8 +599,8 @@ export default function KpiManagementPage() {
           </div>
 
           <div className="w-full md:w-64">
-            <label className="block text-xs font-semibold text-gray-500 mb-1">Tìm kiếm:</label>
-            <input
+            <label htmlFor="kpi-manage-field-5" className="block text-xs font-semibold text-gray-500 mb-1">Tìm kiếm:</label>
+            <input id="kpi-manage-field-5"
               type="text"
               placeholder="Tên giảng viên hoặc mã DAU..."
               value={searchTerm}
@@ -755,7 +611,7 @@ export default function KpiManagementPage() {
         </div>
 
         {/* Danh Sách Đánh Giá & Bình Bầu */}
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+        {evaluationsLoaded && <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between bg-slate-50">
             <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wider flex items-center gap-2">
               <Users className="w-4 h-4 text-blue-700" />
@@ -876,8 +732,8 @@ export default function KpiManagementPage() {
                           <button
                             onClick={() => {
                               setSelectedEvalForCouncilVote(ev);
-                              setCouncilVoteYes(ev.councilVote?.votesYes || 7);
-                              setCouncilVoteTotal(ev.councilVote?.totalVoters || 7);
+                              setCouncilVoteYes(ev.councilVote ? String(ev.councilVote.votesYes) : "");
+                              setCouncilVoteTotal(ev.councilVote ? String(ev.councilVote.totalVoters) : "");
                               setCouncilProposedHonor(ev.honorTitle || "CHIEN_SI_THI_DUA_CO_SO");
                               setCouncilInitiativeSummary(ev.councilVote?.initiativeSummary || "");
                             }}
@@ -890,9 +746,9 @@ export default function KpiManagementPage() {
                           <button
                             onClick={() => {
                               setSelectedEvalForFinalize(ev);
-                              const score = ev.totalFinalScore ?? ev.totalManagerScore ?? ev.totalSelfScore ?? 90;
-                              setFinalScoreInput(score);
-                              setFinalRankingInput(score >= 90 ? "EXCELLENT" : score >= 70 ? "GOOD" : "SATISFACTORY");
+                              const score = ev.totalFinalScore ?? ev.totalManagerScore ?? ev.totalSelfScore;
+                              setFinalScoreInput(score == null ? "" : String(score));
+                              if (score != null) setFinalRankingInput(score >= 90 ? "EXCELLENT" : score >= 70 ? "GOOD" : score >= 50 ? "SATISFACTORY" : "UNSATISFACTORY");
                               setCouncilCommentInput(ev.councilComment || "");
                             }}
                             className="inline-flex items-center px-2.5 py-1 text-xs font-bold rounded text-white bg-purple-700 hover:bg-purple-800 shadow-sm transition"
@@ -907,7 +763,7 @@ export default function KpiManagementPage() {
               </tbody>
             </table>
           </div>
-        </div>
+        </div>}
 
         {/* MODAL 1: Hội Đồng Khoa Biểu Quyết Bình Bầu Danh Hiệu Thi Đua */}
         {selectedEvalForCouncilVote && (
@@ -927,6 +783,7 @@ export default function KpiManagementPage() {
                 </div>
                 <button
                   onClick={() => setSelectedEvalForCouncilVote(null)}
+                  aria-label="Đóng biểu quyết hội đồng"
                   className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100"
                 >
                   <X size={18} />
@@ -954,8 +811,8 @@ export default function KpiManagementPage() {
               {/* Form Biểu Quyết */}
               <div className="space-y-4">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Danh hiệu thi đua đề xuất:</label>
-                  <select
+                  <label htmlFor="kpi-manage-field-6" className="block text-xs font-bold text-gray-700 mb-1">Danh hiệu thi đua đề xuất:</label>
+                  <select id="kpi-manage-field-6"
                     value={councilProposedHonor}
                     onChange={(e) => setCouncilProposedHonor(e.target.value)}
                     className="w-full text-xs font-semibold border border-gray-300 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-amber-500"
@@ -972,37 +829,37 @@ export default function KpiManagementPage() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1">Số phiếu tán thành:</label>
-                    <input
+                    <label htmlFor="kpi-manage-field-7" className="block text-xs font-bold text-gray-700 mb-1">Số phiếu tán thành:</label>
+                    <input id="kpi-manage-field-7"
                       type="number"
                       min="0"
-                      max={councilVoteTotal}
+                      max={councilVoteTotal || undefined}
                       value={councilVoteYes}
-                      onChange={(e) => setCouncilVoteYes(parseInt(e.target.value) || 0)}
+                      onChange={(e) => setCouncilVoteYes(e.target.value)}
                       className="w-full text-xs font-bold border border-gray-300 rounded-lg px-3 py-2 text-center focus:outline-none focus:ring-2 focus:ring-amber-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1">Tổng số cử tri (Hội đồng):</label>
-                    <input
+                    <label htmlFor="kpi-manage-field-8" className="block text-xs font-bold text-gray-700 mb-1">Tổng số cử tri (Hội đồng):</label>
+                    <input id="kpi-manage-field-8"
                       type="number"
                       min="1"
                       value={councilVoteTotal}
-                      onChange={(e) => setCouncilVoteTotal(parseInt(e.target.value) || 1)}
+                      onChange={(e) => setCouncilVoteTotal(e.target.value)}
                       className="w-full text-xs font-bold border border-gray-300 rounded-lg px-3 py-2 text-center focus:outline-none focus:ring-2 focus:ring-amber-500"
                     />
                   </div>
                 </div>
 
                 <div className="text-xs font-semibold text-emerald-700">
-                  Tỷ lệ biểu quyết tán thành: {Math.round((councilVoteYes / councilVoteTotal) * 1000) / 10}% ({councilVoteYes >= councilVoteTotal / 2 ? "Đạt điều kiện ≥ 50%" : "Chưa đạt"})
+                  Tỷ lệ biểu quyết tán thành: {councilVoteYes !== "" && Number(councilVoteTotal) > 0 ? `${Math.round((Number(councilVoteYes) / Number(councilVoteTotal)) * 1000) / 10}%` : "Chưa đủ thông tin"}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                  <label htmlFor="kpi-manage-field-9" className="block text-xs font-bold text-gray-700 mb-1">
                     Tóm tắt sáng kiến / Đồ án kiến trúc thực tế đạt giải (Minh chứng CSTĐCS):
                   </label>
-                  <textarea
+                  <textarea id="kpi-manage-field-9"
                     rows={3}
                     value={councilInitiativeSummary}
                     onChange={(e) => setCouncilInitiativeSummary(e.target.value)}
@@ -1022,7 +879,8 @@ export default function KpiManagementPage() {
                 </button>
                 <button
                   onClick={handleSubmitCouncilVote}
-                  className="px-5 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-lg shadow-sm transition"
+                  disabled={councilVoteYes === "" || councilVoteTotal === "" || !Number.isInteger(Number(councilVoteYes)) || !Number.isInteger(Number(councilVoteTotal)) || Number(councilVoteYes) < 0 || Number(councilVoteTotal) < 1 || Number(councilVoteYes) > Number(councilVoteTotal)}
+                  className="px-5 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-lg shadow-sm transition disabled:opacity-50"
                 >
                   Lưu Biên Bản Biểu Quyết
                 </button>
@@ -1046,6 +904,7 @@ export default function KpiManagementPage() {
                 </div>
                 <button
                   onClick={() => setSelectedEvalForFinalize(null)}
+                  aria-label="Đóng chốt kết quả"
                   className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100"
                 >
                   <X size={18} />
@@ -1054,25 +913,25 @@ export default function KpiManagementPage() {
 
               <div className="space-y-4">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Điểm chốt cuối cùng (/100đ):</label>
-                  <input
+                  <label htmlFor="kpi-manage-field-10" className="block text-xs font-bold text-gray-700 mb-1">Điểm chốt cuối cùng (/100đ):</label>
+                  <input id="kpi-manage-field-10"
                     type="number"
                     min="0"
                     max="100"
                     step="0.5"
                     value={finalScoreInput}
                     onChange={(e) => {
-                      const sc = parseFloat(e.target.value) || 0;
-                      setFinalScoreInput(sc);
-                      setFinalRankingInput(sc >= 90 ? "EXCELLENT" : sc >= 70 ? "GOOD" : sc >= 50 ? "SATISFACTORY" : "UNSATISFACTORY");
+                      const sc = Number(e.target.value);
+                      setFinalScoreInput(e.target.value);
+                      if (e.target.value !== "") setFinalRankingInput(sc >= 90 ? "EXCELLENT" : sc >= 70 ? "GOOD" : sc >= 50 ? "SATISFACTORY" : "UNSATISFACTORY");
                     }}
                     className="w-full text-base font-bold border border-purple-300 rounded-lg px-3 py-2 text-purple-900 focus:outline-none focus:ring-2 focus:ring-purple-500"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Xếp loại thi đua viên chức:</label>
-                  <select
+                  <label htmlFor="kpi-manage-field-11" className="block text-xs font-bold text-gray-700 mb-1">Xếp loại thi đua viên chức:</label>
+                  <select id="kpi-manage-field-11"
                     value={finalRankingInput}
                     onChange={(e) => setFinalRankingInput(e.target.value as any)}
                     className="w-full text-xs font-bold border border-gray-300 rounded-lg px-3 py-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-purple-500"
@@ -1085,8 +944,8 @@ export default function KpiManagementPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Ý kiến kết luận của Hội đồng:</label>
-                  <textarea
+                  <label htmlFor="kpi-manage-field-12" className="block text-xs font-bold text-gray-700 mb-1">Ý kiến kết luận của Hội đồng:</label>
+                  <textarea id="kpi-manage-field-12"
                     rows={3}
                     value={councilCommentInput}
                     onChange={(e) => setCouncilCommentInput(e.target.value)}
@@ -1105,7 +964,8 @@ export default function KpiManagementPage() {
                 </button>
                 <button
                   onClick={handleSubmitFinalize}
-                  className="px-5 py-2 text-xs font-bold text-white bg-purple-700 hover:bg-purple-800 rounded-lg shadow-sm transition"
+                  disabled={finalScoreInput === "" || !Number.isFinite(Number(finalScoreInput)) || Number(finalScoreInput) < 0 || Number(finalScoreInput) > 100}
+                  className="px-5 py-2 text-xs font-bold text-white bg-purple-700 hover:bg-purple-800 rounded-lg shadow-sm transition disabled:opacity-50"
                 >
                   Ban Hành Xếp Loại
                 </button>

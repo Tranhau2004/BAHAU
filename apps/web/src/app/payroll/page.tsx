@@ -342,9 +342,10 @@ export default function PayrollPage() {
                 <Calendar size={14} className="text-slate-400" />
                 <span className="text-slate-500 font-medium">Kỳ:</span>
                 <select
-                  value={month}
+                  aria-label="Tháng kỳ lương"
+                value={month}
                   onChange={(e) => setMonth(Number(e.target.value))}
-                  className="bg-transparent font-bold text-ink focus:outline-none"
+                  className="bg-transparent font-bold text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                 >
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => (
                     <option key={m} value={m}>
@@ -354,12 +355,14 @@ export default function PayrollPage() {
                 </select>
                 <span>/</span>
                 <select
-                  value={year}
+                  aria-label="Năm kỳ lương"
+                value={year}
                   onChange={(e) => setYear(Number(e.target.value))}
-                  className="bg-transparent font-bold text-ink focus:outline-none"
+                  className="bg-transparent font-bold text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
                 >
-                  <option value={2026}>2026</option>
-                  <option value={2025}>2025</option>
+                  {Array.from({ length: 101 }, (_, i) => 2100 - i).map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
                 </select>
               </div>
 
@@ -392,7 +395,7 @@ export default function PayrollPage() {
                 <CheckCircle2 size={16} className="text-emerald-600" />
                 <span>{successMessage}</span>
               </div>
-              <button onClick={() => setSuccessMessage(null)}>
+              <button aria-label="Đóng thông báo thành công" onClick={() => setSuccessMessage(null)}>
                 <X size={14} />
               </button>
             </div>
@@ -682,9 +685,10 @@ export default function PayrollPage() {
               <Calendar size={14} className="text-slate-400" />
               <span className="text-slate-500 font-medium">Kỳ lương:</span>
               <select
+                aria-label="Tháng kỳ lương"
                 value={month}
                 onChange={(e) => setMonth(Number(e.target.value))}
-                className="bg-transparent font-bold text-ink focus:outline-none"
+                className="bg-transparent font-bold text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
               >
                 {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => (
                   <option key={m} value={m}>
@@ -694,12 +698,14 @@ export default function PayrollPage() {
               </select>
               <span>/</span>
               <select
+                aria-label="Năm kỳ lương"
                 value={year}
                 onChange={(e) => setYear(Number(e.target.value))}
-                className="bg-transparent font-bold text-ink focus:outline-none"
+                className="bg-transparent font-bold text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
               >
-                <option value={2026}>2026</option>
-                <option value={2025}>2025</option>
+                {Array.from({ length: 101 }, (_, i) => 2100 - i).map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
               </select>
             </div>
 
@@ -765,7 +771,7 @@ export default function PayrollPage() {
               <CheckCircle2 size={16} className="text-emerald-600" />
               <span>{successMessage}</span>
             </div>
-            <button onClick={() => setSuccessMessage(null)}>
+            <button aria-label="Đóng thông báo thành công" onClick={() => setSuccessMessage(null)}>
               <X size={14} />
             </button>
           </div>
@@ -777,7 +783,7 @@ export default function PayrollPage() {
               <AlertTriangle size={16} className="text-red-600 shrink-0" />
               <span>{errorMessage}</span>
             </div>
-            <button onClick={() => setErrorMessage(null)}>
+            <button aria-label="Đóng thông báo lỗi" onClick={() => setErrorMessage(null)}>
               <X size={14} />
             </button>
           </div>
@@ -855,7 +861,7 @@ export default function PayrollPage() {
 
           <form onSubmit={handleSearch} className="relative flex-1 max-w-xs">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
+            <input aria-label="Tìm theo tên, mã cán bộ hoặc nội dung"
               type="text"
               placeholder="Tìm tên, mã CBGV..."
               value={searchQuery}
