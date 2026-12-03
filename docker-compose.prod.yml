@@ -1,0 +1,208 @@
+# =============================================================================
+# BAHAU HRMS — Production Docker Compose
+# Topology: Internet -> Caddy (HTTPS + overwrite X-Forwarded-For)
+#             -> /api/* -> api:4000 (bahau_edge + bahau_internal)
+#             -> /*     -> web:3000 (bahau_edge)
+#           api & migrator -> postgres:5432 (bahau_internal, isolated)
+#
+# Usage (built-in Caddy HTTPS):
+#   docker compose -f docker-compose.prod.yml up -d
+# Usage (VPS already running host Nginx / Cloudflare Tunnel):
+#   docker compose -f docker-compose.prod.yml -f docker-compose.host-proxy.yml up -d
+# =============================================================================
+
+name: bahau
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: bahau-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - bahau_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+
+  migrator:
+    image: ghcr.io/${IMAGE_PREFIX:?IMAGE_PREFIX is required}/migrator:${IMAGE_TAG:-latest}
+    profiles: ["ops"]
+    restart: "no"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+      TZ: Asia/Ho_Chi_Minh
+    networks:
+      - bahau_internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *default-logging
+
+  api:
+    image: ghcr.io/${IMAGE_PREFIX:?IMAGE_PREFIX is required}/api:${IMAGE_TAG:-latest}
+    container_name: bahau-api
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 20s
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      TZ: Asia/Ho_Chi_Minh
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET is required}
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS is required}
+      WEB_BASE_URL: ${WEB_BASE_URL:-}
+      # Trust ONLY the dedicated edge bridge subnet (Caddy reverse proxy).
+      # NEVER set TRUST_PROXY=true or *.
+      TRUST_PROXY: ${TRUST_PROXY:-172.28.0.0/24}
+      ATTENDANCE_PUNCH_ENABLED: ${ATTENDANCE_PUNCH_ENABLED:-true}
+      ATTENDANCE_PUNCH_RATE_LIMIT_PER_USER_PER_MIN: ${ATTENDANCE_PUNCH_RATE_LIMIT_PER_USER_PER_MIN:-20}
+      ATTENDANCE_PUNCH_RATE_LIMIT_PER_IP_PER_MIN: ${ATTENDANCE_PUNCH_RATE_LIMIT_PER_IP_PER_MIN:-600}
+      ATTENDANCE_DEFAULT_MAX_ACCURACY_METERS: ${ATTENDANCE_DEFAULT_MAX_ACCURACY_METERS:-50}
+      ATTENDANCE_DEFAULT_MAX_LOCATION_AGE_SECONDS: ${ATTENDANCE_DEFAULT_MAX_LOCATION_AGE_SECONDS:-30}
+      ATTENDANCE_DEFAULT_MAX_CLOCK_SKEW_SECONDS: ${ATTENDANCE_DEFAULT_MAX_CLOCK_SKEW_SECONDS:-60}
+      ATTENDANCE_EVIDENCE_RETENTION_DAYS: ${ATTENDANCE_EVIDENCE_RETENTION_DAYS:-90}
+      UPLOAD_STORAGE_DIR: /app/storage/uploads
+      PKI_KEYPAIR_PATH: /app/storage/pki/dau-keypair.json
+      PKI_PRIVATE_KEY_PEM: ${PKI_PRIVATE_KEY_PEM:-}
+      PKI_PUBLIC_KEY_PEM: ${PKI_PUBLIC_KEY_PEM:-}
+      CODEX_API_KEY: ${CODEX_API_KEY:-}
+      CODEX_BASE_URL: ${CODEX_BASE_URL:-https://api.modelapi.vn/v1}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      ALLOWED_AI_HOSTS: ${ALLOWED_AI_HOSTS:-}
+      BAHAU_AI_LOG_PATH: ${BAHAU_AI_LOG_PATH:-}
+      SHUTDOWN_TIMEOUT_MS: ${SHUTDOWN_TIMEOUT_MS:-15000}
+    volumes:
+      - bahau_storage:/app/storage
+    tmpfs:
+      - /tmp:size=64M,mode=1777
+    networks:
+      - bahau_edge
+      - bahau_internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/api/v1/health').then(r => r.ok ? r.json() : Promise.reject(r.status)).then(j => process.exit(j?.data?.database === 'connected' ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 1024M
+
+  web:
+    image: ghcr.io/${IMAGE_PREFIX:?IMAGE_PREFIX is required}/web:${IMAGE_TAG:-latest}
+    container_name: bahau-web
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 15s
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+      TZ: Asia/Ho_Chi_Minh
+      API_URL: http://api:4000
+    tmpfs:
+      - /tmp:size=64M,mode=1777
+    networks:
+      - bahau_edge
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/login').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+
+  proxy:
+    image: caddy:2.9-alpine
+    container_name: bahau-proxy
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-:80}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - bahau_edge
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+networks:
+  bahau_edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+  bahau_internal:
+    driver: bridge
+    internal: true
+
+volumes:
+  postgres_data:
+    driver: local
+  bahau_storage:
+    driver: local
+  caddy_data:
+    driver: local
+  caddy_config:
+    driver: local

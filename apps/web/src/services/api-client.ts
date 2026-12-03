@@ -3,6 +3,17 @@
  * Kết nối giữa Next.js UI và Backend API (Port 4000 hoặc same-origin rewrite /api/v1/*)
  */
 
+import type {
+  AttendancePunchRequestInput,
+  AttendancePunchResponseDto,
+  AttendancePunchStatusDto,
+  AttendanceRecordEvidenceDto,
+  AttendanceSiteDto,
+  AttendanceSitesResponseDto,
+  CreateAttendanceSiteInput,
+  UpdateAttendanceSitePolicyInput,
+} from '@bahau/contracts'
+
 const DEFAULT_SERVER_API_URL = 'http://127.0.0.1:4000'
 const SESSION_KEY = 'bahau_session_id'
 
@@ -35,6 +46,7 @@ export interface ApiResponse<T = any> {
 
 export interface ApiRequestOptions extends RequestInit {
   _retried?: boolean
+  timeoutMs?: number
 }
 
 export interface ApiClientResult<T = any> {
@@ -42,6 +54,11 @@ export interface ApiClientResult<T = any> {
   status: number
   data?: T
   error?: string
+  errorCode?: string
+  errorDetails?: any
+  retryAfterSeconds?: number
+  isTimeout?: boolean
+  isNetworkError?: boolean
   pagination?: ApiPagination
   meta?: ApiResponse['meta']
 }
@@ -190,7 +207,7 @@ class ApiClient {
   ): Promise<ApiClientResult<T>> {
     const normalizedPath = path.startsWith('/') ? path : `/${path}`
     const url = `${this.getBaseUrl()}${normalizedPath}`
-    const { _retried, ...fetchOptions } = options
+    const { _retried, timeoutMs, ...fetchOptions } = options
     const headers = new Headers(fetchOptions.headers || {})
 
     if (!headers.has('Content-Type') && !(fetchOptions.body instanceof FormData)) {
@@ -203,7 +220,12 @@ class ApiClient {
     }
 
     const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 6000)
+    const effectiveTimeoutMs = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 6000
+    let timedOut = false
+    const timeoutId = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, effectiveTimeoutMs)
 
     try {
       const response = await fetch(url, {
@@ -240,19 +262,49 @@ class ApiClient {
         this.clearSessionOnUnauthorized()
       }
 
+      const retryAfterRaw = response.headers.get('Retry-After')
+      let retryAfterSeconds: number | undefined
+      if (retryAfterRaw) {
+        const numeric = Number(retryAfterRaw)
+        if (Number.isFinite(numeric) && numeric > 0) {
+          retryAfterSeconds = Math.ceil(numeric)
+        } else {
+          const parsedDate = Date.parse(retryAfterRaw)
+          if (!Number.isNaN(parsedDate)) {
+            const deltaSec = Math.ceil((parsedDate - Date.now()) / 1000)
+            if (deltaSec > 0) retryAfterSeconds = deltaSec
+          }
+        }
+      }
+
       const errorMessage = json?.error?.message || json?.message || `HTTP ${response.status}`
+      const errorCode =
+        typeof json?.error?.code === 'string'
+          ? json.error.code
+          : typeof json?.code === 'string'
+            ? json.code
+            : undefined
       return {
         ok: false,
         status: response.status,
         error: errorMessage,
+        errorCode,
+        errorDetails: json?.error?.details,
+        retryAfterSeconds,
         pagination: json?.pagination ?? json?.meta?.pagination,
         meta: json?.meta,
       }
     } catch (err: any) {
+      const isTimeout = timedOut || err?.name === 'AbortError'
       return {
         ok: false,
         status: 0,
-        error: err?.message || 'Network request failed',
+        error: isTimeout
+          ? 'Yêu cầu tới máy chủ quá thời gian chờ.'
+          : err?.message || 'Network request failed',
+        errorCode: isTimeout ? 'REQUEST_TIMEOUT' : 'NETWORK_ERROR',
+        isTimeout,
+        isNetworkError: !isTimeout,
       }
     } finally {
       clearTimeout(timeoutId)
@@ -272,7 +324,7 @@ class ApiClient {
         employeeCode: 'DAU260003',
         fullName: 'ThS. Nguyễn Văn An',
         roles: ['ROLE_EMPLOYEE'],
-        permissions: ['attendance:view_own', 'leave:create_request', 'payroll:view_own'],
+        permissions: ['attendance:view_own', 'attendance:punch_own', 'leave:create_request', 'payroll:view_own'],
         unitsManaged: [],
         unitName: 'Khoa Kiến trúc',
         title: 'Giảng viên',
@@ -284,7 +336,14 @@ class ApiClient {
         employeeCode: 'DAU260001',
         fullName: 'PGS.TS. Trần Thị Bình',
         roles: ['ROLE_UNIT_HEAD'],
-        permissions: ['attendance:view_unit', 'workflow:approve_unit', 'payroll:view_all'],
+        permissions: [
+          'attendance:view_own',
+          'attendance:punch_own',
+          'attendance:view_unit',
+          'attendance:view_evidence',
+          'workflow:approve_unit',
+          'payroll:view_all',
+        ],
         unitsManaged: ['unit-arch'],
         unitName: 'Khoa Kiến trúc',
         title: 'Trưởng khoa',
@@ -296,7 +355,17 @@ class ApiClient {
         employeeCode: 'DAU260008',
         fullName: 'ThS. Lê Minh Cường',
         roles: ['ROLE_HR_OFFICER'],
-        permissions: ['payroll:view_all', 'payroll:calculate', 'payroll:submit', 'attendance:view_all', 'attendance:lock_period'],
+        permissions: [
+          'payroll:view_all',
+          'payroll:calculate',
+          'payroll:submit',
+          'attendance:view_own',
+          'attendance:punch_own',
+          'attendance:view_all',
+          'attendance:lock_period',
+          'attendance:manage_policy',
+          'attendance:view_evidence',
+        ],
         unitsManaged: [],
         unitName: 'Phòng TCHC',
         title: 'Chuyên viên TCHC',
@@ -308,7 +377,17 @@ class ApiClient {
         employeeCode: 'DAU260008',
         fullName: 'ThS. Lê Minh Cường',
         roles: ['ROLE_HR_OFFICER'],
-        permissions: ['payroll:view_all', 'payroll:calculate', 'payroll:submit', 'attendance:view_all', 'attendance:lock_period'],
+        permissions: [
+          'payroll:view_all',
+          'payroll:calculate',
+          'payroll:submit',
+          'attendance:view_own',
+          'attendance:punch_own',
+          'attendance:view_all',
+          'attendance:lock_period',
+          'attendance:manage_policy',
+          'attendance:view_evidence',
+        ],
         unitsManaged: [],
         unitName: 'Phòng TCHC',
         title: 'Trưởng phòng TCHC',
@@ -320,7 +399,15 @@ class ApiClient {
         employeeCode: 'DAU260002',
         fullName: 'GS.TS. Hoàng Đức Dũng',
         roles: ['ROLE_RECTOR'],
-        permissions: ['payroll:view_all', 'payroll:approve', 'attendance:view_all', 'executive:all'],
+        permissions: [
+          'payroll:view_all',
+          'payroll:approve',
+          'attendance:view_own',
+          'attendance:punch_own',
+          'attendance:view_all',
+          'attendance:view_evidence',
+          'executive:all',
+        ],
         unitsManaged: [],
         unitName: 'Ban Giám hiệu',
         title: 'Hiệu trưởng',
@@ -332,7 +419,17 @@ class ApiClient {
         employeeCode: 'DAU260000',
         fullName: 'KS. Phạm Quản Trị',
         roles: ['ROLE_SYSADMIN', 'ROLE_HR_OFFICER', 'ROLE_RECTOR'],
-        permissions: ['payroll:view_all', 'payroll:calculate', 'payroll:submit', 'payroll:approve', 'attendance:view_all'],
+        permissions: [
+          'payroll:view_all',
+          'payroll:calculate',
+          'payroll:submit',
+          'payroll:approve',
+          'attendance:view_own',
+          'attendance:punch_own',
+          'attendance:view_all',
+          'attendance:manage_policy',
+          'attendance:view_evidence',
+        ],
         unitsManaged: [],
         unitName: 'Trung tâm CNTT',
         title: 'Quản trị hệ thống',
@@ -959,6 +1056,136 @@ class ApiClient {
       return await this.request(`/api/v1/overtime/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       })
+    },
+  }
+
+  // ===========================================================================
+  // ATTENDANCE (PERSONAL IP + GEOLOCATION PUNCH, HR POLICY & EVIDENCE)
+  // Legacy face-checkin / face-checkout / kiosk-* endpoints are retired (410).
+  // ===========================================================================
+  public attendance = {
+    getMyAttendance: async (month: number, year: number) => {
+      return await this.request(
+        `/api/v1/attendance/me?month=${encodeURIComponent(String(month))}&year=${encodeURIComponent(String(year))}`,
+        { method: 'GET', cache: 'no-store' }
+      )
+    },
+
+    getUnitAttendance: async (params: { month: number; year: number; unitId?: string }) => {
+      const q = new URLSearchParams({
+        month: String(params.month),
+        year: String(params.year),
+      })
+      if (params.unitId) q.set('unitId', params.unitId)
+      return await this.request(`/api/v1/attendance/unit?${q.toString()}`, {
+        method: 'GET',
+        cache: 'no-store',
+      })
+    },
+
+    getPunchStatus: async () => {
+      return await this.request<AttendancePunchStatusDto>('/api/v1/attendance/punch-status', {
+        method: 'GET',
+        cache: 'no-store',
+      })
+    },
+
+    /**
+     * Strict personal attendance punch payload:
+     * NEVER sends employeeId, occurredAt/timestamp, or clientIp.
+     */
+    punch: async (payload: AttendancePunchRequestInput) => {
+      const strictBody: AttendancePunchRequestInput = {
+        action: payload.action,
+        idempotencyKey: payload.idempotencyKey,
+        location: {
+          latitude: payload.location.latitude,
+          longitude: payload.location.longitude,
+          accuracyMeters: payload.location.accuracyMeters,
+          sampledAt: payload.location.sampledAt,
+        },
+      }
+      return await this.request<AttendancePunchResponseDto>('/api/v1/attendance/punch', {
+        method: 'POST',
+        body: JSON.stringify(strictBody),
+        timeoutMs: 15000,
+      })
+    },
+
+    createAdjustment: async (payload: {
+      workDate: string
+      adjustedCheckIn?: string | null
+      adjustedCheckOut?: string | null
+      reason: string
+    }) => {
+      return await this.request('/api/v1/attendance/adjustments', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+    },
+
+    importRecords: async (payload: {
+      month: number
+      year: number
+      records: Array<{
+        employeeCode: string
+        workDate: string
+        checkInTime?: string | null
+        checkOutTime?: string | null
+        deviceSource?: string | null
+      }>
+    }) => {
+      return await this.request('/api/v1/attendance/import', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        timeoutMs: 15000,
+      })
+    },
+
+    lockPeriod: async (payload: {
+      month: number
+      year: number
+      isLocked: boolean
+      note?: string
+    }) => {
+      return await this.request('/api/v1/attendance/lock-period', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+    },
+
+    listSites: async () => {
+      return await this.request<AttendanceSitesResponseDto>('/api/v1/attendance/sites', {
+        method: 'GET',
+        cache: 'no-store',
+      })
+    },
+
+    createSite: async (payload: CreateAttendanceSiteInput) => {
+      return await this.request<AttendanceSiteDto>('/api/v1/attendance/sites', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+    },
+
+    updateSitePolicy: async (siteId: string, payload: UpdateAttendanceSitePolicyInput) => {
+      return await this.request<AttendanceSiteDto>(
+        `/api/v1/attendance/sites/${encodeURIComponent(siteId)}/policy`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        }
+      )
+    },
+
+    getRecordEvidence: async (recordId: string) => {
+      return await this.request<AttendanceRecordEvidenceDto>(
+        `/api/v1/attendance/records/${encodeURIComponent(recordId)}/evidence`,
+        {
+          method: 'GET',
+          cache: 'no-store',
+        }
+      )
     },
   }
 }

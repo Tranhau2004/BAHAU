@@ -1,0 +1,46 @@
+# =============================================================================
+# BAHAU HRMS — Caddy v2 Reverse Proxy
+# - Automatic Let's Encrypt HTTPS when APP_DOMAIN is set (e.g. hrms.dau.edu.vn)
+# - Overwrites X-Forwarded-For with authoritative remote_host (prevents IP spoofing)
+# - Routes /api/* directly to Express API (no extra Next.js rewrite hop)
+# - Blocks public access to Prometheus /metrics endpoint
+# =============================================================================
+
+{$APP_DOMAIN::80} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		# Required for HTTPS Geolocation attendance punch; disables camera/mic
+		Permissions-Policy "geolocation=(self), camera=(), microphone=()"
+		-Server
+	}
+
+	# Never expose raw Prometheus metrics to the public internet
+	@metrics path /metrics /api/v1/metrics /api/v1/metrics/*
+	handle @metrics {
+		respond "Forbidden" 403
+	}
+
+	# Route Express v1 API traffic directly to backend with authoritative client IP
+	# (Keep /api/ai-stream falling through to Next.js App Router on web:3000)
+	@api path /api/v1/*
+	handle @api {
+		reverse_proxy api:4000 {
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	# Route everything else to Next.js standalone frontend
+	handle {
+		reverse_proxy web:3000 {
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+}

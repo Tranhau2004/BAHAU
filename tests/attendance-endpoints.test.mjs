@@ -31,15 +31,21 @@ async function runAttendanceTests() {
       { method: "POST", path: "/api/v1/attendance/adjustments" },
       { method: "POST", path: "/api/v1/attendance/import" },
       { method: "POST", path: "/api/v1/attendance/lock-period" },
+      { method: "GET", path: "/api/v1/attendance/punch-status" },
+      { method: "POST", path: "/api/v1/attendance/punch" },
+      { method: "GET", path: "/api/v1/attendance/sites" },
+      { method: "POST", path: "/api/v1/attendance/sites" },
+      { method: "PUT", path: "/api/v1/attendance/sites/11111111-1111-4111-8111-111111111111/policy" },
+      { method: "GET", path: "/api/v1/attendance/records/11111111-1111-4111-8111-111111111111/evidence" },
     ];
 
     for (const ep of endpoints401) {
       const res = await httpRequest(`http://127.0.0.1:${testPort}${ep.path}`, ep.method);
-      assert.strictEqual(res.status, 401, `${ep.path} must reject unauthenticated request with 401`);
+      assert.strictEqual(res.status, 401, `${ep.method} ${ep.path} must reject unauthenticated request with 401`);
       assert.strictEqual(res.bodyJson?.success, false);
       assert.strictEqual(res.bodyJson?.error?.code, "UNAUTHENTICATED");
     }
-    console.log("   ✓ Verified 5/5 attendance endpoints correctly returned 401 UNAUTHENTICATED");
+    console.log(`   ✓ Verified ${endpoints401.length}/${endpoints401.length} attendance endpoints correctly returned 401 UNAUTHENTICATED`);
 
     // --------------------------------------------------------------------------
     // TEST 2: Validation on POST /api/v1/attendance/adjustments (422)
@@ -288,8 +294,148 @@ async function runAttendanceTests() {
 
     console.log("   ✓ Verified period immutability lock guard prevents modification when locked");
 
+    // --------------------------------------------------------------------------
+    // TEST 8: Retired legacy Face & Kiosk endpoints MUST return 410 ENDPOINT_RETIRED
+    // --------------------------------------------------------------------------
+    console.log("\n-> TC-ATT-08: Retired legacy face/kiosk endpoints return 410 ENDPOINT_RETIRED (even with API key)...");
+
+    const retiredEndpoints = [
+      { method: "POST", path: "/api/v1/attendance/face-checkin" },
+      { method: "POST", path: "/api/v1/attendance/face-checkout" },
+      { method: "GET", path: "/api/v1/attendance/kiosk-status" },
+      { method: "POST", path: "/api/v1/attendance/kiosk-punch" },
+      { method: "POST", path: "/api/v1/attendance/kiosk-enroll" },
+      { method: "POST", path: "/api/v1/attendance/kiosk-reset" },
+      { method: "GET", path: "/api/v1/attendance/kiosk-descriptors" },
+    ];
+
+    for (const ep of retiredEndpoints) {
+      const res = await httpRequest(
+        `http://127.0.0.1:${testPort}${ep.path}`,
+        ep.method,
+        { "x-kiosk-key": "test-kiosk-secret-key" },
+        ep.method === "POST" ? { employeeId: "DAU260003-ID", mode: "checkin" } : null
+      );
+      assert.strictEqual(
+        res.status,
+        410,
+        `Retired endpoint ${ep.method} ${ep.path} must return 410 even with x-kiosk-key`
+      );
+      assert.strictEqual(res.bodyJson?.success, false);
+      assert.strictEqual(res.bodyJson?.error?.code, "ENDPOINT_RETIRED");
+    }
+    console.log(`   ✓ Verified ${retiredEndpoints.length}/${retiredEndpoints.length} retired legacy endpoints returned 410 ENDPOINT_RETIRED`);
+
+    // --------------------------------------------------------------------------
+    // TEST 9: Live HTTP Authenticated RBAC & Strict Punch/Policy Validation
+    // --------------------------------------------------------------------------
+    console.log("\n-> TC-ATT-09: Authenticated HTTP RBAC & strict schema enforcement...");
+
+    const empLogin = await httpRequest(
+      `http://127.0.0.1:${testPort}/api/v1/auth/login`,
+      "POST",
+      {},
+      { email: "employee@dau.edu.vn", password: "Admin@123456" }
+    );
+    const hrLogin = await httpRequest(
+      `http://127.0.0.1:${testPort}/api/v1/auth/login`,
+      "POST",
+      {},
+      { email: "hrspecialist@dau.edu.vn", password: "Admin@123456" }
+    );
+
+    assert.strictEqual(empLogin.status, 200, "Employee test login must succeed");
+    assert.strictEqual(hrLogin.status, 200, "HR test login must succeed");
+    const empHeaders = { Authorization: `Bearer ${empLogin.bodyJson.data.sessionId}` };
+    const hrHeaders = { Authorization: `Bearer ${hrLogin.bodyJson.data.sessionId}` };
+
+    // Employee MUST be blocked from HR site policy & evidence routes (403 FORBIDDEN)
+    const empSitesRes = await httpRequest(`http://127.0.0.1:${testPort}/api/v1/attendance/sites`, "GET", empHeaders);
+    assert.strictEqual(empSitesRes.status, 403);
+    assert.strictEqual(empSitesRes.bodyJson?.error?.code, "FORBIDDEN");
+
+    const empEvidenceRes = await httpRequest(
+      `http://127.0.0.1:${testPort}/api/v1/attendance/records/11111111-1111-4111-8111-111111111111/evidence`,
+      "GET",
+      empHeaders
+    );
+    assert.strictEqual(empEvidenceRes.status, 403);
+    assert.strictEqual(empEvidenceRes.bodyJson?.error?.code, "FORBIDDEN");
+
+    // Authenticated employee calling retired endpoint MUST still receive 410 ENDPOINT_RETIRED
+    const empRetiredRes = await httpRequest(
+      `http://127.0.0.1:${testPort}/api/v1/attendance/face-checkin`,
+      "POST",
+      empHeaders,
+      { deviceSource: "BYPASS" }
+    );
+    assert.strictEqual(empRetiredRes.status, 410);
+    assert.strictEqual(empRetiredRes.bodyJson?.error?.code, "ENDPOINT_RETIRED");
+
+    // Strict POST /attendance/punch rejects employeeId, timestamp/occurredAt, clientIp (422 VALIDATION_FAILED)
+    const spoofedPunchBodies = [
+      {
+        action: "IN",
+        idempotencyKey: "11111111-1111-4111-8111-111111111111",
+        employeeId: "22222222-2222-4222-8222-222222222222",
+        location: { latitude: 16.0, longitude: 108.0, accuracyMeters: 15, sampledAt: "2026-12-03T01:00:00.000Z" },
+      },
+      {
+        action: "IN",
+        idempotencyKey: "11111111-1111-4111-8111-111111111112",
+        timestamp: "2026-12-03T01:00:00.000Z",
+        location: { latitude: 16.0, longitude: 108.0, accuracyMeters: 15, sampledAt: "2026-12-03T01:00:00.000Z" },
+      },
+      {
+        action: "IN",
+        idempotencyKey: "11111111-1111-4111-8111-111111111113",
+        clientIp: "203.0.113.10",
+        location: { latitude: 16.0, longitude: 108.0, accuracyMeters: 15, sampledAt: "2026-12-03T01:00:00.000Z" },
+      },
+    ];
+    for (const body of spoofedPunchBodies) {
+      const res = await httpRequest(
+        `http://127.0.0.1:${testPort}/api/v1/attendance/punch`,
+        "POST",
+        empHeaders,
+        body
+      );
+      assert.strictEqual(res.status, 422, "Spoofed punch fields must be rejected with 422 VALIDATION_FAILED");
+      assert.strictEqual(res.bodyJson?.error?.code, "VALIDATION_FAILED");
+    }
+
+    // HR policy update without expectedVersion or invalid siteId UUID -> 422 VALIDATION_FAILED
+    const badSiteUuidRes = await httpRequest(
+      `http://127.0.0.1:${testPort}/api/v1/attendance/sites/not-a-uuid/policy`,
+      "PUT",
+      hrHeaders,
+      { expectedVersion: 1, latitude: 16.0, longitude: 108.0, radiusMeters: 150, allowedCidrs: ["203.0.113.0/24"] }
+    );
+    assert.strictEqual(badSiteUuidRes.status, 422);
+    assert.strictEqual(badSiteUuidRes.bodyJson?.error?.code, "VALIDATION_FAILED");
+
+    const missingVersionRes = await httpRequest(
+      `http://127.0.0.1:${testPort}/api/v1/attendance/sites/11111111-1111-4111-8111-111111111111/policy`,
+      "PUT",
+      hrHeaders,
+      { latitude: 16.0, longitude: 108.0, radiusMeters: 150, allowedCidrs: ["203.0.113.0/24"] }
+    );
+    assert.strictEqual(missingVersionRes.status, 422);
+    assert.strictEqual(missingVersionRes.bodyJson?.error?.code, "VALIDATION_FAILED");
+
+    // Authenticated HR calling retired kiosk-reset MUST still receive 410 ENDPOINT_RETIRED
+    const hrRetiredRes = await httpRequest(
+      `http://127.0.0.1:${testPort}/api/v1/attendance/kiosk-reset`,
+      "POST",
+      { ...hrHeaders, "x-kiosk-key": "test-kiosk-secret-key" },
+      { employeeId: "DAU260003-ID" }
+    );
+    assert.strictEqual(hrRetiredRes.status, 410);
+    assert.strictEqual(hrRetiredRes.bodyJson?.error?.code, "ENDPOINT_RETIRED");
+    console.log("   ✓ Verified live HTTP RBAC (403), strict punch/policy validation (422) & authenticated retired routes (410)");
+
     console.log("\n================================================================================");
-    console.log("🎉 ALL 7 ATTENDANCE INTEGRATION & FORMULA TESTS PASSED SUCCESSFULLY!");
+    console.log("🎉 ALL 9 ATTENDANCE INTEGRATION, RETIREMENT & RBAC TESTS PASSED SUCCESSFULLY!");
     console.log("================================================================================");
   } finally {
     await pm.stopAll();

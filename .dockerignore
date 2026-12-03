@@ -1,0 +1,35 @@
+# Git & IDE
+.git
+.gitignore
+.vscode
+.idea
+
+# Agent / tooling metadata (not needed in production images)
+.agents
+.claude
+.codex
+.qwen
+.playwright-mcp
+.unslop-anything
+Complete my task
+docs
+tests
+
+# Dependencies & build artifacts (rebuilt cleanly inside container)
+node_modules
+**/node_modules
+apps/web/.next
+apps/api/dist
+packages/contracts/dist
+packages/database/dist
+**/*.tsbuildinfo
+
+# Local env & runtime data
+.env
+.env.*
+!.env.example
+!.env.production.example
+storage
+backups
+*.log
+npm-debug.log*

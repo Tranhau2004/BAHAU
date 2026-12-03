@@ -1,0 +1,129 @@
+- generic [ref=e3]:
+  - banner [ref=e4]:
+    - generic [ref=e5]:
+      - generic [ref=e12]:
+        - generic [ref=e13]: BAHAU
+        - generic [ref=e14]: DAU HRMS
+      - navigation [ref=e15]:
+        - link "Không gian làm việc" [ref=e16] [cursor=pointer]:
+          - /url: "#workspaces"
+        - link "Tính năng" [ref=e17] [cursor=pointer]:
+          - /url: "#features"
+        - link "Giao diện" [ref=e18] [cursor=pointer]:
+          - /url: "#showcase"
+      - button "Đăng nhập" [ref=e19] [cursor=pointer]
+  - generic [ref=e25]:
+    - generic [ref=e26]: HỆ THỐNG QUẢN TRỊ NHÂN SỰ THÔNG MINH
+    - heading "Quản trị nhân sự toàn trường trên một nền tảng." [level=1] [ref=e30]: Quản trị nhân sựtoàn trường trênmột nền tảng.
+    - paragraph [ref=e31]: BAHAU hợp nhất hồ sơ cán bộ, quy trình duyệt đơn và điều hành cấp Ban Giám hiệu cho Trường Đại học Kiến trúc Đà Nẵng — minh bạch, chính xác và đúng phân cấp.
+    - generic [ref=e32]:
+      - button "Truy cập hệ thống" [ref=e33] [cursor=pointer]
+      - link "Tìm hiểu thêm" [ref=e36] [cursor=pointer]:
+        - /url: "#workspaces"
+    - generic [ref=e37]:
+      - generic [ref=e38]: Phân quyền 3 không gian
+      - generic [ref=e42]: Chống tự phê duyệt
+      - generic [ref=e46]: WCAG AA/AAA
+  - generic [ref=e51]:
+    - generic [ref=e52]:
+      - generic [ref=e53]: "486"
+      - generic [ref=e54]: Cán bộ giảng viên
+    - generic [ref=e55]:
+      - generic [ref=e56]: "7"
+      - generic [ref=e57]: Khoa & phòng ban
+    - generic [ref=e58]:
+      - generic [ref=e59]: "12"
+      - generic [ref=e60]: Bộ môn trực thuộc
+    - generic [ref=e61]:
+      - generic [ref=e62]: 99.9%
+      - generic [ref=e63]: Thời gian hoạt động
+  - generic [ref=e64]:
+    - generic [ref=e65]:
+      - generic [ref=e66]: KIẾN TRÚC 3 KHÔNG GIAN
+      - heading "Một hệ thống, ba ngữ cảnh làm việc" [level=2] [ref=e67]
+      - paragraph [ref=e68]: Giao diện tự thích ứng theo vai trò và phạm vi quản lý của bạn — không phải học nhiều công cụ.
+    - generic [ref=e69]:
+      - generic [ref=e70]:
+        - generic [ref=e71]: "01"
+        - heading "Không gian Cá nhân" [level=3] [ref=e79]
+        - generic [ref=e80]: 100% Cán bộ Giảng viên
+        - paragraph [ref=e81]: "Tự phục vụ: xem lý lịch, nộp đơn nghỉ phép / công tác, theo dõi hạn mức số dư phép."
+      - generic [ref=e82]:
+        - generic [ref=e83]: "02"
+        - heading "Quản lý Đơn vị" [level=3] [ref=e89]
+        - generic [ref=e90]: Trưởng khoa / Trưởng bộ môn
+        - paragraph [ref=e91]: Hộp thư phê duyệt, chống tự duyệt, chuyển đổi ngữ cảnh cho vai trò kiêm nhiệm.
+      - generic [ref=e92]:
+        - generic [ref=e93]: "03"
+        - heading "Nhân sự & Ban Giám hiệu" [level=3] [ref=e100]
+        - generic [ref=e101]: Điều hành toàn trường
+        - paragraph [ref=e102]: Cây tổ chức phân cấp, danh bạ toàn diện, vòng đời hợp đồng và sổ cái ngày phép.
+  - generic [ref=e104]:
+    - generic [ref=e105]:
+      - generic [ref=e106]: TÍNH NĂNG CỐT LÕI
+      - heading "Được thiết kế cho môi trường học thuật" [level=2] [ref=e107]
+      - paragraph [ref=e108]: Chính xác về phân cấp, chặt chẽ về quy trình, tinh gọn theo phong cách Swiss.
+    - generic [ref=e109]:
+      - generic [ref=e117]:
+        - heading "Cây tổ chức tương tác" [level=4] [ref=e118]
+        - paragraph [ref=e119]: Sơ đồ phân cấp toàn trường với badge màu theo cấp và bộ đếm nhân sự.
+      - generic [ref=e125]:
+        - heading "Chống tự phê duyệt" [level=4] [ref=e126]
+        - paragraph [ref=e127]: Đơn của trưởng đơn vị tự động chuyển tiếp lên Ban Giám hiệu.
+      - generic [ref=e134]:
+        - heading "Vai trò kiêm nhiệm" [level=4] [ref=e135]
+        - paragraph [ref=e136]: Chuyển đổi ngữ cảnh liền mạch giữa nhiều đơn vị quản lý.
+      - generic [ref=e142]:
+        - heading "Sổ phép & hạn mức" [level=4] [ref=e143]
+        - paragraph [ref=e144]: Theo dõi số dư, phép chuyển năm, cảnh báo hết hạn và luồng duyệt.
+      - generic [ref=e152]:
+        - heading "Hồ sơ nhân sự đầy đủ" [level=4] [ref=e153]
+        - paragraph [ref=e154]: Lý lịch, lịch sử bổ nhiệm, hợp đồng và sổ phép trong một drawer.
+      - generic [ref=e160]:
+        - heading "Chuẩn WCAG AA/AAA" [level=4] [ref=e161]
+        - paragraph [ref=e162]: Tương phản đạt chuẩn, focus rõ ràng, hỗ trợ dấu tiếng Việt.
+  - generic [ref=e164]:
+    - generic [ref=e165]:
+      - generic [ref=e166]:
+        - generic [ref=e167]: LUỒNG PHÊ DUYỆT
+        - heading "Minh bạch từng bước, đúng phân cấp" [level=2] [ref=e168]
+        - paragraph [ref=e169]: Mỗi đơn từ đi qua chuỗi duyệt rõ ràng — cán bộ luôn biết đơn của mình đang ở đâu.
+      - list [ref=e170]:
+        - listitem [ref=e171]: Kiểm tra trùng lịch giảng dạy tự động
+        - listitem [ref=e175]: Chỉ định người dạy thay & xác nhận bàn giao
+        - listitem [ref=e179]: Từ chối bắt buộc nêu lý do
+        - listitem [ref=e183]: Thông báo tức thời tới người liên quan
+    - generic [ref=e187]:
+      - generic [ref=e188]:
+        - generic [ref=e189]: DON2026-0148
+        - generic [ref=e190]: Đang xử lý
+      - generic [ref=e191]:
+        - generic [ref=e199]: "2"
+        - generic [ref=e203]: "3"
+        - generic [ref=e207]: "4"
+      - generic [ref=e210]:
+        - generic [ref=e211]: Đã nộp đơn
+        - generic [ref=e212]: Trưởng khoa duyệt
+        - generic [ref=e213]: Phòng TCHC xác nhận
+        - generic [ref=e214]: Hoàn thành
+      - generic [ref=e215]:
+        - generic [ref=e216]:
+          - generic [ref=e217]: Người nộp
+          - generic [ref=e218]: ThS. Nguyễn Văn An
+        - generic [ref=e219]:
+          - generic [ref=e220]: Thời gian
+          - generic [ref=e221]: 22/09 → 23/09/2026 · 2 ngày
+        - generic [ref=e222]:
+          - generic [ref=e223]: Người dạy thay
+          - generic [ref=e224]: ThS. Võ Hoàng Long
+        - generic [ref=e225]: Không có trùng lịch giảng dạy đã báo
+  - generic [ref=e231]:
+    - heading "Sẵn sàng chuyển đổi quản trị nhân sự?" [level=2] [ref=e232]
+    - paragraph [ref=e233]: Đăng nhập bằng tài khoản công tác @dau.edu.vn hoặc dùng chế độ demo để trải nghiệm cả 5 vai trò.
+    - button "Truy cập hệ thống ngay" [ref=e235] [cursor=pointer]
+  - contentinfo [ref=e238]:
+    - generic [ref=e239]:
+      - generic [ref=e246]:
+        - generic [ref=e247]: BAHAU
+        - generic [ref=e248]: Trường Đại học Kiến trúc Đà Nẵng
+      - generic [ref=e249]: Sáng tạo — Trách nhiệm — Nhân văn · © 2026 DAU

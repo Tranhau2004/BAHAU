@@ -146,6 +146,16 @@ enum AttendanceStatus {
   WEEKEND
 }
 
+enum AttendancePunchAction {
+  IN
+  OUT
+}
+
+enum AttendancePunchOutcome {
+  RECORDED
+  ALREADY_RECORDED
+}
+
 enum KpiPeriodStatus {
   DRAFT
   OPEN
@@ -288,12 +298,13 @@ model User {
   updatedAt    DateTime   @updatedAt @db.Timestamptz
 
   // Relations
-  employee        Employee?
-  sessions        Session[]
-  roleAssignments RoleAssignment[]
-  auditEvents     AuditEvent[]
-  uploadedFiles   FileAsset[]
-  notifications   Notification[]
+  employee                        Employee?
+  sessions                        Session[]
+  roleAssignments                 RoleAssignment[]
+  auditEvents                     AuditEvent[]
+  uploadedFiles                   FileAsset[]
+  notifications                   Notification[]
+  createdAttendancePolicyVersions AttendancePolicyVersion[] @relation("AttendancePolicyCreatedBy")
 
   @@index([status])
   @@map("users")
@@ -489,6 +500,8 @@ model Employee {
   workflowRequests        WorkflowInstance[]     @relation("RequesterEmployeeWorkflows")
   assignedWorkflowSteps   WorkflowStep[]         @relation("ApproverEmployeeSteps")
   attendanceRecords       AttendanceRecord[]
+  attendancePunchEvents   AttendancePunchEvent[]
+  attendancePunchRequests AttendancePunchRequest[]
   adjustmentRequests      AttendanceAdjustmentRequest[]
   monthlyTimesheets       MonthlyTimesheetSummary[]
   kpiEvaluations          KpiEvaluation[]               @relation("EmployeeKpiEvaluations")
@@ -875,6 +888,8 @@ model AttendanceRecord {
   employee            Employee                     @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   period              AttendancePeriod?            @relation(fields: [periodId], references: [id], onDelete: Restrict)
   adjustmentRequest   AttendanceAdjustmentRequest? @relation(fields: [adjustmentRequestId], references: [id], onDelete: SetNull)
+  punchEvents         AttendancePunchEvent[]
+  punchRequests       AttendancePunchRequest[]
 
   @@unique([employeeId, workDate])
   @@index([periodId])
@@ -1279,4 +1294,137 @@ model OvertimeRequest {
   @@index([status])
   @@index([workDate])
   @@map("overtime_requests")
+}
+
+// -----------------------------------------------------------------------------
+// 37. Model AttendanceSite: Danh mục cơ sở trường áp dụng chấm công IP + vị trí
+// -----------------------------------------------------------------------------
+model AttendanceSite {
+  id                    String   @id @default(uuid()) @db.Uuid
+  code                  String   @unique @db.VarChar(50)
+  name                  String   @db.VarChar(255)
+  isActive              Boolean  @default(true)
+  activePolicyVersionId String?  @unique @db.Uuid
+  createdAt             DateTime @default(now()) @db.Timestamptz
+  updatedAt             DateTime @updatedAt @db.Timestamptz
+
+  // Relations
+  activePolicyVersion AttendancePolicyVersion?  @relation("ActiveSitePolicy", fields: [activePolicyVersionId], references: [id], onDelete: SetNull)
+  policyVersions      AttendancePolicyVersion[] @relation("SitePolicyVersions")
+  punchEvents         AttendancePunchEvent[]
+
+  @@index([isActive])
+  @@map("attendance_sites")
+}
+
+// -----------------------------------------------------------------------------
+// 38. Model AttendancePolicyVersion: Phiên bản chính sách IP & vị trí bất biến theo cơ sở
+// -----------------------------------------------------------------------------
+model AttendancePolicyVersion {
+  id                    String   @id @default(uuid()) @db.Uuid
+  siteId                String   @db.Uuid
+  version               Int
+  latitude              Float
+  longitude             Float
+  radiusMeters          Int
+  allowedCidrs          String[]
+  maxAccuracyMeters     Int      @default(50)
+  maxLocationAgeSeconds Int      @default(30)
+  maxClockSkewSeconds   Int      @default(60)
+  effectiveAt           DateTime @default(now()) @db.Timestamptz
+  createdById           String?  @db.Uuid
+  note                  String?  @db.VarChar(500)
+  createdAt             DateTime @default(now()) @db.Timestamptz
+
+  // Relations
+  site          AttendanceSite         @relation("SitePolicyVersions", fields: [siteId], references: [id], onDelete: Restrict)
+  activeForSite AttendanceSite?        @relation("ActiveSitePolicy")
+  createdBy     User?                  @relation("AttendancePolicyCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  punchEvents   AttendancePunchEvent[]
+
+  @@unique([siteId, version])
+  @@index([siteId, effectiveAt])
+  @@index([createdById])
+  @@map("attendance_policy_versions")
+}
+
+// -----------------------------------------------------------------------------
+// 39. Model AttendancePunchEvent: Sự kiện chấm công gốc IN/OUT đã qua xác minh chính sách
+// -----------------------------------------------------------------------------
+model AttendancePunchEvent {
+  id                 String                @id @default(uuid()) @db.Uuid
+  employeeId         String                @db.Uuid
+  attendanceRecordId String                @db.Uuid
+  workDate           DateTime              @db.Date
+  action             AttendancePunchAction
+  occurredAt         DateTime              @db.Timestamptz
+  siteId             String                @db.Uuid
+  policyVersionId    String                @db.Uuid
+  createdAt          DateTime              @default(now()) @db.Timestamptz
+
+  // Relations
+  employee         Employee                 @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  attendanceRecord AttendanceRecord         @relation(fields: [attendanceRecordId], references: [id], onDelete: Restrict)
+  site             AttendanceSite           @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  policyVersion    AttendancePolicyVersion  @relation(fields: [policyVersionId], references: [id], onDelete: Restrict)
+  evidence         AttendancePunchEvidence?
+  punchRequests    AttendancePunchRequest[]
+
+  @@unique([attendanceRecordId, action])
+  @@index([employeeId, workDate])
+  @@index([siteId])
+  @@index([policyVersionId])
+  @@index([occurredAt])
+  @@map("attendance_punch_events")
+}
+
+// -----------------------------------------------------------------------------
+// 40. Model AttendancePunchEvidence: Bằng chứng IP & GPS tách bảng 1-1 để dọn theo retention
+// -----------------------------------------------------------------------------
+model AttendancePunchEvidence {
+  id                 String    @id @default(uuid()) @db.Uuid
+  eventId            String    @unique @db.Uuid
+  normalizedClientIp String    @db.VarChar(45)
+  latitude           Float
+  longitude          Float
+  accuracyMeters     Float
+  sampledAtClient    DateTime  @db.Timestamptz
+  distanceMeters     Float
+  createdAt          DateTime  @default(now()) @db.Timestamptz
+  purgedAt           DateTime? @db.Timestamptz
+
+  // Relations
+  event AttendancePunchEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@index([purgedAt])
+  @@map("attendance_punch_evidence")
+}
+
+// -----------------------------------------------------------------------------
+// 41. Model AttendancePunchRequest: Biên nhận idempotency & replay cho từng yêu cầu chấm công
+// -----------------------------------------------------------------------------
+model AttendancePunchRequest {
+  id                   String                 @id @default(uuid()) @db.Uuid
+  employeeId           String                 @db.Uuid
+  idempotencyKey       String                 @db.VarChar(128)
+  action               AttendancePunchAction
+  canonicalPayloadHash String                 @db.VarChar(64)
+  eventId              String?                @db.Uuid
+  attendanceRecordId   String?                @db.Uuid
+  outcome              AttendancePunchOutcome
+  source               String                 @default("WEB_IP_GEO") @db.VarChar(100)
+  responseJson         Json                   @db.JsonB
+  createdAt            DateTime               @default(now()) @db.Timestamptz
+
+  // Relations
+  employee         Employee              @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  event            AttendancePunchEvent? @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  attendanceRecord AttendanceRecord?     @relation(fields: [attendanceRecordId], references: [id], onDelete: SetNull)
+
+  @@unique([employeeId, idempotencyKey])
+  @@index([employeeId, createdAt])
+  @@index([eventId])
+  @@index([attendanceRecordId])
+  @@map("attendance_punch_requests")
 }

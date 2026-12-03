@@ -11,23 +11,14 @@ import { asyncHandler } from "./middlewares/async.middleware.js";
 import { notFoundHandler, errorHandler } from "./middlewares/error.middleware.js";
 import v1Router from "./routes/v1/index.js";
 import { initEventSubscribers } from "./events/index.js";
+import { resolveExpressTrustProxySetting } from "./services/attendance-policy.service.js";
 
 export function createApp(): Express {
   // Khởi tạo Decoupled Event-Driven Bus & Subscribers
   initEventSubscribers();
 
   const app = express();
-  const trustProxyEnv = process.env["TRUST_PROXY"]?.trim();
-  app.set(
-    "trust proxy",
-    trustProxyEnv === "true"
-      ? true
-      : trustProxyEnv === "false"
-        ? false
-        : trustProxyEnv && /^\d+$/.test(trustProxyEnv)
-          ? Number.parseInt(trustProxyEnv, 10)
-          : trustProxyEnv || "loopback"
-  );
+  app.set("trust proxy", resolveExpressTrustProxySetting(process.env["TRUST_PROXY"]));
 
   // Security headers
   app.use(helmet());
