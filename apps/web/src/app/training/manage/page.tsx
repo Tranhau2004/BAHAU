@@ -56,91 +56,13 @@ interface CertificateAdminItem {
   expiryAlertStatus?: "EXPIRED" | "CRITICAL_30" | "WARNING_60" | "WARNING_90" | "VALID" | null;
 }
 
-const DEMO_ALL_CERTIFICATES: CertificateAdminItem[] = [
-  {
-    id: "cert-1",
-    employeeId: "emp-1",
-    employeeCode: "DAU240001",
-    employeeName: "ThS. Đỗ Tuấn Kiệt",
-    unitName: "Khoa Kiến trúc",
-    certificateType: "PROFESSIONAL_PRACTICE",
-    name: "Chứng chỉ Hành nghề Kiến trúc sư (Hạng I - Thiết kế Kiến trúc công trình)",
-    certificateNumber: "KTS-DN-2022-0012",
-    issuedBy: "Sở Xây dựng TP. Đà Nẵng",
-    issuedDate: "2022-05-10",
-    expiryDate: "2027-05-10",
-    score: "Hạng I",
-    fileUrl: "https://dau.edu.vn/certificates/kts-kietdt-hang1.pdf",
-    status: "VERIFIED",
-    verifiedByName: "CN. Lê Thị Mai (TCHC)",
-    verifiedAt: "2024-01-15",
-    daysUntilExpiry: 234,
-    expiryAlertStatus: "VALID",
-  },
-  {
-    id: "cert-2",
-    employeeId: "emp-1",
-    employeeCode: "DAU240001",
-    employeeName: "ThS. Đỗ Tuấn Kiệt",
-    unitName: "Khoa Kiến trúc",
-    certificateType: "LANGUAGE",
-    name: "Chứng chỉ Tiếng Anh Quốc tế IELTS Academic (Overall 7.5)",
-    certificateNumber: "23VN004125KIET",
-    issuedBy: "British Council Vietnam",
-    issuedDate: "2024-10-15",
-    expiryDate: "2026-10-15",
-    score: "7.5 Academic",
-    fileUrl: "https://dau.edu.vn/certificates/ielts-kietdt-75.pdf",
-    status: "VERIFIED",
-    verifiedByName: "CN. Lê Thị Mai (TCHC)",
-    verifiedAt: "2024-10-20",
-    daysUntilExpiry: 27,
-    expiryAlertStatus: "CRITICAL_30",
-  },
-  {
-    id: "cert-3",
-    employeeId: "emp-2",
-    employeeCode: "DAU230015",
-    employeeName: "TS. Nguyễn Hoàng Nam",
-    unitName: "Khoa Xây dựng",
-    certificateType: "PROFESSIONAL_PRACTICE",
-    name: "Chứng chỉ Hành nghề Kỹ sư Thiết kế Kết cấu Công trình Hạng I",
-    certificateNumber: "KS-XD-2021-0088",
-    issuedBy: "Cục Quản lý Hoạt động Xây dựng - Bộ Xây dựng",
-    issuedDate: "2021-08-12",
-    expiryDate: "2026-08-12",
-    score: "Hạng I",
-    fileUrl: "https://dau.edu.vn/certificates/ks-namnh-ketcau.pdf",
-    status: "VERIFIED",
-    verifiedByName: "CN. Lê Thị Mai (TCHC)",
-    verifiedAt: "2023-09-10",
-    daysUntilExpiry: -37,
-    expiryAlertStatus: "EXPIRED",
-  },
-  {
-    id: "cert-4",
-    employeeId: "emp-1",
-    employeeCode: "DAU240001",
-    employeeName: "ThS. Đỗ Tuấn Kiệt",
-    unitName: "Khoa Kiến trúc",
-    certificateType: "INFORMATICS",
-    name: "Autodesk Certified Professional: Revit for Architectural Design",
-    certificateNumber: "ARC-2026-99120",
-    issuedBy: "Autodesk Inc.",
-    issuedDate: "2026-03-01",
-    expiryDate: "2029-03-01",
-    score: "940/1000",
-    fileUrl: "https://dau.edu.vn/certificates/revit-pro-kietdt.pdf",
-    status: "PENDING",
-    verifiedByName: null,
-    verifiedAt: null,
-    daysUntilExpiry: 924,
-    expiryAlertStatus: "VALID",
-  },
-];
-
 export default function TrainingManagePage() {
-  const [certificates, setCertificates] = useState<CertificateAdminItem[]>(DEMO_ALL_CERTIFICATES);
+  const [certificates, setCertificates] = useState<CertificateAdminItem[]>([]);
+  const [certLoadState, setCertLoadState] = useState<"loading" | "error" | "ready">("loading");
+  const [certLoadError, setCertLoadError] = useState("");
+  const [courseLoadState, setCourseLoadState] = useState<"loading" | "error" | "ready">("loading");
+  const [courseLoadError, setCourseLoadError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
   const [filterUnit, setFilterUnit] = useState<string>("ALL");
   const [filterType, setFilterType] = useState<string>("ALL");
   const [filterStatus, setFilterStatus] = useState<string>("ALL");
@@ -171,49 +93,60 @@ export default function TrainingManagePage() {
   useEffect(() => {
     let active = true;
     async function loadData() {
-      try {
-        const headers = getAuthHeaders();
-        const [certRes, courseRes] = await Promise.all([
-          fetch("/api/v1/training/certificates", { headers, credentials: "include" }),
-          fetch("/api/v1/training/courses", { headers, credentials: "include" }),
-        ]);
-        if (!active) return;
+      setCertLoadState("loading");
+      setCertLoadError("");
+      setCourseLoadState("loading");
+      setCourseLoadError("");
+      setCertificates([]);
+      setCourses([]);
+      setSelectedCert(null);
 
-        if (!certRes.ok) {
-          setMessage({
-            type: "error",
-            text: await parseErrorMessage(certRes, "Không thể tải danh sách chứng chỉ cần thẩm định"),
-          });
-        } else {
-          const certJson = await certRes.json();
-          if (Array.isArray(certJson?.data)) {
-            setCertificates(certJson.data);
-          }
-        }
+      const headers = getAuthHeaders();
+      const [certSettled, courseSettled] = await Promise.allSettled([
+        fetch("/api/v1/training/certificates", { headers, credentials: "include" }).then(async (res) => {
+          if (!res.ok) throw new Error(await parseErrorMessage(res, "Không thể tải danh sách chứng chỉ"));
+          const json = await res.json();
+          if (!Array.isArray(json?.data)) throw new Error("Dữ liệu chứng chỉ trả về không hợp lệ.");
+          return json.data as CertificateAdminItem[];
+        }),
+        fetch("/api/v1/training/courses", { headers, credentials: "include" }).then(async (res) => {
+          if (!res.ok) throw new Error(await parseErrorMessage(res, "Không thể tải danh sách khóa học"));
+          const json = await res.json();
+          if (!Array.isArray(json?.data)) throw new Error("Dữ liệu khóa học trả về không hợp lệ.");
+          return json.data as TrainingCourseAdminItem[];
+        }),
+      ]);
 
-        if (courseRes.ok) {
-          const courseJson = await courseRes.json();
-          if (Array.isArray(courseJson?.data)) {
-            setCourses(courseJson.data);
-            if (courseJson.data.length > 0) {
-              setParticipantCourseId(courseJson.data[0].id);
-            }
-          }
-        }
-      } catch (err) {
-        if (active) {
-          setMessage({
-            type: "error",
-            text: err instanceof Error ? err.message : "Lỗi kết nối máy chủ đào tạo.",
-          });
-        }
+      if (!active) return;
+
+      if (certSettled.status === "fulfilled") {
+        setCertificates(certSettled.value);
+        setCertLoadState("ready");
+      } else {
+        setCertLoadError(
+          certSettled.reason instanceof Error
+            ? certSettled.reason.message
+            : "Lỗi kết nối máy chủ khi tải chứng chỉ."
+        );
+        setCertLoadState("error");
+      }
+
+      if (courseSettled.status === "fulfilled") {
+        setCourses(courseSettled.value);
+        setParticipantCourseId(courseSettled.value[0]?.id ?? "");
+        setCourseLoadState("ready");
+      } else {
+        setCourseLoadError(
+          courseSettled.reason instanceof Error
+            ? courseSettled.reason.message
+            : "Lỗi kết nối máy chủ khi tải khóa học."
+        );
+        setCourseLoadState("error");
       }
     }
     loadData();
-    return () => {
-      active = false;
-    };
-  }, []);
+    return () => { active = false; };
+  }, [reloadKey]);
 
   // Statistics
   const totalCount = certificates.length;
@@ -417,7 +350,7 @@ export default function TrainingManagePage() {
       case "VERIFIED":
         return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200"><CheckCircle2 size={12} /> Đã thẩm định</span>;
       case "PENDING":
-        return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-200 animate-pulse"><Clock size={12} /> Chờ duyệt</span>;
+        return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-200"><Clock size={12} /> Chờ duyệt</span>;
       case "REJECTED":
         return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-red-100 text-red-800 border border-red-200"><XCircle size={12} /> Từ chối</span>;
       case "EXPIRED":
@@ -482,12 +415,14 @@ export default function TrainingManagePage() {
             {message.type === "success" ? <CheckCircle2 size={18} /> : <AlertTriangle size={18} />}
             <p className="text-sm font-medium">{message.text}</p>
           </div>
-          <button onClick={() => setMessage(null)} className="text-sm text-gray-400 hover:text-gray-600 p-1 rounded hover:bg-gray-100">
+          <button onClick={() => setMessage(null)} aria-label="Đóng thông báo" className="text-sm text-gray-400 hover:text-gray-600 p-1 rounded hover:bg-gray-100">
             <X size={16} />
           </button>
         </div>
       )}
 
+      {certLoadState === "ready" && (
+      <>
       {/* Stats Cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
@@ -534,8 +469,8 @@ export default function TrainingManagePage() {
       <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Đơn vị:</label>
-            <select
+            <label htmlFor="training-manage-page-tsx-1" className="block text-xs font-medium text-gray-500 mb-1">Đơn vị:</label>
+            <select id="training-manage-page-tsx-1"
               value={filterUnit}
               onChange={(e) => setFilterUnit(e.target.value)}
               className="text-sm border border-gray-300 rounded-lg px-3 py-1.5 bg-white text-gray-800 focus:ring-2 focus:ring-indigo-500"
@@ -548,8 +483,8 @@ export default function TrainingManagePage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Trạng thái thẩm định:</label>
-            <select
+            <label htmlFor="training-manage-page-tsx-2" className="block text-xs font-medium text-gray-500 mb-1">Trạng thái thẩm định:</label>
+            <select id="training-manage-page-tsx-2"
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
               className="text-sm border border-gray-300 rounded-lg px-3 py-1.5 bg-white text-gray-800 focus:ring-2 focus:ring-indigo-500"
@@ -562,8 +497,8 @@ export default function TrainingManagePage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Cảnh báo hạn dùng:</label>
-            <select
+            <label htmlFor="training-manage-page-tsx-3" className="block text-xs font-medium text-gray-500 mb-1">Cảnh báo hạn dùng:</label>
+            <select id="training-manage-page-tsx-3"
               value={filterExpiry}
               onChange={(e) => setFilterExpiry(e.target.value)}
               className="text-sm border border-gray-300 rounded-lg px-3 py-1.5 bg-white text-gray-800 focus:ring-2 focus:ring-indigo-500"
@@ -575,8 +510,8 @@ export default function TrainingManagePage() {
         </div>
 
         <div className="w-full md:w-72">
-          <label className="block text-xs font-medium text-gray-500 mb-1">Tìm kiếm:</label>
-          <input
+          <label htmlFor="training-manage-page-tsx-4" className="block text-xs font-medium text-gray-500 mb-1">Tìm kiếm:</label>
+          <input id="training-manage-page-tsx-4"
             type="text"
             placeholder="Tìm theo tên cán bộ, số hiệu..."
             value={searchTerm}
@@ -585,6 +520,8 @@ export default function TrainingManagePage() {
           />
         </div>
       </div>
+      </>
+      )}
 
       {/* Main Table */}
       <div className="flex items-center gap-3 border-b border-gray-200 pb-2">
@@ -615,6 +552,17 @@ export default function TrainingManagePage() {
 
       {activeManageTab === "COURSES" && (
         <div className="space-y-6">
+          {courseLoadState === "loading" && <p role="status" className="text-sm text-gray-600">Đang tải danh sách khóa đào tạo...</p>}
+          {courseLoadState === "error" && (
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+              <p>{courseLoadError}</p>
+              <button type="button" onClick={() => setReloadKey((key) => key + 1)} className="mt-2 font-semibold underline">
+                Thử lại
+              </button>
+            </div>
+          )}
+          {courseLoadState === "ready" && (
+          <>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <form onSubmit={handleCreateCourse} className="bg-white rounded-xl border border-gray-200 p-5 shadow-sm space-y-3">
               <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
@@ -626,11 +574,13 @@ export default function TrainingManagePage() {
                   type="text"
                   required
                   placeholder="Mã khóa (VD: BD-BIM-2026)"
+                  aria-label="Mã khóa đào tạo"
                   value={courseCode}
                   onChange={(e) => setCourseCode(e.target.value)}
                   className="border border-gray-300 rounded-lg px-3 py-2 font-mono"
                 />
                 <select
+                  aria-label="Nhóm khóa đào tạo"
                   value={courseCategory}
                   onChange={(e) => setCourseCategory(e.target.value as TrainingCourseAdminItem["category"])}
                   className="border border-gray-300 rounded-lg px-3 py-2"
@@ -646,7 +596,8 @@ export default function TrainingManagePage() {
                 type="text"
                 required
                 placeholder="Tên khóa đào tạo / bồi dưỡng"
-                value={courseName}
+                aria-label="Tên khóa đào tạo"
+                  value={courseName}
                 onChange={(e) => setCourseName(e.target.value)}
                 className="w-full text-xs border border-gray-300 rounded-lg px-3 py-2"
               />
@@ -654,19 +605,22 @@ export default function TrainingManagePage() {
                 type="text"
                 required
                 placeholder="Đơn vị tổ chức"
-                value={courseProvider}
+                aria-label="Đơn vị tổ chức"
+                  value={courseProvider}
                 onChange={(e) => setCourseProvider(e.target.value)}
                 className="w-full text-xs border border-gray-300 rounded-lg px-3 py-2"
               />
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <input
                   type="date"
+                  aria-label="Ngày bắt đầu khóa học"
                   value={courseStartDate}
                   onChange={(e) => setCourseStartDate(e.target.value)}
                   className="border border-gray-300 rounded-lg px-3 py-2"
                 />
                 <input
                   type="date"
+                  aria-label="Ngày kết thúc khóa học"
                   value={courseEndDate}
                   onChange={(e) => setCourseEndDate(e.target.value)}
                   className="border border-gray-300 rounded-lg px-3 py-2"
@@ -684,7 +638,8 @@ export default function TrainingManagePage() {
             <form onSubmit={handleUpdateParticipant} className="bg-white rounded-xl border border-gray-200 p-5 shadow-sm space-y-3">
               <h3 className="text-sm font-bold text-gray-900">Cập nhật Kết quả / Trạng thái Học viên</h3>
               <select
-                value={participantCourseId}
+                aria-label="Khóa học"
+                  value={participantCourseId}
                 onChange={(e) => setParticipantCourseId(e.target.value)}
                 className="w-full text-xs border border-gray-300 rounded-lg px-3 py-2"
               >
@@ -697,12 +652,14 @@ export default function TrainingManagePage() {
               <input
                 type="text"
                 placeholder="Employee ID (UUID)"
-                value={participantEmployeeId}
+                aria-label="Mã nhân viên (UUID)"
+                  value={participantEmployeeId}
                 onChange={(e) => setParticipantEmployeeId(e.target.value)}
                 className="w-full text-xs border border-gray-300 rounded-lg px-3 py-2 font-mono"
               />
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <select
+                  aria-label="Trạng thái học viên"
                   value={participantStatus}
                   onChange={(e) => setParticipantStatus(e.target.value as any)}
                   className="border border-gray-300 rounded-lg px-3 py-2"
@@ -716,6 +673,7 @@ export default function TrainingManagePage() {
                 <input
                   type="text"
                   placeholder="Xếp loại / Điểm (VD: Xuất sắc)"
+                  aria-label="Xếp loại hoặc điểm"
                   value={participantGrade}
                   onChange={(e) => setParticipantGrade(e.target.value)}
                   className="border border-gray-300 rounded-lg px-3 py-2"
@@ -757,6 +715,7 @@ export default function TrainingManagePage() {
                       <td className="px-4 py-3 font-bold">{course.status}</td>
                       <td className="px-4 py-3 text-right">
                         <select
+                          aria-label={`Trạng thái khóa ${course.name}`}
                           value={course.status}
                           onChange={(e) => handleUpdateCourseStatus(course.id, e.target.value as TrainingCourseAdminItem["status"])}
                           className="border border-gray-300 rounded px-2 py-1 text-xs"
@@ -773,11 +732,26 @@ export default function TrainingManagePage() {
               </table>
             </div>
           </div>
+          </>
+          )}
         </div>
       )}
 
       {activeManageTab === "CERTIFICATES" && (
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+        {certLoadState === "loading" && (
+          <p role="status" className="p-6 text-sm text-gray-600">Đang tải danh sách hồ sơ chứng chỉ...</p>
+        )}
+        {certLoadState === "error" && (
+          <div role="alert" className="m-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            <p>{certLoadError}</p>
+            <button type="button" onClick={() => setReloadKey((key) => key + 1)} className="mt-2 font-semibold underline">
+              Thử lại
+            </button>
+          </div>
+        )}
+        {certLoadState === "ready" && (
+        <>
         <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
           <h2 className="text-base font-semibold text-gray-800">
             Danh sách Hồ sơ Chứng chỉ ({filteredCerts.length} hồ sơ)
@@ -858,11 +832,13 @@ export default function TrainingManagePage() {
             </tbody>
           </table>
         </div>
+        </>
+        )}
       </div>
       )}
 
       {/* MODAL: Thẩm định Chứng chỉ */}
-      {selectedCert && (
+      {certLoadState === "ready" && selectedCert && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black bg-opacity-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-5">
             <div className="flex items-center justify-between border-b pb-3">
@@ -871,7 +847,7 @@ export default function TrainingManagePage() {
                 <h2 className="text-lg font-bold text-gray-900 mt-0.5">Thẩm định Văn bằng / Chứng chỉ</h2>
               </div>
               <button
-                onClick={() => setSelectedCert(null)}
+                type="button" aria-label="Đóng hộp thoại thẩm định chứng chỉ" onClick={() => setSelectedCert(null)}
                 className="text-gray-400 hover:text-gray-600 p-1 rounded hover:bg-gray-100"
               >
                 <X size={18} />
@@ -949,10 +925,10 @@ export default function TrainingManagePage() {
 
               {verifyDecision === "REJECTED" && (
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  <label htmlFor="training-manage-rejection-reason" className="block text-xs font-semibold text-gray-700 mb-1">
                     Lý do từ chối (*):
                   </label>
-                  <textarea
+                  <textarea id="training-manage-rejection-reason"
                     rows={3}
                     required
                     placeholder="Nhập lý do chi tiết (ví dụ: Bản scan mờ, chưa mang văn bằng gốc đối chiếu, chứng chỉ không thuộc cơ sở được Bộ công nhận...)"
@@ -967,7 +943,7 @@ export default function TrainingManagePage() {
             {/* Footer Buttons */}
             <div className="flex items-center justify-end gap-3 pt-3 border-t">
               <button
-                onClick={() => setSelectedCert(null)}
+                type="button" onClick={() => setSelectedCert(null)}
                 className="px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 rounded-lg transition"
               >
                 Đóng

@@ -369,6 +369,8 @@ export default function BusinessTripsPage() {
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <h3 className="text-lg font-bold text-slate-900">Đăng ký chuyến công tác mới</h3>
               <button
+                type="button"
+                aria-label="Đóng hộp thoại đăng ký chuyến công tác"
                 onClick={() => setShowModal(false)}
                 className="text-slate-400 hover:text-slate-600 p-1 rounded hover:bg-slate-100 transition"
               >
@@ -392,84 +394,90 @@ export default function BusinessTripsPage() {
 
             <form onSubmit={handleSubmit} className="mt-4 space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase">
+                <label htmlFor="trips-destination" className="block text-xs font-semibold text-slate-700 uppercase">
                   Địa điểm đến công tác
                 </label>
                 <input
+                  id="trips-destination"
                   type="text"
                   required
                   placeholder="Ví dụ: TP. Hà Nội, Trường ĐH Xây dựng Miền Trung..."
                   value={formData.destination}
                   onChange={(e) => setFormData({ ...formData, destination: e.target.value })}
-                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-900 focus:outline-none"
+                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-900"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase">
+                  <label htmlFor="trips-start-date" className="block text-xs font-semibold text-slate-700 uppercase">
                     Từ ngày
                   </label>
                   <input
+                    id="trips-start-date"
                     type="date"
                     required
                     value={formData.startDate}
                     onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
-                    className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-900 focus:outline-none"
+                    className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-900"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase">
+                  <label htmlFor="trips-end-date" className="block text-xs font-semibold text-slate-700 uppercase">
                     Đến ngày
                   </label>
                   <input
+                    id="trips-end-date"
                     type="date"
                     required
                     value={formData.endDate}
                     onChange={(e) => setFormData({ ...formData, endDate: e.target.value })}
-                    className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-900 focus:outline-none"
+                    className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-900"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase">
+                  <label htmlFor="trips-total-days" className="block text-xs font-semibold text-slate-700 uppercase">
                     Tổng số ngày công tác
                   </label>
                   <input
+                    id="trips-total-days"
                     type="number"
                     min="1"
                     required
                     value={formData.totalDays}
                     onChange={(e) => setFormData({ ...formData, totalDays: e.target.value })}
-                    className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-900 focus:outline-none"
+                    className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-900"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase">
+                  <label htmlFor="trips-budget-estimate" className="block text-xs font-semibold text-slate-700 uppercase">
                     Dự toán kinh phí (VNĐ)
                   </label>
                   <input
+                    id="trips-budget-estimate"
                     type="number"
                     min="0"
                     step="100000"
                     placeholder="Ví dụ: 5000000"
                     value={formData.budgetEstimate}
                     onChange={(e) => setFormData({ ...formData, budgetEstimate: e.target.value })}
-                    className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-900 focus:outline-none"
+                    className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-900"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase">
+                <label htmlFor="trips-funding-source" className="block text-xs font-semibold text-slate-700 uppercase">
                   Nguồn kinh phí chi trả
                 </label>
                 <select
+                  id="trips-funding-source"
                   value={formData.fundingSource}
                   onChange={(e) => setFormData({ ...formData, fundingSource: e.target.value })}
-                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-900 focus:outline-none"
+                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-900"
                 >
                   <option value="Ngân sách Trường">Ngân sách Trường (Kinh phí hành chính)</option>
                   <option value="Đề tài NCKH">Kinh phí Đề tài NCKH</option>
@@ -479,16 +487,17 @@ export default function BusinessTripsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase">
-                  Mục đích & Nội dung công tác
+                <label htmlFor="trips-purpose" className="block text-xs font-semibold text-slate-700 uppercase">
+                  Mục đích &amp; Nội dung công tác
                 </label>
                 <textarea
+                  id="trips-purpose"
                   required
                   rows={3}
                   value={formData.purpose}
                   onChange={(e) => setFormData({ ...formData, purpose: e.target.value })}
                   placeholder="Ghi rõ nhiệm vụ công tác, cơ quan làm việc và mục tiêu kết quả đạt được..."
-                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-900 focus:outline-none"
+                  className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-900"
                 />
               </div>
 
@@ -526,6 +535,8 @@ export default function BusinessTripsPage() {
                 </p>
               </div>
               <button
+                type="button"
+                aria-label="Đóng tiến trình phê duyệt chuyến công tác"
                 onClick={() => setSelectedTrip(null)}
                 className="text-slate-400 hover:text-slate-600 p-1 rounded hover:bg-slate-100 transition"
               >

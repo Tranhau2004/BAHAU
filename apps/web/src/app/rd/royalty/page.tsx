@@ -22,7 +22,7 @@ import {
   Percent,
   Scale,
   ShieldCheck,
-  Sparkles,
+
   TrendingUp,
   UserCheck,
   Users,
@@ -548,8 +548,8 @@ function RdRoyaltyContent() {
 
           {/* Project Selector */}
           <div className="flex items-center gap-3">
-            <label className="text-xs font-bold text-slate-700 whitespace-nowrap">Chọn Công trình:</label>
-            <select
+            <label htmlFor="rd-royalty-page-tsx-1" className="text-xs font-bold text-slate-700 whitespace-nowrap">Chọn Công trình:</label>
+            <select id="rd-royalty-page-tsx-1"
               value={selectedProjectId}
               onChange={(e) => setSelectedProjectId(e.target.value)}
               className="px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 max-w-xs truncate"
@@ -904,17 +904,17 @@ function RdRoyaltyContent() {
                   <Award size={18} className="text-purple-600" />
                   <h3 className="text-base font-bold text-slate-900">Đánh Giá Nghiệm Thu Đề Tài / Dự Án</h3>
                 </div>
-                <button onClick={() => setIsReviewModalOpen(false)} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100">
+                <button type="button" aria-label="Đóng hộp thoại đánh giá nghiệm thu" onClick={() => setIsReviewModalOpen(false)} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100">
                   <X size={18} />
                 </button>
               </div>
 
               <form onSubmit={handleCouncilReview} className="space-y-4 pt-4 text-xs">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
+                  <label htmlFor="rd-royalty-page-tsx-2" className="block font-semibold text-slate-700 mb-1">
                     Điểm số Nghiệm thu (0 - 100 điểm, Rào chắn ≥ 70 điểm để ĐẠT) *
                   </label>
-                  <input
+                  <input id="rd-royalty-page-tsx-2"
                     type="number"
                     min={0}
                     max={100}
@@ -938,8 +938,8 @@ function RdRoyaltyContent() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Chủ tịch Hội đồng Khoa học</label>
-                  <input
+                  <label htmlFor="rd-royalty-page-tsx-3" className="block font-semibold text-slate-700 mb-1">Chủ tịch Hội đồng Khoa học</label>
+                  <input id="rd-royalty-page-tsx-3"
                     type="text"
                     value={reviewPresident}
                     onChange={(e) => setReviewPresident(e.target.value)}
@@ -948,8 +948,8 @@ function RdRoyaltyContent() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Nhận xét kết luận của Hội đồng</label>
-                  <textarea
+                  <label htmlFor="rd-royalty-page-tsx-4" className="block font-semibold text-slate-700 mb-1">Nhận xét kết luận của Hội đồng</label>
+                  <textarea id="rd-royalty-page-tsx-4"
                     rows={3}
                     value={reviewNotes}
                     onChange={(e) => setReviewNotes(e.target.value)}
@@ -986,7 +986,7 @@ function RdRoyaltyContent() {
                   <Percent size={18} className="text-indigo-600" />
                   <h3 className="text-base font-bold text-slate-900">Phân Bổ Tỷ Lệ Nhuận Bút Tác Giả</h3>
                 </div>
-                <button onClick={() => setIsAllocateModalOpen(false)} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100">
+                <button type="button" aria-label="Đóng hộp thoại phân bổ tỷ lệ nhuận bút" onClick={() => setIsAllocateModalOpen(false)} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100">
                   <X size={18} />
                 </button>
               </div>
@@ -1005,6 +1005,7 @@ function RdRoyaltyContent() {
                       </div>
                       <div className="flex items-center gap-1.5">
                         <input
+                          aria-label={`Tỷ lệ phân bổ cho ${m.fullName}`}
                           type="number"
                           min={0}
                           max={100}
@@ -1064,7 +1065,7 @@ function RdRoyaltyContent() {
                   <Key size={18} className="text-emerald-600" />
                   <h3 className="text-base font-bold text-slate-900">Ký Số PKI RSA-2048 & Quyết Toán</h3>
                 </div>
-                <button onClick={() => setIsPkiModalOpen(false)} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100">
+                <button type="button" aria-label="Đóng hộp thoại ký số PKI và quyết toán" onClick={() => setIsPkiModalOpen(false)} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100">
                   <X size={18} />
                 </button>
               </div>
@@ -1077,8 +1078,8 @@ function RdRoyaltyContent() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Người ký số</label>
-                  <input
+                  <label htmlFor="rd-royalty-page-tsx-5" className="block font-semibold text-slate-700 mb-1">Người ký số</label>
+                  <input id="rd-royalty-page-tsx-5"
                     type="text"
                     value={signerName}
                     onChange={(e) => setSignerName(e.target.value)}
@@ -1087,8 +1088,8 @@ function RdRoyaltyContent() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Số Quyết định Nghiệm thu & Phân bổ</label>
-                  <input
+                  <label htmlFor="rd-royalty-page-tsx-6" className="block font-semibold text-slate-700 mb-1">Số Quyết định Nghiệm thu & Phân bổ</label>
+                  <input id="rd-royalty-page-tsx-6"
                     type="text"
                     value={resolutionNumber}
                     onChange={(e) => setResolutionNumber(e.target.value)}

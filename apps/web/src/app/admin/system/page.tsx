@@ -414,7 +414,7 @@ export default function AdminSystemPage() {
         {toast && (
           <div
             className={cx(
-              "fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl px-4 py-3 shadow-lg border text-sm font-semibold transition-all duration-300",
+              "fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl px-4 py-3 shadow-lg border text-sm font-semibold transition-colors duration-300",
               toast.type === "success"
                 ? "bg-emerald-50 text-emerald-800 border-emerald-300"
                 : toast.type === "error"
@@ -431,7 +431,7 @@ export default function AdminSystemPage() {
             )}
             <span>{toast.text}</span>
             <button
-              onClick={() => setToast(null)}
+              type="button" aria-label="Đóng thông báo" onClick={() => setToast(null)}
               className="ml-2 text-slate-400 hover:text-slate-600 cursor-pointer"
             >
               <X size={14} />
@@ -472,7 +472,7 @@ export default function AdminSystemPage() {
               <span
                 className={cx(
                   "h-2 w-2 rounded-full",
-                  livenessData?.status === "UP" ? "bg-emerald-500 animate-pulse" : "bg-rose-500"
+                  livenessData?.status === "UP" ? "bg-emerald-500" : "bg-rose-500"
                 )}
               />
               Liveness: {livenessData?.status || "UNKNOWN"}
@@ -537,7 +537,7 @@ export default function AdminSystemPage() {
           <button
             onClick={() => setActiveTab("probes")}
             className={cx(
-              "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-all cursor-pointer",
+              "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-colors cursor-pointer",
               activeTab === "probes"
                 ? "border-brand-500 text-brand-600 bg-brand-50/40 rounded-t-lg"
                 : "border-transparent text-muted hover:text-ink hover:border-slate-300"
@@ -550,7 +550,7 @@ export default function AdminSystemPage() {
           <button
             onClick={() => setActiveTab("metrics")}
             className={cx(
-              "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-all cursor-pointer",
+              "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-colors cursor-pointer",
               activeTab === "metrics"
                 ? "border-brand-500 text-brand-600 bg-brand-50/40 rounded-t-lg"
                 : "border-transparent text-muted hover:text-ink hover:border-slate-300"
@@ -563,7 +563,7 @@ export default function AdminSystemPage() {
           <button
             onClick={() => setActiveTab("outbox")}
             className={cx(
-              "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-all cursor-pointer",
+              "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-colors cursor-pointer",
               activeTab === "outbox"
                 ? "border-brand-500 text-brand-600 bg-brand-50/40 rounded-t-lg"
                 : "border-transparent text-muted hover:text-ink hover:border-slate-300"
@@ -581,7 +581,7 @@ export default function AdminSystemPage() {
           <button
             onClick={() => setActiveTab("jobs")}
             className={cx(
-              "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-all cursor-pointer",
+              "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-colors cursor-pointer",
               activeTab === "jobs"
                 ? "border-brand-500 text-brand-600 bg-brand-50/40 rounded-t-lg"
                 : "border-transparent text-muted hover:text-ink hover:border-slate-300"
@@ -590,7 +590,7 @@ export default function AdminSystemPage() {
             <Clock size={16} />
             <span>Worker Queue & Tác Vụ Nền</span>
             {jobStats?.active > 0 && (
-              <span className="rounded-full bg-blue-100 text-blue-700 px-1.5 py-0.2 text-[10px] font-bold animate-pulse">
+              <span className="rounded-full bg-blue-100 text-blue-700 px-1.5 py-0.2 text-[10px] font-bold">
                 {jobStats.active} Đang chạy
               </span>
             )}
@@ -599,7 +599,7 @@ export default function AdminSystemPage() {
           <button
             onClick={() => setActiveTab("ai")}
             className={cx(
-              "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap",
+              "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap",
               activeTab === "ai"
                 ? "border-brand-500 text-brand-600 bg-brand-50/40 rounded-t-lg"
                 : "border-transparent text-muted hover:text-ink hover:border-slate-300"
@@ -1216,7 +1216,7 @@ export default function AdminSystemPage() {
                                 job.status === "COMPLETED"
                                   ? "bg-emerald-50 text-emerald-800 border-emerald-300"
                                   : job.status === "PROCESSING"
-                                  ? "bg-blue-50 text-blue-800 border-blue-300 animate-pulse"
+                                  ? "bg-blue-50 text-blue-800 border-blue-300"
                                   : job.status === "FAILED"
                                   ? "bg-rose-50 text-rose-800 border-rose-300"
                                   : job.status === "CANCELLED"
@@ -1235,7 +1235,7 @@ export default function AdminSystemPage() {
                               <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
                                 <div
                                   className={cx(
-                                    "h-1.5 rounded-full transition-all duration-300",
+                                    "h-1.5 rounded-full transition-colors duration-300",
                                     job.status === "COMPLETED"
                                       ? "bg-emerald-500"
                                       : job.status === "FAILED"
@@ -1319,7 +1319,7 @@ export default function AdminSystemPage() {
                   </h3>
                 </div>
                 <button
-                  onClick={() => setSelectedOutboxEvent(null)}
+                  type="button" aria-label="Đóng chi tiết sự kiện Outbox" onClick={() => setSelectedOutboxEvent(null)}
                   className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
                 >
                   <X size={18} />
@@ -1379,7 +1379,7 @@ export default function AdminSystemPage() {
                   </button>
                 )}
                 <button
-                  onClick={() => setSelectedOutboxEvent(null)}
+                  type="button" onClick={() => setSelectedOutboxEvent(null)}
                   className="rounded-lg bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 cursor-pointer"
                 >
                   Đóng
@@ -1403,7 +1403,7 @@ export default function AdminSystemPage() {
                   </h3>
                 </div>
                 <button
-                  onClick={() => setSelectedJob(null)}
+                  type="button" aria-label="Đóng chi tiết tác vụ" onClick={() => setSelectedJob(null)}
                   className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
                 >
                   <X size={18} />
@@ -1458,7 +1458,7 @@ export default function AdminSystemPage() {
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-line">
                 <button
-                  onClick={() => setSelectedJob(null)}
+                  type="button" onClick={() => setSelectedJob(null)}
                   className="rounded-lg bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 cursor-pointer"
                 >
                   Đóng
@@ -1482,7 +1482,7 @@ export default function AdminSystemPage() {
                   </h3>
                 </div>
                 <button
-                  onClick={() => setShowEnqueueModal(false)}
+                  type="button" aria-label="Đóng hộp thoại đẩy tác vụ mới" onClick={() => setShowEnqueueModal(false)}
                   className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
                 >
                   <X size={18} />
@@ -1493,6 +1493,7 @@ export default function AdminSystemPage() {
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">Loại tác vụ (Job Type):</label>
                   <select
+                    aria-label="Loại tác vụ"
                     value={enqueueType}
                     onChange={(e) => {
                       const val = e.target.value;
@@ -1534,6 +1535,7 @@ export default function AdminSystemPage() {
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">Độ ưu tiên (Priority):</label>
                   <select
+                    aria-label="Độ ưu tiên"
                     value={enqueuePriority}
                     onChange={(e) => setEnqueuePriority(e.target.value as "HIGH" | "NORMAL" | "LOW")}
                     className="w-full rounded-lg border border-line p-2 text-xs font-semibold text-slate-800 bg-white"
@@ -1550,16 +1552,17 @@ export default function AdminSystemPage() {
                   </label>
                   <textarea
                     rows={6}
+                    aria-label="Tham số đầu vào JSON"
                     value={enqueuePayload}
                     onChange={(e) => setEnqueuePayload(e.target.value)}
-                    className="w-full rounded-xl border border-line bg-slate-950 p-3 font-mono text-xs text-emerald-400 focus:outline-none"
+                    className="w-full rounded-xl border border-line bg-slate-950 p-3 font-mono text-xs text-emerald-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
                   />
                 </div>
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-line">
                 <button
-                  onClick={() => setShowEnqueueModal(false)}
+                  type="button" onClick={() => setShowEnqueueModal(false)}
                   className="rounded-lg bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 cursor-pointer"
                 >
                   Hủy

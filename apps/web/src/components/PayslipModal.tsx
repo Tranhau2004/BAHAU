@@ -204,7 +204,7 @@ export function PayslipModal({
             </div>
           </div>
           <button
-            onClick={onClose}
+            type="button" aria-label="Đóng phiếu lương chi tiết" onClick={onClose}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200 hover:text-ink transition-colors"
           >
             <X size={18} />

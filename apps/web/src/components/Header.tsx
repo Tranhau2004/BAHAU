@@ -10,7 +10,7 @@ import {
   ChevronRight,
   LogOut,
   ScrollText,
-  Sparkles,
+  Bot,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { NotificationDropdown } from "./NotificationDropdown";
@@ -154,7 +154,7 @@ export function Header() {
                 href="/ai-assistant"
                 className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200"
               >
-                <Sparkles size={13} />
+                <Bot size={13} />
                 <span>AI Trợ lý</span>
               </Link>
             </>

@@ -8,7 +8,7 @@ import {
   CheckCircle2,
   Compass,
   Loader2,
-  Sparkles,
+
 } from 'lucide-react'
 import { AuthGuard } from './AuthGuard'
 import { Badge, Button, Card } from './ui'
@@ -62,8 +62,22 @@ interface WorkloadSettlementResponse {
   isSettled: boolean
 }
 
+function getDefaultAcademicYear(now = new Date()): string {
+  const year = now.getFullYear()
+  const month = now.getMonth() + 1
+  const start = month >= 9 ? year : year - 1
+  return `${start}-${start + 1}`
+}
+
+const DEFAULT_ACADEMIC_YEAR = getDefaultAcademicYear()
+const DEFAULT_START_YEAR = Number(DEFAULT_ACADEMIC_YEAR.split('-')[0])
+const ACADEMIC_YEAR_OPTIONS = Array.from({ length: 6 }, (_, idx) => {
+  const start = DEFAULT_START_YEAR + 1 - idx
+  return `${start}-${start + 1}`
+})
+
 export function WorkloadView() {
-  const [academicYear, setAcademicYear] = useState('2025-2026')
+  const [academicYear, setAcademicYear] = useState(DEFAULT_ACADEMIC_YEAR)
   const [quotaData, setQuotaData] = useState<AcademicYearQuotaDto | null>(null)
   const [settlement, setSettlement] = useState<WorkloadSettlementResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -174,12 +188,17 @@ export function WorkloadView() {
           <div className="flex items-center gap-2">
             <span className="text-[13px] text-muted">Năm học:</span>
             <select
+              aria-label="Năm học"
               value={academicYear}
               onChange={(e) => setAcademicYear(e.target.value)}
               className="rounded-lg border border-line bg-white px-3 py-1.5 text-[13px] font-medium text-ink outline-none focus:border-brand-500"
             >
-              <option value="2025-2026">2025–2026 (Hiện tại)</option>
-              <option value="2024-2025">2024–2025</option>
+              {ACADEMIC_YEAR_OPTIONS.map((ay) => (
+                <option key={ay} value={ay}>
+                  {ay.replace('-', '–')}
+                </option>
+              ))}
+
             </select>
           </div>
         </div>
@@ -199,7 +218,7 @@ export function WorkloadView() {
           <>
             {quotaData.reductionPercentage > 0 && (
               <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
-                <Sparkles size={18} className="mt-0.5 shrink-0 text-amber-600" />
+                <Calculator size={18} className="mt-0.5 shrink-0 text-amber-600" />
                 <div className="text-[13px] leading-relaxed">
                   <strong className="font-semibold">Miễn giảm kiêm nhiệm chức vụ: </strong>
                   {quotaData.reductionReason || 'Giảm trừ định mức'} ({quotaData.reductionPercentage}% định mức gốc{' '}
@@ -357,6 +376,7 @@ export function WorkloadView() {
             <div>
               <label className="block text-[12px] font-medium text-slate-600 mb-1">Loại hình giảng dạy</label>
               <select
+                aria-label="Loại hình giảng dạy"
                 value={calcType}
                 onChange={(e) => setCalcType(e.target.value)}
                 className="w-full rounded-lg border border-line bg-white px-3 py-2 text-[13px] outline-none focus:border-brand-500"
@@ -374,6 +394,7 @@ export function WorkloadView() {
                 <label className="block text-[12px] font-medium text-slate-600 mb-1">Số lượng sinh viên / đồ án</label>
                 <input
                   type="number"
+                  aria-label="Số lượng sinh viên hoặc đồ án"
                   value={calcStudents}
                   onChange={(e) => setCalcStudents(Number(e.target.value))}
                   min={1}
@@ -385,6 +406,7 @@ export function WorkloadView() {
                 <label className="block text-[12px] font-medium text-slate-600 mb-1">Số tiết giảng dạy</label>
                 <input
                   type="number"
+                  aria-label="Số tiết giảng dạy"
                   value={calcRaw}
                   onChange={(e) => setCalcRaw(Number(e.target.value))}
                   min={1}

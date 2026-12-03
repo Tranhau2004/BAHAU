@@ -46,7 +46,7 @@ const STATUS: Record<string, { label: string; cls: string; dot: string }> = {
 }
 
 export function StatusPill({ status }: { status: keyof typeof STATUS | string }) {
-  const s = STATUS[status] || STATUS.active
+  const s = STATUS[status] || { label: 'Chưa xác định', cls: 'bg-slate-100 text-slate-700 border-slate-200', dot: '#64748b' }
   return (
     <span className={cx('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold', s.cls)}>
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: s.dot }} />

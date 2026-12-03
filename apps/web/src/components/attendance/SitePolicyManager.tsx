@@ -433,7 +433,7 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
           </div>
           <button
             type="button"
-            onClick={() => setSuccessBanner(null)}
+            aria-label="Đóng thông báo thành công" onClick={() => setSuccessBanner(null)}
             className="text-emerald-700 hover:text-emerald-900"
           >
             <X size={15} />
@@ -719,7 +719,7 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
               </div>
               <button
                 type="button"
-                onClick={() => setModalMode(null)}
+                aria-label="Đóng hộp thoại cấu hình cơ sở chấm công" onClick={() => setModalMode(null)}
                 className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
               >
                 <X size={18} />
@@ -774,6 +774,7 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
                   </label>
                   <input
                     type="text"
+                    aria-label="Mã cơ sở"
                     value={form.code}
                     disabled={modalMode === 'edit'}
                     onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))}
@@ -787,6 +788,7 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
                   <label className="block font-semibold text-slate-700 mb-1">Tên cơ sở *</label>
                   <input
                     type="text"
+                    aria-label="Tên cơ sở"
                     value={form.name}
                     onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
                     placeholder="VD: Cơ sở 1 — 566 Núi Thành"
@@ -817,6 +819,7 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
                   <input
                     type="number"
                     step="any"
+                    aria-label="Vĩ độ trung tâm"
                     value={form.latitude}
                     onChange={(e) => setForm((f) => ({ ...f, latitude: e.target.value }))}
                     placeholder="16.0320"
@@ -831,6 +834,7 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
                   <input
                     type="number"
                     step="any"
+                    aria-label="Kinh độ trung tâm"
                     value={form.longitude}
                     onChange={(e) => setForm((f) => ({ ...f, longitude: e.target.value }))}
                     placeholder="108.2210"
@@ -846,6 +850,7 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
                     type="number"
                     min={10}
                     max={50000}
+                    aria-label="Bán kính tính bằng mét"
                     value={form.radiusMeters}
                     onChange={(e) => setForm((f) => ({ ...f, radiusMeters: e.target.value }))}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-slate-800 focus:border-blue-500 focus:outline-none"
@@ -860,7 +865,8 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
                 </label>
                 <textarea
                   rows={3}
-                  value={form.allowedCidrsText}
+                  aria-label="Danh sách IP công cộng hoặc CIDR"
+                    value={form.allowedCidrsText}
                   onChange={(e) => setForm((f) => ({ ...f, allowedCidrsText: e.target.value }))}
                   placeholder={'203.0.113.0/24\n198.51.100.10/32\n2001:db8:1::/48'}
                   className="w-full rounded-lg border border-slate-300 p-3 font-mono text-slate-800 focus:border-blue-500 focus:outline-none"
@@ -877,6 +883,7 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
                     type="number"
                     min={5}
                     max={500}
+                    aria-label="Sai số GPS tối đa tính bằng mét"
                     value={form.maxAccuracyMeters}
                     onChange={(e) => setForm((f) => ({ ...f, maxAccuracyMeters: e.target.value }))}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-slate-800 focus:border-blue-500 focus:outline-none"
@@ -892,6 +899,7 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
                     type="number"
                     min={5}
                     max={300}
+                    aria-label="Tuổi mẫu GPS tối đa tính bằng giây"
                     value={form.maxLocationAgeSeconds}
                     onChange={(e) =>
                       setForm((f) => ({ ...f, maxLocationAgeSeconds: e.target.value }))
@@ -909,6 +917,7 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
                     type="number"
                     min={0}
                     max={300}
+                    aria-label="Ngưỡng lệch đồng hồ tính bằng giây"
                     value={form.maxClockSkewSeconds}
                     onChange={(e) =>
                       setForm((f) => ({ ...f, maxClockSkewSeconds: e.target.value }))
@@ -927,7 +936,8 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
                 <input
                   type="text"
                   maxLength={500}
-                  value={form.note}
+                  aria-label="Ghi chú phiên bản chính sách"
+                    value={form.note}
                   onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))}
                   placeholder="VD: Cập nhật dải IP mới sau khi IT chuyển đường truyền ISP..."
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-800 focus:border-blue-500 focus:outline-none"

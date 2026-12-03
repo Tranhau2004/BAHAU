@@ -107,7 +107,7 @@ export function EvidenceViewerModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            aria-label="Đóng hộp thoại xem minh chứng" onClick={onClose}
             className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
           >
             <X size={18} />

@@ -385,7 +385,7 @@ export default function TrainingPersonalPage() {
       case "EXPIRED":
         return <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200"><span className="size-1.5 rounded-full bg-rose-600" /> Đã quá hạn</span>;
       case "CRITICAL_30":
-        return <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 animate-pulse"><span className="size-1.5 rounded-full bg-rose-600" /> Còn {days} ngày (Khẩn)</span>;
+        return <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200"><span className="size-1.5 rounded-full bg-rose-600" /> Còn {days} ngày (Khẩn)</span>;
       case "WARNING_60":
         return <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-300"><span className="size-1.5 rounded-full bg-amber-500" /> Còn {days} ngày</span>;
       case "WARNING_90":
@@ -456,7 +456,7 @@ export default function TrainingPersonalPage() {
             {message.type === "success" ? <CheckCircle2 size={18} /> : <AlertTriangle size={18} />}
             <p className="text-sm font-medium">{message.text}</p>
           </div>
-          <button onClick={() => setMessage(null)} className="text-sm text-gray-400 hover:text-gray-600 p-1 rounded hover:bg-gray-100">
+          <button type="button" aria-label="Đóng thông báo" onClick={() => setMessage(null)} className="text-sm text-gray-400 hover:text-gray-600 p-1 rounded hover:bg-gray-100">
             <X size={16} />
           </button>
         </div>
@@ -535,8 +535,8 @@ export default function TrainingPersonalPage() {
           {/* Filters */}
           <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <label className="text-xs font-semibold text-gray-600">Loại chứng chỉ:</label>
-              <select
+              <label htmlFor="training-page-tsx-1" className="text-xs font-semibold text-gray-600">Loại chứng chỉ:</label>
+              <select id="training-page-tsx-1"
                 value={filterType}
                 onChange={(e) => setFilterType(e.target.value)}
                 className="text-sm border border-gray-300 rounded-lg px-3 py-1.5 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -706,7 +706,7 @@ export default function TrainingPersonalPage() {
             <div className="flex items-center justify-between border-b pb-3">
               <h2 className="text-lg font-bold text-gray-900">Khai báo Chứng chỉ / Văn bằng Mới</h2>
               <button
-                onClick={() => setIsModalOpen(false)}
+                type="button" aria-label="Đóng hộp thoại khai báo chứng chỉ" onClick={() => setIsModalOpen(false)}
                 className="text-gray-400 hover:text-gray-600 p-1 rounded hover:bg-gray-100"
               >
                 <X size={18} />
@@ -715,10 +715,10 @@ export default function TrainingPersonalPage() {
 
             <form onSubmit={handleCreateCertificate} className="space-y-4 text-sm">
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                <label htmlFor="training-page-tsx-2" className="block text-xs font-semibold text-gray-700 mb-1">
                   Nhóm chứng chỉ (*):
                 </label>
-                <select
+                <select id="training-page-tsx-2"
                   value={formType}
                   onChange={(e) => setFormType(e.target.value)}
                   className="w-full text-sm border border-gray-300 rounded-lg p-2 focus:ring-2 focus:ring-blue-500"
@@ -733,10 +733,10 @@ export default function TrainingPersonalPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                <label htmlFor="training-page-tsx-3" className="block text-xs font-semibold text-gray-700 mb-1">
                   Tên chứng chỉ / văn bằng (*):
                 </label>
-                <input
+                <input id="training-page-tsx-3"
                   type="text"
                   required
                   placeholder="Ví dụ: Chứng chỉ Hành nghề Thiết kế Kiến trúc Công trình"
@@ -748,10 +748,10 @@ export default function TrainingPersonalPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  <label htmlFor="training-page-tsx-4" className="block text-xs font-semibold text-gray-700 mb-1">
                     Số hiệu chứng chỉ (*):
                   </label>
-                  <input
+                  <input id="training-page-tsx-4"
                     type="text"
                     required
                     placeholder="Ví dụ: KTS-2025-012"
@@ -761,10 +761,10 @@ export default function TrainingPersonalPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  <label htmlFor="training-page-tsx-5" className="block text-xs font-semibold text-gray-700 mb-1">
                     Cơ quan / Đơn vị cấp (*):
                   </label>
-                  <input
+                  <input id="training-page-tsx-5"
                     type="text"
                     required
                     placeholder="Ví dụ: Sở Xây dựng TP. Đà Nẵng"
@@ -777,10 +777,10 @@ export default function TrainingPersonalPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  <label htmlFor="training-page-tsx-6" className="block text-xs font-semibold text-gray-700 mb-1">
                     Ngày cấp (*):
                   </label>
-                  <input
+                  <input id="training-page-tsx-6"
                     type="date"
                     required
                     value={formIssuedDate}
@@ -789,10 +789,10 @@ export default function TrainingPersonalPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  <label htmlFor="training-page-tsx-7" className="block text-xs font-semibold text-gray-700 mb-1">
                     Ngày hết hạn (Nếu có):
                   </label>
-                  <input
+                  <input id="training-page-tsx-7"
                     type="date"
                     value={formExpiryDate}
                     onChange={(e) => setFormExpiryDate(e.target.value)}
@@ -802,10 +802,10 @@ export default function TrainingPersonalPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                <label htmlFor="training-page-tsx-8" className="block text-xs font-semibold text-gray-700 mb-1">
                   Điểm số / Hạng / Xếp loại:
                 </label>
-                <input
+                <input id="training-page-tsx-8"
                   type="text"
                   placeholder="Ví dụ: Hạng I, 7.5 IELTS, Xuất sắc..."
                   value={formScore}
@@ -815,10 +815,10 @@ export default function TrainingPersonalPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                <label htmlFor="training-page-tsx-9" className="block text-xs font-semibold text-gray-700 mb-1">
                   Đường dẫn file scan / minh chứng (PDF/Ảnh):
                 </label>
-                <input
+                <input id="training-page-tsx-9"
                   type="url"
                   placeholder="https://dau.edu.vn/uploads/chung-chi-kts.pdf"
                   value={formFileUrl}

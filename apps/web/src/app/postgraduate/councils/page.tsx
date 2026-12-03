@@ -22,7 +22,7 @@ import {
   Percent,
   Scale,
   ShieldCheck,
-  Sparkles,
+
   TrendingUp,
   UserCheck,
   Users,
@@ -537,8 +537,8 @@ function PostgradCouncilsContent() {
 
           {/* Student Selector */}
           <div className="flex items-center gap-3">
-            <label className="text-xs font-bold text-slate-700 whitespace-nowrap">Chọn Hồ sơ:</label>
-            <select
+            <label htmlFor="postgraduate-councils-page-tsx-1" className="text-xs font-bold text-slate-700 whitespace-nowrap">Chọn Hồ sơ:</label>
+            <select id="postgraduate-councils-page-tsx-1"
               value={selectedStudentId}
               onChange={(e) => setSelectedStudentId(e.target.value)}
               className="px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 max-w-xs truncate"
@@ -887,13 +887,13 @@ function PostgradCouncilsContent() {
                   <Users size={18} className="text-blue-600" />
                   <h3 className="text-base font-bold text-slate-900">Thành Lập Hội Đồng Chấm Luận Văn / Luận Án</h3>
                 </div>
-                <button onClick={() => setIsScheduleModalOpen(false)} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"><X size={18} /></button>
+                <button type="button" aria-label="Đóng hộp thoại thành lập hội đồng" onClick={() => setIsScheduleModalOpen(false)} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"><X size={18} /></button>
               </div>
 
               <form onSubmit={handleScheduleCouncil} className="space-y-3 pt-3 text-xs">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Ngày tổ chức bảo vệ</label>
-                  <input
+                  <label htmlFor="postgraduate-councils-page-tsx-2" className="block font-semibold text-slate-700 mb-1">Ngày tổ chức bảo vệ</label>
+                  <input id="postgraduate-councils-page-tsx-2"
                     type="date"
                     required
                     value={defenseDate}
@@ -908,36 +908,46 @@ function PostgradCouncilsContent() {
                   {/* President */}
                   <div className="flex items-center gap-2">
                     <span className="w-24 font-semibold text-slate-700">1. Chủ tịch (2M):</span>
-                    <input type="text" value={c1Name} onChange={(e) => setC1Name(e.target.value)} className="flex-1 px-2 py-1 border border-slate-300 rounded bg-white" />
-                    <input type="text" value={c1Code} onChange={(e) => setC1Code(e.target.value)} className="w-20 px-2 py-1 border border-slate-300 rounded bg-white font-mono" />
+                    <input type="text" aria-label="Họ tên Chủ tịch"
+                  value={c1Name} onChange={(e) => setC1Name(e.target.value)} className="flex-1 px-2 py-1 border border-slate-300 rounded bg-white" />
+                    <input type="text" aria-label="Mã cán bộ Chủ tịch"
+                  value={c1Code} onChange={(e) => setC1Code(e.target.value)} className="w-20 px-2 py-1 border border-slate-300 rounded bg-white font-mono" />
                   </div>
 
                   {/* Reviewer 1 */}
                   <div className="flex items-center gap-2">
                     <span className="w-24 font-semibold text-slate-700">2. Phản biện 1 (1.5M):</span>
-                    <input type="text" value={c2Name} onChange={(e) => setC2Name(e.target.value)} className="flex-1 px-2 py-1 border border-slate-300 rounded bg-white" />
-                    <input type="text" value={c2Code} onChange={(e) => setC2Code(e.target.value)} className="w-20 px-2 py-1 border border-slate-300 rounded bg-white font-mono" />
+                    <input type="text" aria-label="Họ tên Phản biện 1"
+                  value={c2Name} onChange={(e) => setC2Name(e.target.value)} className="flex-1 px-2 py-1 border border-slate-300 rounded bg-white" />
+                    <input type="text" aria-label="Mã cán bộ Phản biện 1"
+                  value={c2Code} onChange={(e) => setC2Code(e.target.value)} className="w-20 px-2 py-1 border border-slate-300 rounded bg-white font-mono" />
                   </div>
 
                   {/* Reviewer 2 */}
                   <div className="flex items-center gap-2">
                     <span className="w-24 font-semibold text-slate-700">3. Phản biện 2 (1.5M):</span>
-                    <input type="text" value={c3Name} onChange={(e) => setC3Name(e.target.value)} className="flex-1 px-2 py-1 border border-slate-300 rounded bg-white" />
-                    <input type="text" value={c3Code} onChange={(e) => setC3Code(e.target.value)} className="w-20 px-2 py-1 border border-slate-300 rounded bg-white font-mono" />
+                    <input type="text" aria-label="Họ tên Phản biện 2"
+                  value={c3Name} onChange={(e) => setC3Name(e.target.value)} className="flex-1 px-2 py-1 border border-slate-300 rounded bg-white" />
+                    <input type="text" aria-label="Mã cán bộ Phản biện 2"
+                  value={c3Code} onChange={(e) => setC3Code(e.target.value)} className="w-20 px-2 py-1 border border-slate-300 rounded bg-white font-mono" />
                   </div>
 
                   {/* Commissioner */}
                   <div className="flex items-center gap-2">
                     <span className="w-24 font-semibold text-slate-700">4. Ủy viên (1M):</span>
-                    <input type="text" value={c4Name} onChange={(e) => setC4Name(e.target.value)} className="flex-1 px-2 py-1 border border-slate-300 rounded bg-white" />
-                    <input type="text" value={c4Code} onChange={(e) => setC4Code(e.target.value)} className="w-20 px-2 py-1 border border-slate-300 rounded bg-white font-mono" />
+                    <input type="text" aria-label="Họ tên Ủy viên"
+                  value={c4Name} onChange={(e) => setC4Name(e.target.value)} className="flex-1 px-2 py-1 border border-slate-300 rounded bg-white" />
+                    <input type="text" aria-label="Mã cán bộ Ủy viên"
+                  value={c4Code} onChange={(e) => setC4Code(e.target.value)} className="w-20 px-2 py-1 border border-slate-300 rounded bg-white font-mono" />
                   </div>
 
                   {/* Secretary */}
                   <div className="flex items-center gap-2">
                     <span className="w-24 font-semibold text-slate-700">5. Thư ký (1M):</span>
-                    <input type="text" value={c5Name} onChange={(e) => setC5Name(e.target.value)} className="flex-1 px-2 py-1 border border-slate-300 rounded bg-white" />
-                    <input type="text" value={c5Code} onChange={(e) => setC5Code(e.target.value)} className="w-20 px-2 py-1 border border-slate-300 rounded bg-white font-mono" />
+                    <input type="text" aria-label="Họ tên Thư ký"
+                  value={c5Name} onChange={(e) => setC5Name(e.target.value)} className="flex-1 px-2 py-1 border border-slate-300 rounded bg-white" />
+                    <input type="text" aria-label="Mã cán bộ Thư ký"
+                  value={c5Code} onChange={(e) => setC5Code(e.target.value)} className="w-20 px-2 py-1 border border-slate-300 rounded bg-white font-mono" />
                   </div>
                 </div>
 
@@ -959,7 +969,7 @@ function PostgradCouncilsContent() {
                   <Award size={18} className="text-purple-600" />
                   <h3 className="text-base font-bold text-slate-900">Hội Đồng Chấm Điểm & Biểu Quyết</h3>
                 </div>
-                <button onClick={() => setIsScoreModalOpen(false)} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"><X size={18} /></button>
+                <button type="button" aria-label="Đóng hộp thoại chấm điểm hội đồng" onClick={() => setIsScoreModalOpen(false)} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"><X size={18} /></button>
               </div>
 
               <form onSubmit={handleScoreDefense} className="space-y-3 pt-3 text-xs">
@@ -976,6 +986,7 @@ function PostgradCouncilsContent() {
                         </div>
                         <div className="flex items-center gap-2">
                           <input
+                            aria-label={`Điểm của ${m.fullName}`}
                             type="number"
                             min={0}
                             max={100}
@@ -1008,8 +1019,8 @@ function PostgradCouncilsContent() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Nhận xét kết luận của Hội đồng</label>
-                  <textarea
+                  <label htmlFor="postgrad-council-notes" className="block font-semibold text-slate-700 mb-1">Nhận xét kết luận của Hội đồng</label>
+                  <textarea id="postgrad-council-notes"
                     rows={2}
                     value={councilNotes}
                     onChange={(e) => setCouncilNotes(e.target.value)}
@@ -1035,7 +1046,7 @@ function PostgradCouncilsContent() {
                   <Key size={18} className="text-emerald-600" />
                   <h3 className="text-base font-bold text-slate-900">Ký Số PKI RSA-2048 Cấp Bằng</h3>
                 </div>
-                <button onClick={() => setIsPkiModalOpen(false)} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"><X size={18} /></button>
+                <button type="button" aria-label="Đóng hộp thoại ký số PKI cấp bằng" onClick={() => setIsPkiModalOpen(false)} className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"><X size={18} /></button>
               </div>
 
               <form onSubmit={handleAwardDegree} className="space-y-4 pt-4 text-xs">
@@ -1046,13 +1057,13 @@ function PostgradCouncilsContent() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Người ký số</label>
-                  <input type="text" value={signerName} onChange={(e) => setSignerName(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+                  <label htmlFor="postgraduate-councils-page-tsx-3" className="block font-semibold text-slate-700 mb-1">Người ký số</label>
+                  <input id="postgraduate-councils-page-tsx-3" type="text" value={signerName} onChange={(e) => setSignerName(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg" />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Số Quyết định cấp bằng</label>
-                  <input type="text" value={resolutionNumber} onChange={(e) => setResolutionNumber(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono font-bold" />
+                  <label htmlFor="postgraduate-councils-page-tsx-4" className="block font-semibold text-slate-700 mb-1">Số Quyết định cấp bằng</label>
+                  <input id="postgraduate-councils-page-tsx-4" type="text" value={resolutionNumber} onChange={(e) => setResolutionNumber(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono font-bold" />
                 </div>
 
                 <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">

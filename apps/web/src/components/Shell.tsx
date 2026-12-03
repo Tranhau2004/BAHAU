@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
@@ -25,7 +25,7 @@ import {
   Plane,
   ScrollText,
   Signal,
-  Sparkles,
+  Bot,
   TrendingUp,
   User,
   UserPlus,
@@ -125,6 +125,15 @@ export function Shell({
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [showPayslip, setShowPayslip] = useState(false)
   const [showExecutive, setShowExecutive] = useState(false)
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [mobileMenuOpen])
 
   const isDevMode = process.env.NODE_ENV !== 'production'
   const userRole = isAuthenticated && user ? user.role : null
@@ -251,7 +260,12 @@ export function Shell({
           MOBILE DRAWER (SLIDE-OVER)
       ========================================================================= */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 md:hidden bg-ink/40 backdrop-blur-xs flex">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu điều hướng"
+          className="fixed inset-0 z-50 md:hidden bg-ink/40 backdrop-blur-xs flex"
+        >
           <div className="w-72 max-w-[85vw] bg-surface h-full flex flex-col shadow-2xl">
             <div className="flex h-16 items-center justify-between border-b border-line px-4">
               <div className="flex items-center gap-2">
@@ -261,7 +275,7 @@ export function Shell({
                 <span className="font-bold text-brand-600 text-sm">BAHAU - DAU HRMS</span>
               </div>
               <button
-                onClick={() => setMobileMenuOpen(false)}
+                type="button" aria-label="Đóng menu điều hướng" onClick={() => setMobileMenuOpen(false)}
                 className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"
               >
                 <X size={18} />
@@ -379,7 +393,7 @@ export function Shell({
                         : 'bg-indigo-50 text-indigo-800 hover:bg-indigo-100 border-indigo-200',
                     )}
                   >
-                    <Sparkles size={14} className={pathname === '/ai-assistant' ? 'text-amber-300' : 'text-indigo-600'} />
+                    <Bot size={14} className={pathname === '/ai-assistant' ? 'text-amber-300' : 'text-indigo-600'} />
                     <span>AI Trợ lý</span>
                   </Link>
 

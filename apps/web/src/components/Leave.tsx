@@ -423,7 +423,7 @@ export function Leave() {
             <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
             <span className="text-xs sm:text-sm font-medium">{successToast}</span>
           </div>
-          <button onClick={() => setSuccessToast(null)} className="text-emerald-600 hover:text-emerald-900">
+          <button type="button" aria-label="Đóng thông báo thành công" onClick={() => setSuccessToast(null)} className="text-emerald-600 hover:text-emerald-900">
             <X size={16} />
           </button>
         </div>
@@ -436,6 +436,8 @@ export function Leave() {
             <span className="text-xs sm:text-sm font-medium">{errorToast || loadError}</span>
           </div>
           <button
+            type="button"
+            aria-label="Đóng thông báo lỗi"
             onClick={() => {
               setErrorToast(null)
               setLoadError(null)
@@ -1070,7 +1072,7 @@ function LeaveModal({
           <h3 className="text-[17px] font-semibold text-ink">
             {initialType === 'trip' ? 'Đăng ký chuyến công tác chuyên môn' : 'Tạo đơn xin nghỉ phép'}
           </h3>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-ink">
+          <button type="button" aria-label="Đóng hộp thoại tạo đơn" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-ink">
             <X size={18} />
           </button>
         </div>

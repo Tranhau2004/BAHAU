@@ -66,7 +66,7 @@ export function OrgTree() {
         <div>
           <h1 className="text-[26px] font-bold leading-tight text-ink">Cây tổ chức toàn trường</h1>
           <p className="mt-1 text-[14px] text-muted">
-            Sơ đồ phân cấp đơn vị trực thuộc · {loading ? 'Đang tải...' : `${totalUnits} đơn vị đang hoạt động`}
+            Sơ đồ phân cấp đơn vị trực thuộc · {loading ? 'Đang tải...' : error ? 'Không thể tải số lượng đơn vị' : `${totalUnits} đơn vị`}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
