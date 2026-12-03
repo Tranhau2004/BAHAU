@@ -16,9 +16,14 @@ async function runTests() {
   const { KioskBiometricService, MAX_SNAPSHOT_CHARS } = await loadModule(
     "../apps/api/src/services/kiosk-biometric.service.ts"
   );
-  const { requireKioskAccess, kioskPunch } = await loadModule(
-    "../apps/api/src/controllers/attendance.controller.ts"
-  );
+  const {
+    requireKioskAccess,
+    getKioskStatus,
+    kioskPunch,
+    kioskEnrollFace,
+    faceCheckIn,
+    faceCheckOut,
+  } = await loadModule("../apps/api/src/controllers/attendance.controller.ts");
   const {
     normalizeVnSearch,
     getDefaultEmployeePin,
@@ -220,67 +225,90 @@ async function runTests() {
     console.log("   ✓ Late and early-leave calculations accurate in GMT+7 including overnight shifts");
 
     // --------------------------------------------------------------------------
-    // TC-KIOSK-06: Production security guards (requireKioskAccess & reset lock)
+    // TC-KIOSK-06: Retired Kiosk/Face Controller Handlers ALWAYS return 410 ENDPOINT_RETIRED
     // --------------------------------------------------------------------------
-    console.log("\n-> TC-KIOSK-06: Production security guards (requireKioskAccess & reset lock)...");
+    console.log("\n-> TC-KIOSK-06: Retired kiosk & face handlers unconditionally return 410 ENDPOINT_RETIRED...");
 
     const prevNodeEnv = process.env.NODE_ENV;
     const prevKioskKey = process.env.KIOSK_API_KEY;
+    const prevPunchEnabled = process.env.ATTENDANCE_PUNCH_ENABLED;
     try {
-      process.env.NODE_ENV = "production";
-      process.env.KIOSK_API_KEY = "test-kiosk-secret-key";
+      for (const envMode of ["test", "production"]) {
+        for (const flagVal of ["true", "false"]) {
+          process.env.NODE_ENV = envMode;
+          process.env.KIOSK_API_KEY = "test-kiosk-secret-key";
+          process.env.ATTENDANCE_PUNCH_ENABLED = flagVal;
 
-      // Unauthenticated without x-kiosk-key in production -> 401
-      assert.throws(
-        () => requireKioskAccess({ headers: {} }, {}, () => {}),
-        (err) => err.statusCode === 401 && err.code === "UNAUTHENTICATED",
-        "Unauthenticated kiosk access in production without key must throw 401"
-      );
+          // Even with valid x-kiosk-key AND ROLE_SYSADMIN, requireKioskAccess MUST throw 410 ENDPOINT_RETIRED
+          assert.throws(
+            () =>
+              requireKioskAccess(
+                {
+                  headers: { "x-kiosk-key": "test-kiosk-secret-key" },
+                  user: { roles: ["ROLE_SYSADMIN", "ROLE_HR_OFFICER"] },
+                },
+                {},
+                () => {}
+              ),
+            (err) => err.statusCode === 410 && err.code === "ENDPOINT_RETIRED",
+            `requireKioskAccess must throw 410 ENDPOINT_RETIRED in NODE_ENV=${envMode}, flag=${flagVal}`
+          );
 
-      // Valid x-kiosk-key in production -> passes requireKioskAccess
-      let nextCalled = false;
-      requireKioskAccess({ headers: { "x-kiosk-key": "test-kiosk-secret-key" } }, {}, () => {
-        nextCalled = true;
-      });
-      assert.strictEqual(nextCalled, true);
+          await assert.rejects(
+            () => getKioskStatus({ headers: { "x-kiosk-key": "test-kiosk-secret-key" } }, {}),
+            (err) => err.statusCode === 410 && err.code === "ENDPOINT_RETIRED",
+            "getKioskStatus must throw 410 ENDPOINT_RETIRED"
+          );
 
-      // mode: "reset" in production without HR/SYSADMIN role -> 403 FORBIDDEN
-      await assert.rejects(
-        () =>
-          kioskPunch(
-            {
-              headers: { "x-kiosk-key": "test-kiosk-secret-key" },
-              body: { employeeId: "emp-001", mode: "reset" },
-            },
-            {}
-          ),
-        (err) => err.statusCode === 403 && err.code === "FORBIDDEN",
-        "Kiosk reset in production without HR/SYSADMIN role must throw 403"
-      );
+          await assert.rejects(
+            () =>
+              kioskPunch(
+                {
+                  headers: { "x-kiosk-key": "test-kiosk-secret-key" },
+                  user: { roles: ["ROLE_SYSADMIN"] },
+                  body: { employeeId: "emp-001", mode: "checkin" },
+                },
+                {}
+              ),
+            (err) => err.statusCode === 410 && err.code === "ENDPOINT_RETIRED",
+            "kioskPunch must throw 410 ENDPOINT_RETIRED even with API key and SYSADMIN role"
+          );
 
-      await assert.rejects(
-        () =>
-          kioskPunch(
-            {
-              user: { roles: ["ROLE_EMPLOYEE"] },
-              headers: {},
-              body: { employeeId: "emp-001", mode: "reset" },
-            },
-            {}
-          ),
-        (err) => err.statusCode === 403 && err.code === "FORBIDDEN",
-        "Employee user cannot reset kiosk attendance in production"
-      );
+          await assert.rejects(
+            () =>
+              kioskEnrollFace(
+                {
+                  headers: { "x-kiosk-key": "test-kiosk-secret-key" },
+                  body: { employeeId: "emp-001", descriptor: descriptor256 },
+                },
+                {}
+              ),
+            (err) => err.statusCode === 410 && err.code === "ENDPOINT_RETIRED",
+            "kioskEnrollFace must throw 410 ENDPOINT_RETIRED"
+          );
+
+          await assert.rejects(
+            () => faceCheckIn({ user: { employeeId: "emp-001" }, body: {} }, {}),
+            (err) => err.statusCode === 410 && err.code === "ENDPOINT_RETIRED",
+            "faceCheckIn must throw 410 ENDPOINT_RETIRED"
+          );
+
+          await assert.rejects(
+            () => faceCheckOut({ user: { employeeId: "emp-001" }, body: {} }, {}),
+            (err) => err.statusCode === 410 && err.code === "ENDPOINT_RETIRED",
+            "faceCheckOut must throw 410 ENDPOINT_RETIRED"
+          );
+        }
+      }
     } finally {
       process.env.NODE_ENV = prevNodeEnv;
-      if (prevKioskKey === undefined) {
-        delete process.env.KIOSK_API_KEY;
-      } else {
-        process.env.KIOSK_API_KEY = prevKioskKey;
-      }
+      if (prevKioskKey === undefined) delete process.env.KIOSK_API_KEY;
+      else process.env.KIOSK_API_KEY = prevKioskKey;
+      if (prevPunchEnabled === undefined) delete process.env.ATTENDANCE_PUNCH_ENABLED;
+      else process.env.ATTENDANCE_PUNCH_ENABLED = prevPunchEnabled;
     }
 
-    console.log("   ✓ Production kiosk access & reset role-lock guards enforced");
+    console.log("   ✓ All 6 retired kiosk/face handlers unconditionally throw 410 ENDPOINT_RETIRED across test/prod & flag on/off");
 
     // --------------------------------------------------------------------------
     // TC-KIOSK-07: Frontend biometric pure helpers (search, PIN, cosine, match)

@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { AppError } from "./error.middleware.js";
+import { extractTrustedClientIp } from "../services/attendance-policy.service.js";
 
 interface RateLimitOptions {
   windowMs: number;
@@ -113,3 +114,46 @@ export const aiRateLimiter = createRateLimiter({
   message: "Bạn đã vượt quá giới hạn truy vấn AI cho phép. Vui lòng thử lại sau 1 phút.",
   keyGenerator: (req) => req.user?.id || normalizeClientIp(req),
 });
+
+function parsePositiveIntEnv(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+// Giới hạn tần suất chấm công cá nhân:
+// - Ưu tiên giới hạn theo tài khoản (employeeId/userId) để chống spam từng tài khoản.
+// - Hạn mức theo IP đủ rộng để hỗ trợ hàng trăm cán bộ cùng NAT Wi-Fi trường vào giờ cao điểm.
+const attendancePunchAccountRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: parsePositiveIntEnv("ATTENDANCE_PUNCH_RATE_LIMIT_PER_USER_PER_MIN", 20),
+  message: "Bạn gửi thao tác chấm công quá nhanh. Vui lòng chờ ít giây rồi thử lại.",
+  keyGenerator: (req) => {
+    if (req.user?.employeeId) return `punch:emp:${req.user.employeeId}`;
+    if (req.user?.id) return `punch:user:${req.user.id}`;
+    const ipRes = extractTrustedClientIp(req);
+    return `punch:ip:${ipRes.ok ? ipRes.ip : normalizeClientIp(req)}`;
+  },
+});
+
+const attendancePunchNatIpRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: parsePositiveIntEnv("ATTENDANCE_PUNCH_RATE_LIMIT_PER_IP_PER_MIN", 600),
+  message: "Hệ thống chấm công từ mạng hiện tại đang có lưu lượng rất cao. Vui lòng thử lại sau ít giây.",
+  keyGenerator: (req) => {
+    const ipRes = extractTrustedClientIp(req);
+    return `punch-nat:ip:${ipRes.ok ? ipRes.ip : normalizeClientIp(req)}`;
+  },
+});
+
+export function attendancePunchRateLimiter(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): void {
+  attendancePunchAccountRateLimiter(req, res, (err?: unknown) => {
+    if (err) return next(err);
+    attendancePunchNatIpRateLimiter(req, res, next);
+  });
+}

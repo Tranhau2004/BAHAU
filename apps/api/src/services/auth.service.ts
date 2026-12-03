@@ -35,6 +35,9 @@ export class AuthService {
           "attendance:view_all",
           "attendance:view_unit",
           "attendance:view_own",
+          "attendance:punch_own",
+          "attendance:manage_policy",
+          "attendance:view_evidence",
           "attendance:lock_period",
           "ai:chat",
         ],
@@ -57,6 +60,9 @@ export class AuthService {
           "attendance:view_all",
           "attendance:view_unit",
           "attendance:view_own",
+          "attendance:punch_own",
+          "attendance:manage_policy",
+          "attendance:view_evidence",
           "attendance:lock_period",
           "attendance:import_raw",
           "ai:chat",
@@ -72,7 +78,16 @@ export class AuthService {
         employeeCode: "DAU260002",
         fullName: "GS.TS. Hoàng Đức Dũng",
         roles: ["ROLE_RECTOR"],
-        permissions: ["payroll:view_all", "payroll:approve", "attendance:view_all", "executive:all", "ai:chat"],
+        permissions: [
+          "payroll:view_all",
+          "payroll:approve",
+          "attendance:view_all",
+          "attendance:view_own",
+          "attendance:punch_own",
+          "attendance:view_evidence",
+          "executive:all",
+          "ai:chat",
+        ],
         unitsManaged: [],
       };
     }
@@ -84,7 +99,15 @@ export class AuthService {
         employeeCode: "DAU260001",
         fullName: "PGS.TS. Trần Thị Bình",
         roles: ["ROLE_UNIT_HEAD"],
-        permissions: ["attendance:view_unit", "attendance:view_own", "workflow:approve_unit", "payroll:view_all", "ai:chat"],
+        permissions: [
+          "attendance:view_unit",
+          "attendance:view_own",
+          "attendance:punch_own",
+          "attendance:view_evidence",
+          "workflow:approve_unit",
+          "payroll:view_all",
+          "ai:chat",
+        ],
         unitsManaged: ["unit-arch"],
       };
     }
@@ -96,7 +119,14 @@ export class AuthService {
         employeeCode: "DAU260003",
         fullName: "ThS. Nguyễn Văn An",
         roles: ["ROLE_EMPLOYEE"],
-        permissions: ["attendance:view_own", "attendance:adjust_request", "leave:create_request", "payroll:view_own", "ai:chat"],
+        permissions: [
+          "attendance:view_own",
+          "attendance:punch_own",
+          "attendance:adjust_request",
+          "leave:create_request",
+          "payroll:view_own",
+          "ai:chat",
+        ],
         unitsManaged: [],
       };
     }

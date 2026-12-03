@@ -70,3 +70,16 @@ export function validateQuery(schema: ZodTypeAny) {
     }
   };
 }
+
+export function validateParams(schema: ZodTypeAny) {
+  return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+    try {
+      assertSafeInput(req.params);
+      const parsed = await schema.parseAsync(req.params);
+      req.params = cloneSafePlain(parsed);
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+}

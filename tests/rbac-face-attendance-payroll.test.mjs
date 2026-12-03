@@ -50,21 +50,39 @@ async function runTests() {
     "AuthGuard must display 403 Forbidden on role mismatch"
   );
 
-  // Check role restrictions in NAV_GROUPS
+  // Check strict role-partitioned navigation in Shell.tsx (ROLE_NAV_GROUPS)
   assert.ok(
-    shellContent.includes("allowedRoles: ['SYSTEM_ADMIN']"),
-    "System Control Center must only be accessible to SYSTEM_ADMIN"
+    shellContent.includes("ROLE_NAV_GROUPS"),
+    "Shell.tsx must define role-partitioned ROLE_NAV_GROUPS"
+  );
+  const lecturerBlock = shellContent.slice(
+    shellContent.indexOf("LECTURER:"),
+    shellContent.indexOf("HR_SPECIALIST:")
+  );
+  const hrBlock = shellContent.slice(
+    shellContent.indexOf("HR_SPECIALIST:"),
+    shellContent.indexOf("SYSTEM_ADMIN:")
+  );
+  const adminBlock = shellContent.slice(
+    shellContent.indexOf("SYSTEM_ADMIN:"),
+    shellContent.indexOf("export function Shell")
   );
   assert.ok(
-    shellContent.includes("allowedRoles: ['HR_SPECIALIST', 'SYSTEM_ADMIN']"),
-    "Contracts must only be accessible to HR and SYSTEM_ADMIN"
+    adminBlock.includes("'/admin/system'") &&
+      !lecturerBlock.includes("'/admin/system'") &&
+      !hrBlock.includes("'/admin/system'"),
+    "System Control Center (/admin/system) must only be accessible in SYSTEM_ADMIN navigation"
+  );
+  assert.ok(
+    hrBlock.includes("'/contracts'") && !lecturerBlock.includes("'/contracts'"),
+    "Contracts (/contracts) must NOT be exposed in LECTURER navigation and must be restricted to HR"
   );
   console.log("   ✓ Verified strict RBAC filtering and AuthGuard protection");
 
   // --------------------------------------------------------------------------
-  // TEST 3: Verification of Face Recognition Check-in & Check-out Service Logic
+  // TEST 3: Verification of Attendance Status Classification & Retired Face Endpoints
   // --------------------------------------------------------------------------
-  console.log("\n-> TC-FACE-01: Verifying Face Recognition Check-in & Check-out Logic...");
+  console.log("\n-> TC-FACE-01: Verifying Attendance Status Classification & Retired Face/Kiosk Guards...");
   const { AttendanceService } = await import("../apps/api/dist/services/attendance.service.js");
 
   // Status classification for 07:55 AM (Before 08:00) -> PRESENT
@@ -85,7 +103,37 @@ async function runTests() {
   const earlyResult = AttendanceService.classifyAttendanceStatus(checkInBefore8, checkOutBefore17);
   assert.strictEqual(earlyResult.status, "EARLY_LEAVE", "Departure before 17:00 must be EARLY_LEAVE");
 
-  console.log("   ✓ Verified Face Check-in / Check-out timing and status classification (PRESENT, LATE, EARLY_LEAVE)");
+  // Legacy face/reset service entrypoints MUST unconditionally throw 410 ENDPOINT_RETIRED
+  await assert.rejects(
+    () => AttendanceService.faceCheckIn("DAU260003-ID"),
+    (err) => err.statusCode === 410 && err.code === "ENDPOINT_RETIRED",
+    "faceCheckIn must throw 410 ENDPOINT_RETIRED"
+  );
+  await assert.rejects(
+    () => AttendanceService.faceCheckOut("DAU260003-ID"),
+    (err) => err.statusCode === 410 && err.code === "ENDPOINT_RETIRED",
+    "faceCheckOut must throw 410 ENDPOINT_RETIRED"
+  );
+  await assert.rejects(
+    () => AttendanceService.resetTodayAttendance("DAU260003-ID"),
+    (err) => err.statusCode === 410 && err.code === "ENDPOINT_RETIRED",
+    "resetTodayAttendance must throw 410 ENDPOINT_RETIRED"
+  );
+
+  // Verify frontend /checkin redirects to /attendance and /attendance/manage enforces policy & evidence RBAC gates
+  const checkinPageContent = fs.readFileSync(path.join(__dirname, "../apps/web/src/app/checkin/page.tsx"), "utf8");
+  assert.ok(checkinPageContent.includes("router.replace('/attendance')"), "/checkin must redirect to /attendance");
+  assert.ok(!checkinPageContent.includes("kiosk-punch"), "/checkin must NOT call legacy kiosk-punch");
+
+  const attendancePageContent = fs.readFileSync(path.join(__dirname, "../apps/web/src/app/attendance/page.tsx"), "utf8");
+  assert.ok(attendancePageContent.includes("PersonalPunchCard"), "/attendance must render PersonalPunchCard");
+  assert.ok(!attendancePageContent.includes("FaceCheckInModal"), "/attendance must NOT include FaceCheckInModal");
+
+  const managePageContent = fs.readFileSync(path.join(__dirname, "../apps/web/src/app/attendance/manage/page.tsx"), "utf8");
+  assert.ok(managePageContent.includes("attendance:manage_policy"), "/attendance/manage must gate policy config by attendance:manage_policy");
+  assert.ok(managePageContent.includes("attendance:view_evidence"), "/attendance/manage must gate evidence viewer by attendance:view_evidence");
+
+  console.log("   ✓ Verified Attendance classification (PRESENT, LATE, EARLY_LEAVE), 410 legacy retirement & UI RBAC gates");
 
   // --------------------------------------------------------------------------
   // TEST 4: Verification of Payroll Calculation Based on Attendance

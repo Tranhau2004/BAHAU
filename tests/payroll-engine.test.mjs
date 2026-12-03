@@ -1,6 +1,41 @@
 import assert from "node:assert/strict";
+import { PDFDocument, PDFPage } from "pdf-lib";
 import { httpRequest } from "./e2e/helpers/http.mjs";
 import { ProcessManager, waitForPort } from "./e2e/helpers/process-manager.mjs";
+
+async function inspectPayslipPdf(exportPdf) {
+  const textOperations = [];
+  const drawText = PDFPage.prototype.drawText;
+  PDFPage.prototype.drawText = function (text, options) {
+    drawText.call(this, text, options);
+    textOperations.push({
+      // The built-in PDF font fallback emits Vietnamese without accents.
+      text: text.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gi, "d").toLowerCase(),
+      y: options.y,
+      centerX: options.x + options.font.widthOfTextAtSize(text, options.size) / 2,
+    });
+  };
+
+  let bytes;
+  try {
+    bytes = await exportPdf();
+  } finally {
+    PDFPage.prototype.drawText = drawText;
+  }
+
+  const pdf = await PDFDocument.load(bytes);
+  assert.equal(pdf.getPageCount(), 1, "Payslip must fit on one A4 page");
+  const { width, height } = pdf.getPage(0).getSize();
+  assert.ok(Math.abs(width - 595.28) < 0.5 && Math.abs(height - 841.89) < 0.5, "Payslip must use A4 dimensions");
+
+  return textOperations;
+}
+
+function findPdfText(textOperations, text) {
+  const operation = textOperations.find((entry) => entry.text.includes(text));
+  assert.ok(operation, `Expected PDF text: ${text}`);
+  return operation;
+}
 
 async function runPayrollEngineTests() {
   console.log("================================================================================");
@@ -194,8 +229,78 @@ async function runPayrollEngineTests() {
     assert.strictEqual(magic, "%PDF", "Must begin with %PDF magic bytes");
     console.log(`   ✓ Official Payslip PDF generated (${pdfBytes.length} bytes, Magic: %PDF)`);
 
+    // --------------------------------------------------------------------------
+    // TEST 8: Payslip Details With All Optional Rows and a Separate BHTN Base
+    // --------------------------------------------------------------------------
+    console.log("\n-> TC-PAY-08: Checking dense payslip layout, signatures, and employer BHTN...");
+    const denseEmployeeId = "PDF-REGRESSION-EMPLOYEE";
+    PayrollService.addRoyaltyPayment(denseEmployeeId, 250000);
+    PayrollService.addPostgradCouncilHonorarium(denseEmployeeId, 300000);
+    const densePayslip = PayrollService.computeSinglePayslip({
+      employeeId: denseEmployeeId,
+      employeeName: "Nguyễn Văn An",
+      employeeCode: "DAU001234",
+      departmentName: "Khoa Kiến trúc",
+      positionType: "ADMINISTRATIVE",
+      month: 9,
+      year: 2026,
+      salaryCoefficient: 22,
+      hireYear: 2020,
+      kpiRanking: "A",
+      dependentCount: 1,
+      standardWorkDays: 22,
+      actualWorkDays: 21,
+      unpaidLeaveDays: 0,
+      achievementBonus: 3000000,
+      overtimeTeachingHours: 2,
+      overtimeWorkHours: 5,
+      overtimeWorkPay: 1000000,
+    });
+    const textOperations = await inspectPayslipPdf(() => PayrollService.exportPayslipPdf(densePayslip));
+
+    for (const text of [
+      "dieu chinh luong theo ngay cong",
+      "21/22 ngay cong",
+      "khen thuong thanh tich",
+      "tien cong lam them gio",
+      "nhuan but",
+      "hoi dong sau dai hoc",
+    ]) {
+      findPdfText(textOperations, text);
+    }
+    const text = textOperations.map((operation) => operation.text).join("\n");
+    assert.doesNotMatch(text, /da ky so|vn-dau-ca-|ngay ky:|xac thuc phieu luong|quet ma qr|ma so bhxh|4820001234/);
+    const deductions = findPdfText(textOperations, "cac khoan khau tru nghia vu (b)");
+    const deductionTotal = (densePayslip.totalInsurance + densePayslip.personalIncomeTax).toLocaleString("vi-VN");
+    assert.ok(
+      textOperations.some((operation) => operation.text === deductionTotal && operation.y === deductions.y),
+      "The A - B formula requires B to be a positive deduction total"
+    );
+
+    const taxDetails = findPdfText(textOperations, "thu nhap tinh thue:");
+    const recipient = findPdfText(textOperations, "nguoi nhan luong");
+    const preparer = findPdfText(textOperations, "nguoi lap bieu");
+    const finance = findPdfText(textOperations, "phong ke hoach - tai chinh");
+    const signatureNames = findPdfText(textOperations, "truong phong ke hoach - tai chinh");
+    const footer = findPdfText(textOperations, "chua ky so");
+    assert.ok(taxDetails.y > Math.max(recipient.y, preparer.y, finance.y), "Tax details must clear the signature area");
+    assert.ok(signatureNames.y > footer.y + 10, "Signature names must stay clear of the footer");
+
+    const contributionBase = 51480000;
+    assert.equal(densePayslip.insurableBase, 46800000);
+    assert.equal(densePayslip.unemploymentInsurance, contributionBase * 0.01);
+    const employerBhtn = findPdfText(textOperations, "bhtn (1,0%)");
+    assert.ok(
+      textOperations.some((operation) =>
+        operation.text === "514.800" && operation.y < employerBhtn.y &&
+        employerBhtn.y - operation.y < 25 && Math.abs(operation.centerX - employerBhtn.centerX) < 1
+      ),
+      "Employer BHTN must use the BHTN basis even when the BHXH/BHYT cap applies"
+    );
+    console.log("   ✓ Optional rows, manual signature area, and employer BHTN verified");
+
     console.log("\n================================================================================");
-    console.log("  🎉 ALL 7 PAYROLL ENGINE & INTEGRATION TESTS PASSED 100%!");
+    console.log("  🎉 ALL 8 PAYROLL ENGINE & INTEGRATION TESTS PASSED 100%!");
     console.log("================================================================================\n");
   } finally {
     await pm.stopAll();

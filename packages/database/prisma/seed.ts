@@ -24,6 +24,7 @@ import {
   TrainingCourseStatus,
   ParticipantStatus,
 } from "@prisma/client";
+import { seedAttendanceSiteFixtures } from "../src/attendance-fixtures.js";
 
 if (!process.env.DATABASE_URL) {
   if (process.env.NODE_ENV === "production") {
@@ -151,10 +152,13 @@ async function main() {
     { code: "trip:approve", module: "TRIP", action: "APPROVE" },
     // Attendance
     { code: "attendance:view_own", module: "ATTENDANCE", action: "READ" },
+    { code: "attendance:punch_own", module: "ATTENDANCE", action: "CREATE" },
     { code: "attendance:view_unit", module: "ATTENDANCE", action: "READ" },
     { code: "attendance:import_raw", module: "ATTENDANCE", action: "CREATE" },
     { code: "attendance:adjust_request", module: "ATTENDANCE", action: "UPDATE" },
     { code: "attendance:lock_period", module: "ATTENDANCE", action: "LOCK" },
+    { code: "attendance:manage_policy", module: "ATTENDANCE", action: "MANAGE" },
+    { code: "attendance:view_evidence", module: "ATTENDANCE", action: "READ" },
     // KPI & Performance Evaluation
     { code: "kpi:view_own", module: "KPI", action: "READ" },
     { code: "kpi:submit_self", module: "KPI", action: "CREATE" },
@@ -208,6 +212,8 @@ async function main() {
       "system:manage_users",
       "system:view_audit_logs",
       "system:backup_restore",
+      "attendance:manage_policy",
+      "attendance:view_evidence",
       "kpi:manage_periods",
       "kpi:view_unit",
       "training:view_courses",
@@ -236,8 +242,10 @@ async function main() {
       "trip:create_request",
       "trip:approve",
       "attendance:view_own",
+      "attendance:punch_own",
       "attendance:view_unit",
       "attendance:lock_period",
+      "attendance:view_evidence",
       "kpi:view_own",
       "kpi:view_unit",
       "kpi:evaluate_unit",
@@ -274,10 +282,13 @@ async function main() {
       "trip:create_request",
       "trip:approve",
       "attendance:view_own",
+      "attendance:punch_own",
       "attendance:view_unit",
       "attendance:import_raw",
       "attendance:adjust_request",
       "attendance:lock_period",
+      "attendance:manage_policy",
+      "attendance:view_evidence",
       "kpi:view_own",
       "kpi:submit_self",
       "kpi:view_unit",
@@ -312,8 +323,10 @@ async function main() {
       "trip:create_request",
       "trip:approve",
       "attendance:view_own",
+      "attendance:punch_own",
       "attendance:view_unit",
       "attendance:adjust_request",
+      "attendance:view_evidence",
       "kpi:view_own",
       "kpi:submit_self",
       "kpi:view_unit",
@@ -341,6 +354,7 @@ async function main() {
       "leave:view_ledger",
       "trip:create_request",
       "attendance:view_own",
+      "attendance:punch_own",
       "attendance:adjust_request",
       "kpi:view_own",
       "kpi:submit_self",
@@ -2172,6 +2186,25 @@ async function main() {
       });
       console.log("  ✔ Seeded 4 sample OvertimeRequest entries (2 APPROVED, 2 PENDING).");
     }
+  }
+
+  // --------------------------------------------------------------------------
+  // STEP 17: SEED DEV/TEST ATTENDANCE SITES & POLICY FIXTURES (NON-PRODUCTION ONLY)
+  // --------------------------------------------------------------------------
+  console.log("\n📦 17. Attendance Sites & IP/Geolocation Policy Fixtures...");
+  if (!IS_PRODUCTION) {
+    const seededSites = await seedAttendanceSiteFixtures(prisma, {
+      createdById: hrUser?.id ?? adminUser?.id ?? null,
+    });
+    console.log(
+      `  ✔ Seeded ${seededSites.length} synthetic dev/test attendance site fixture(s): ${seededSites
+        .map((s) => `${s.code}@v${s.version}`)
+        .join(", ")}.`
+    );
+  } else {
+    console.log(
+      "  ℹ Skipped synthetic attendance site fixtures in production. Configure real campus sites via /api/v1/attendance/sites before enabling punch."
+    );
   }
 
   console.log("\n=====================================================================");
