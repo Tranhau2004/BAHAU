@@ -1,0 +1,164 @@
+name: CI — Build, Test & Docker Validate
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  pull_request:
+    branches:
+      - main
+      - dev
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Job 1: Full Workspace Build (contracts -> database -> api -> web standalone)
+  #        + Unit / Contract / Policy / Payroll Regression Tests
+  # ---------------------------------------------------------------------------
+  build-and-unit:
+    name: Build & Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npm run db:generate
+
+      - name: Build workspace chain
+        run: |
+          npm run build --workspace=@bahau/contracts
+          npm run build --workspace=@bahau/database
+          npm run build --workspace=@bahau/api
+          npm run build --workspace=@bahau/web
+
+      - name: Verify Next.js standalone server output
+        run: |
+          test -f apps/web/.next/standalone/apps/web/server.js
+          echo "Verified apps/web/.next/standalone/apps/web/server.js"
+
+      - name: Run contract, policy, RBAC, kiosk & payroll test suites
+        run: |
+          node tests/attendance-contracts-migration.test.mjs
+          node tests/attendance-policy-ip.test.mjs
+          node tests/kiosk-biometric.test.mjs
+          node tests/rbac-face-attendance-payroll.test.mjs
+          npm run test:payroll
+
+  # ---------------------------------------------------------------------------
+  # Job 2: Real PostgreSQL 17 Integration & Concurrency Tests
+  # ---------------------------------------------------------------------------
+  integration-postgres:
+    name: Integration Tests (PostgreSQL 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: bahau_test
+          POSTGRES_PASSWORD: bahau_test_password
+          POSTGRES_DB: bahau_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U bahau_test -d bahau_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      DATABASE_URL: postgresql://bahau_test:bahau_test_password@127.0.0.1:5432/bahau_test?schema=public
+      SESSION_SECRET: ci-test-session-secret-0123456789abcdef0123456789abcdef
+      TRUST_PROXY: loopback
+      ATTENDANCE_PUNCH_ENABLED: "true"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client & build API dependencies
+        run: |
+          npm run db:generate
+          npm run build --workspace=@bahau/contracts
+          npm run build --workspace=@bahau/database
+          npm run build --workspace=@bahau/api
+
+      - name: Bootstrap base schema & verify additive Prisma migration on PostgreSQL 17
+        run: |
+          npx prisma db push --skip-generate --schema=packages/database/prisma/schema.prisma
+          npx prisma migrate deploy --schema=packages/database/prisma/schema.prisma
+
+      - name: Run attendance concurrency & DB tests against PostgreSQL 17
+        run: node tests/attendance-concurrency-db.test.mjs
+
+      - name: Run attendance HTTP endpoint integration tests
+        run: node tests/attendance-endpoints.test.mjs
+
+  # ---------------------------------------------------------------------------
+  # Job 3: Docker Compose & Deploy Script Static Validation
+  # ---------------------------------------------------------------------------
+  docker-validate:
+    name: Validate Docker Compose & Deploy Script
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate docker-compose.yml (local dev + full profile)
+        run: |
+          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.yml --profile full config -q
+
+      - name: Validate docker-compose.prod.yml (built-in Caddy proxy)
+        env:
+          IMAGE_PREFIX: example-org/bahau
+          IMAGE_TAG: sha-000000000000
+          POSTGRES_USER: bahau_admin
+          POSTGRES_PASSWORD: dummy_ci_password
+          POSTGRES_DB: bahau_hrms
+          SESSION_SECRET: dummy_ci_session_secret_64_chars_placeholder
+          CORS_ALLOWED_ORIGINS: https://hrms.example.edu.vn
+          APP_DOMAIN: hrms.example.edu.vn
+        run: docker compose -f docker-compose.prod.yml config -q
+
+      - name: Validate docker-compose.prod.yml + host-proxy override
+        env:
+          IMAGE_PREFIX: example-org/bahau
+          IMAGE_TAG: sha-000000000000
+          POSTGRES_USER: bahau_admin
+          POSTGRES_PASSWORD: dummy_ci_password
+          POSTGRES_DB: bahau_hrms
+          SESSION_SECRET: dummy_ci_session_secret_64_chars_placeholder
+          CORS_ALLOWED_ORIGINS: https://hrms.example.edu.vn
+          APP_DOMAIN: hrms.example.edu.vn
+        run: docker compose -f docker-compose.prod.yml -f docker-compose.host-proxy.yml config -q
+
+      - name: Validate scripts/deploy-vps.sh syntax
+        run: bash -n scripts/deploy-vps.sh
