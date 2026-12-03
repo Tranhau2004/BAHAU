@@ -651,7 +651,7 @@ export function AdminAiControlPanel() {
                 </span>
               </div>
               <p className="mt-1.5 text-xs text-muted">
-                Chế độ nội bộ không dùng LLM ngoài. Chỉ chạy bộ quy tắc RAG &amp; tra cứu số dư BAHAU.
+                Chế độ nội bộ không dùng LLM ngoài. Chỉ chạy bộ quy tắc RAG &amp; tra cứu số dư DAU HRMS.
               </p>
             </button>
           </div>
@@ -1240,7 +1240,7 @@ export function AdminAiControlPanel() {
                                 ? selectedSession.userName || "Người dùng"
                                 : isAdmin
                                   ? turn.authorName || "Phòng TCHC / Admin"
-                                  : "AI Agent BAHAU"}
+                                  : "Trợ lý AI DAU"}
                             </span>
                             <div className="flex items-center gap-2 font-mono text-[10px] text-slate-500">
                               {turn.meta?.modelUsed && (

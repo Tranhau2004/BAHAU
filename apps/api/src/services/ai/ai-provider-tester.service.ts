@@ -47,7 +47,7 @@ export class AiProviderTesterService {
         },
         body: JSON.stringify({
           model: targetModel,
-          messages: [{ role: "user", content: "Xin chào Trợ lý AI BAHAU!" }],
+          messages: [{ role: "user", content: "Xin chào Trợ lý AI DAU!" }],
           temperature: 0.3,
           max_tokens: 30,
         }),

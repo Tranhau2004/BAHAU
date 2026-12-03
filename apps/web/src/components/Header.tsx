@@ -38,8 +38,12 @@ export function Header() {
             href="/"
             className="group flex items-center space-x-3 transition-transform duration-150"
           >
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-500 font-bold text-white shadow-xs">
-              <Building2 size={20} />
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white p-1 border border-line shadow-xs">
+              <img
+                src="/dau-logo.png"
+                alt="Logo Trường Đại học Kiến trúc Đà Nẵng"
+                className="h-full w-full object-contain"
+              />
             </div>
             <div>
               <div className="flex items-center space-x-2">
@@ -58,7 +62,7 @@ export function Header() {
               </div>
               <p className="text-[11px] text-muted font-medium">
                 {isAuthenticated
-                  ? "Hệ Thống Quản Trị Nhân Lực & Giảng Viên (BAHAU)"
+                  ? "Hệ Thống Quản Trị Nhân Lực & Giảng Viên (DAU HRMS)"
                   : "Danang Architecture University — Portal"}
               </p>
             </div>

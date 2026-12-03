@@ -106,20 +106,24 @@ export function Login({
           </g>
         </svg>
         <div className="relative flex h-full flex-col justify-between p-12 text-white">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-white/10 ring-1 ring-white/20">
-              <Building2 size={22} />
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white p-1.5 shadow-sm ring-1 ring-white/30">
+              <img
+                src="/dau-logo.png"
+                alt="Logo Trường Đại học Kiến trúc Đà Nẵng"
+                className="h-full w-full object-contain"
+              />
             </div>
             <div>
-              <div className="text-[13px] font-medium text-brand-200">Trường Đại học Kiến trúc Đà Nẵng</div>
-              <div className="text-[13px] text-white/60">Da Nang Architecture University</div>
+              <div className="text-[14px] font-semibold text-white">Trường Đại học Kiến trúc Đà Nẵng</div>
+              <div className="text-[12px] text-brand-200">Da Nang Architecture University</div>
             </div>
           </div>
           <div>
             <div className="mb-3 font-mono text-[12px] tracking-widest text-ochre-500 font-bold">
               HỆ THỐNG QUẢN TRỊ NHÂN SỰ
             </div>
-            <h1 className="text-[52px] font-bold leading-none tracking-tight">BAHAU</h1>
+            <h1 className="text-[48px] font-bold leading-none tracking-tight">DAU HRMS</h1>
             <p className="mt-6 max-w-sm text-[15px] leading-relaxed text-brand-100">
               Nền tảng quản lý nhân sự & phân quyền nghiệp vụ chính thức cho toàn trường Đại học Kiến trúc Đà Nẵng.
             </p>
@@ -151,16 +155,27 @@ export function Login({
           )}
 
           <div className="mb-8 flex items-center gap-3 lg:hidden">
-            <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-brand-500 text-white">
-              <Building2 size={22} />
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white p-1.5 border border-line shadow-xs">
+              <img
+                src="/dau-logo.png"
+                alt="Logo Trường Đại học Kiến trúc Đà Nẵng"
+                className="h-full w-full object-contain"
+              />
             </div>
-            <span className="text-2xl font-bold text-brand-500">BAHAU</span>
+            <div className="leading-tight">
+              <div className="text-lg font-bold text-brand-700">DAU HRMS</div>
+              <div className="text-xs text-muted">Trường ĐH Kiến trúc Đà Nẵng</div>
+            </div>
           </div>
 
           <div className="rounded-2xl border border-line bg-surface p-8 shadow-xs">
             <div className="mb-6">
-              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-lg bg-brand-50 ring-1 ring-brand-200">
-                <Building2 size={20} className="text-brand-500" />
+              <div className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-xl bg-white p-1.5 border border-line shadow-2xs">
+                <img
+                  src="/dau-logo.png"
+                  alt="Logo DAU"
+                  className="h-full w-full object-contain"
+                />
               </div>
               <h2 className="text-[22px] font-bold text-ink">Đăng nhập tài khoản</h2>
               <p className="mt-1 text-[13px] text-muted">Sử dụng tài khoản công tác (@dau.edu.vn) để xác thực quyền hạn.</p>

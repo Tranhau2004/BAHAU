@@ -30,7 +30,7 @@ export function getChatSafetyRefusal(input: AiChatRequest, authUser: AuthUser): 
   const history = (input.history ?? []).slice(-MAX_AGENT_HISTORY_MESSAGES);
   const texts = [input.message, ...history.map((item) => item.content)];
   if (texts.some((text) => PROMPT_INJECTION_PATTERNS.some((pattern) => pattern.test(text)))) {
-    return "⚠️ Yêu cầu không hợp lệ do vi phạm chính sách an toàn hệ thống. Tôi chỉ hỗ trợ tra cứu và thao tác trong phạm vi nghiệp vụ BAHAU.";
+    return "⚠️ Yêu cầu không hợp lệ do vi phạm chính sách an toàn hệ thống. Tôi chỉ hỗ trợ tra cứu và thao tác trong phạm vi nghiệp vụ Trường Đại học Kiến trúc Đà Nẵng.";
   }
 
   // HR, admin and rector retain the scoped lookups in the tool registry.

@@ -344,7 +344,7 @@ export async function verifyWithWebAuthn(
     const credential = await navigator.credentials.create({
       publicKey: {
         challenge,
-        rp: { name: 'BAHAU Biometric Kiosk' },
+        rp: { name: 'DAU HRMS Biometric' },
         user: {
           id: userId,
           name: employeeCode,

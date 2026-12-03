@@ -88,7 +88,7 @@ const WELCOME_MESSAGE: ChatUiMessage = {
   id: "welcome",
   role: "assistant",
   content:
-    "Xin chào Thầy/Cô! Tôi là **Trợ lý ảo AI Agent BAHAU** của Trường Đại học Kiến trúc Đà Nẵng.\n\nTôi được trang bị bộ công cụ nghiệp vụ theo phân quyền của Thầy/Cô và cơ sở tri thức văn bản quy chế Nhà trường:\n- **Tra cứu Quy chế & Định mức**: Giờ chuẩn giảng dạy KTS (QĐ 128), nghỉ phép (QĐ 45), nâng bậc lương (QyĐ 89), KPI (QĐ 210), Luật BHXH.\n- **Truy xuất Dữ liệu Thực tế**: Số dư phép năm, bảng công, phiếu lương & BHXH, hợp đồng và hồ sơ chờ phê duyệt.\n- **Hành động An toàn (HITL)**: Soạn thảo đơn nghỉ phép kèm thẻ xác nhận trước khi gửi, hoặc điều hướng nhanh tới phân hệ.\n\nThầy/Cô có thể bấm vào các câu hỏi gợi ý bên dưới hoặc nhập yêu cầu trực tiếp!",
+    "Xin chào Thầy/Cô! Tôi là **Trợ lý ảo AI Nhân sự DAU** của Trường Đại học Kiến trúc Đà Nẵng.\n\nTôi được trang bị bộ công cụ nghiệp vụ theo phân quyền của Thầy/Cô và cơ sở tri thức văn bản quy chế Nhà trường:\n- **Tra cứu Quy chế & Định mức**: Giờ chuẩn giảng dạy KTS (QĐ 128), nghỉ phép (QĐ 45), nâng bậc lương (QyĐ 89), KPI (QĐ 210), Luật BHXH.\n- **Truy xuất Dữ liệu Thực tế**: Số dư phép năm, bảng công, phiếu lương & BHXH, hợp đồng và hồ sơ chờ phê duyệt.\n- **Hành động An toàn (HITL)**: Soạn thảo đơn nghỉ phép kèm thẻ xác nhận trước khi gửi, hoặc điều hướng nhanh tới phân hệ.\n\nThầy/Cô có thể bấm vào các câu hỏi gợi ý bên dưới hoặc nhập yêu cầu trực tiếp!",
   timestamp: getVnTimeStr(),
 };
 
@@ -746,7 +746,7 @@ function AiAssistantConversation({ userId }: { userId: string }) {
               </div>
               <div>
                 <h2 className="text-base font-bold flex items-center gap-2">
-                  <span>Trợ Lý Ảo AI Agent BAHAU</span>
+                  <span>Trợ Lý Ảo AI Nhân Sự DAU</span>
                   <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
                     {user?.roleLabel || "DAU"}
                   </span>
@@ -836,7 +836,7 @@ function AiAssistantConversation({ userId }: { userId: string }) {
                         ? user?.fullName || "Cán bộ giảng viên"
                         : isAdmin
                           ? m.authorName || "Phòng TCHC / Admin"
-                          : "Trợ lý AI BAHAU"}
+                          : "Trợ lý AI DAU"}
                     </span>
                     <span>•</span>
                     <span>{m.timestamp}</span>
@@ -968,7 +968,7 @@ function AiAssistantConversation({ userId }: { userId: string }) {
             {isStreaming && (
               <div className="flex flex-col items-start">
                 <div className="flex items-center space-x-2 text-[11px] text-slate-400 mb-1 px-1">
-                  <span>Trợ lý AI BAHAU</span>
+                  <span>Trợ lý AI DAU</span>
                   <span>•</span>
                   <span className="inline-flex items-center gap-1 text-blue-700 font-semibold">
                     <Loader2 size={11} className="animate-spin" />

@@ -136,7 +136,7 @@ function FloatingAiConversation({ userId }: { userId: string }) {
           id: "welcome-widget",
           role: "assistant",
           content:
-            "Xin chào! Tôi là **Trợ lý AI BAHAU**. Tôi có thể tra cứu nhanh quy chế DAU, số dư phép, bảng công, phiếu lương hoặc soạn thảo đơn từ trực tiếp cho Thầy/Cô.",
+            "Xin chào! Tôi là **Trợ lý AI DAU**. Tôi có thể tra cứu nhanh quy chế DAU, số dư phép, bảng công, phiếu lương hoặc soạn thảo đơn từ trực tiếp cho Thầy/Cô.",
           timestamp: getVnTime(),
         },
       ]);
@@ -433,7 +433,7 @@ function FloatingAiConversation({ userId }: { userId: string }) {
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-bold truncate">Trợ Lý AI BAHAU</span>
+                  <span className="text-sm font-bold truncate">Trợ Lý AI DAU</span>
                   <span className="rounded bg-white/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200">
                     {user?.roleLabel || "DAU"}
                   </span>
@@ -475,7 +475,7 @@ function FloatingAiConversation({ userId }: { userId: string }) {
                   className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}
                 >
                   <div className="mb-0.5 px-1 text-[10px] text-slate-400">
-                    {isUser ? user?.fullName || "Bạn" : "Trợ lý AI BAHAU"} • {m.timestamp}
+                    {isUser ? user?.fullName || "Bạn" : "Trợ lý AI DAU"} • {m.timestamp}
                   </div>
 
                   <div

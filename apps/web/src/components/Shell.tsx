@@ -165,17 +165,18 @@ export function Shell({
           href={isAuthenticated ? '/dashboard' : '/'}
           className="flex h-16 items-center gap-3 border-b border-line px-5 hover:bg-slate-50/70 transition-colors"
         >
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-500 text-white shadow-xs">
-            <Building2 size={19} />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white p-1 border border-line shadow-xs">
+            <img
+              src="/dau-logo.png"
+              alt="Logo Trường Đại học Kiến trúc Đà Nẵng"
+              className="h-full w-full object-contain"
+            />
           </div>
-          <div className="leading-tight">
-            <div className="text-[15px] font-bold text-brand-600 tracking-tight flex items-center gap-1.5">
-              <span>BAHAU</span>
-              <span className="text-[9px] rounded bg-brand-50 text-brand-700 px-1 py-0.2 border border-brand-200">
-                DAU
-              </span>
+          <div className="leading-tight min-w-0">
+            <div className="text-[14px] font-bold text-brand-700 tracking-tight truncate">
+              ĐH Kiến trúc Đà Nẵng
             </div>
-            <div className="font-mono text-[10px] text-muted tracking-wide">HRMS & ACADEMIC · 2026</div>
+            <div className="font-mono text-[10px] text-muted tracking-wide">DAU HRMS · 2026</div>
           </div>
         </Link>
 
@@ -268,11 +269,15 @@ export function Shell({
         >
           <div className="w-72 max-w-[85vw] bg-surface h-full flex flex-col shadow-2xl">
             <div className="flex h-16 items-center justify-between border-b border-line px-4">
-              <div className="flex items-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-500 text-white">
-                  <Building2 size={16} />
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white p-1 border border-line">
+                  <img
+                    src="/dau-logo.png"
+                    alt="Logo Trường Đại học Kiến trúc Đà Nẵng"
+                    className="h-full w-full object-contain"
+                  />
                 </div>
-                <span className="font-bold text-brand-600 text-sm">BAHAU - DAU HRMS</span>
+                <span className="font-bold text-brand-700 text-sm">DAU HRMS</span>
               </div>
               <button
                 type="button" aria-label="Đóng menu điều hướng" onClick={() => setMobileMenuOpen(false)}

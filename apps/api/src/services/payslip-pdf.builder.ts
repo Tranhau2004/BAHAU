@@ -1,6 +1,8 @@
 import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { PayslipDto } from "@bahau/contracts";
 
 const DIGITS_VI = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"];
@@ -317,12 +319,36 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
     color: COLORS.gold,
   });
 
-  const leftCenterX = marginX + 122;
+  const leftCenterX = marginX + 142;
   const rightCenterX = rightEdge - 135;
+
+  // Nhúng Logo Trường Đại học Kiến trúc Đà Nẵng góc trên trái
+  try {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const logoCandidates = [
+      path.resolve(currentDir, "../../../web/public/dau-logo.png"),
+      path.resolve(process.cwd(), "apps/web/public/dau-logo.png"),
+      path.resolve(process.cwd(), "../web/public/dau-logo.png"),
+    ];
+    for (const logoPath of logoCandidates) {
+      if (fs.existsSync(logoPath)) {
+        const logoImage = await pdfDoc.embedPng(fs.readFileSync(logoPath));
+        page.drawImage(logoImage, {
+          x: marginX + 2,
+          y: height - 76,
+          width: 40,
+          height: 40,
+        });
+        break;
+      }
+    }
+  } catch {
+    // Bỏ qua nếu không đọc được logo
+  }
 
   // Cột trái: Cơ quan chủ quản & Trường
   drawCentered(page, "BỘ GIÁO DỤC VÀ ĐÀO TẠO", leftCenterX, height - 45, 9.5, fonts.regular, COLORS.slate);
-  drawCentered(page, "TRƯỜNG ĐẠI HỌC KIẾN TRÚC ĐÀ NẴNG", leftCenterX, height - 59, 10, fonts.bold, COLORS.navy);
+  drawCentered(page, "TRƯỜNG ĐẠI HỌC KIẾN TRÚC ĐÀ NẴNG", leftCenterX, height - 59, 9.8, fonts.bold, COLORS.navy);
   page.drawLine({
     start: { x: leftCenterX - 56, y: height - 64 },
     end: { x: leftCenterX + 56, y: height - 64 },
@@ -331,7 +357,7 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
   });
   drawCentered(
     page,
-    truncateText(`Số: ${slipNo}`, 244, 8.5, fonts.italic),
+    truncateText(`Số: ${slipNo}`, 210, 8.5, fonts.italic),
     leftCenterX,
     height - 77,
     8.5,
@@ -1032,7 +1058,7 @@ export async function buildOfficialPayslipPdf(payslip: PayslipDto): Promise<Uint
   });
   page.drawText(
     sanitize(
-      "Phiếu lương do Hệ thống BAHAU HRMS lập tự động. Chưa ký số."
+      "Phiếu lương do Hệ thống Quản trị Nhân sự Trường Đại học Kiến trúc Đà Nẵng (DAU HRMS) lập tự động. Chưa ký số."
     ),
     {
       x: marginX,

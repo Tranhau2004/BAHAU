@@ -2,9 +2,14 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "BAHAU — Quản trị Nhân sự Thông minh | Trường Đại học Kiến trúc Đà Nẵng",
+  title: "DAU HRMS — Quản trị Nhân sự Thông minh | Trường Đại học Kiến trúc Đà Nẵng",
   description:
     "Hệ thống Quản trị Nhân sự Thông minh cho Trường Đại học Kiến trúc Đà Nẵng (DAU) tích hợp AI Assistant và DevOps.",
+  icons: {
+    icon: "/dau-logo.png",
+    shortcut: "/dau-logo.png",
+    apple: "/dau-logo.png",
+  },
 };
 
 import { AuthProvider } from "../context/AuthContext";

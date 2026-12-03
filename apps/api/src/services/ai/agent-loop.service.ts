@@ -67,7 +67,7 @@ export class AgentLoopService {
     const startedAt = Date.now();
     const emit = (ev: AgentStreamEvent) => onEvent?.(ev);
 
-    emit({ type: "status", message: "Trợ lý AI BAHAU đang phân tích yêu cầu..." });
+    emit({ type: "status", message: "Trợ lý AI DAU đang phân tích yêu cầu..." });
 
     const messages: LlmToolMessage[] = buildAgentInitialMessages(
       authUser,
@@ -273,7 +273,7 @@ export class AgentLoopService {
         };
       }
 
-      emit({ type: "status", message: "Đang chuyển sang bộ máy tra cứu nội bộ BAHAU..." });
+      emit({ type: "status", message: "Đang chuyển sang bộ máy tra cứu nội bộ DAU..." });
       return runAgentDeterministicFallback(
         authUser,
         input,

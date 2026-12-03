@@ -31,12 +31,16 @@ function TopBar({ onEnter }: { onEnter: () => void }) {
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-surface/80 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5 lg:px-8">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-500 text-white">
-            <Building2 size={18} />
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white p-1 border border-line shadow-2xs">
+            <img
+              src="/dau-logo.png"
+              alt="Logo Trường Đại học Kiến trúc Đà Nẵng"
+              className="h-full w-full object-contain"
+            />
           </div>
           <div className="leading-tight">
-            <div className="text-[16px] font-bold text-brand-500">BAHAU</div>
+            <div className="text-[15px] font-bold text-brand-700">ĐH Kiến trúc Đà Nẵng</div>
             <div className="font-mono text-[10px] tracking-wide text-slate-400">DAU HRMS</div>
           </div>
         </div>
@@ -93,7 +97,7 @@ function Hero({ onEnter }: { onEnter: () => void }) {
             <span className="text-ochre-500">một nền tảng.</span>
           </h1>
           <p className="mt-6 max-w-lg text-[16px] leading-relaxed text-brand-100">
-            BAHAU hợp nhất hồ sơ cán bộ, quy trình duyệt đơn và điều hành cấp Ban Giám hiệu cho Trường Đại học Kiến trúc Đà Nẵng —
+            Hệ thống DAU HRMS hợp nhất hồ sơ cán bộ, quy trình duyệt đơn và điều hành cấp Ban Giám hiệu cho Trường Đại học Kiến trúc Đà Nẵng —
             minh bạch, chính xác và đúng phân cấp.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
@@ -389,12 +393,16 @@ function Footer() {
   return (
     <footer className="bg-brand-700 text-brand-100">
       <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-5 py-8 text-center sm:flex-row sm:text-left lg:px-8">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10">
-            <Building2 size={16} className="text-white" />
+        <div className="flex items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white p-1 shadow-xs">
+            <img
+              src="/dau-logo.png"
+              alt="Logo Trường Đại học Kiến trúc Đà Nẵng"
+              className="h-full w-full object-contain"
+            />
           </div>
           <div>
-            <div className="text-[14px] font-bold text-white">BAHAU</div>
+            <div className="text-[14px] font-bold text-white">DAU HRMS</div>
             <div className="font-mono text-[11px] text-brand-200">Trường Đại học Kiến trúc Đà Nẵng</div>
           </div>
         </div>
