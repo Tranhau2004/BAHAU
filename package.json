@@ -25,6 +25,7 @@
     "docker:down": "docker compose down",
     "test:e2e": "node tests/e2e/runner.mjs --all",
     "test:security": "node tests/security-verification.test.mjs",
+    "test:employees": "node tests/employee-create.test.mjs",
     "test:upgrades": "node tests/business-upgrades-endpoints.test.mjs",
     "test:pki": "node tests/digital-signature-pdf.test.mjs",
     "test:payroll": "node tests/payroll-engine.test.mjs",

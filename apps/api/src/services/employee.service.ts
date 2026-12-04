@@ -1,5 +1,6 @@
 import { prisma } from "@bahau/database";
 import { hash } from "@node-rs/argon2";
+import { randomBytes } from "node:crypto";
 import { AppError } from "../middlewares/error.middleware.js";
 import { UnitService } from "./unit.service.js";
 import type {
@@ -16,7 +17,7 @@ export class EmployeeService {
     return prisma.position.findMany({
       where: { isActive: true },
       orderBy: [{ name: "asc" }, { id: "asc" }],
-      select: { id: true, name: true },
+      select: { id: true, name: true, positionType: true },
     });
   }
 
@@ -374,10 +375,9 @@ export class EmployeeService {
    * Sinh mã nhân sự chuẩn DAU: DAU + 2 số năm + 4 số thứ tự (ví dụ: DAU260001)
    * Chỉ xét các mã đúng mẫu DAU<YY><digits> để không bị reset bởi mã tùy chỉnh (như DAU26TEMP).
    */
-  public static async generateEmployeeCode(tx: any = prisma): Promise<string> {
-    const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
-    const yearPrefix = `DAU${vnNow.getUTCFullYear().toString().slice(-2)}`;
-    const pattern = new RegExp(`^${yearPrefix}(\\d+)$`);
+  public static async generateEmployeeCode(hireDate: string, tx: any = prisma): Promise<string> {
+    const yearPrefix = `DAU${hireDate.slice(2, 4)}`;
+    const pattern = new RegExp(`^${yearPrefix}(\\d{4})$`);
 
     const existingEmployees = await tx.employee.findMany({
       where: { employeeCode: { startsWith: yearPrefix } },
@@ -396,6 +396,9 @@ export class EmployeeService {
     }
 
     const nextSequence = maxSequence + 1;
+    if (nextSequence > 9999) {
+      throw new AppError(409, "CONFLICT_STATE", `Đã hết dải mã nhân sự của năm ${hireDate.slice(0, 4)}.`);
+    }
     return `${yearPrefix}${nextSequence.toString().padStart(4, "0")}`;
   }
 
@@ -405,7 +408,7 @@ export class EmployeeService {
   public static async createEmployee(
     input: CreateEmployeeInput,
     currentUser?: AuthUser
-  ): Promise<EmployeeDetailedDto> {
+  ): Promise<EmployeeDetailedDto & { temporaryPassword?: string }> {
     const normalizedWorkEmail = input.workEmail.toLowerCase().trim();
     const normalizedPersonalEmail = input.personalEmail
       ? input.personalEmail.toLowerCase().trim()
@@ -431,11 +434,16 @@ export class EmployeeService {
     if (!initialPosition.isActive) {
       throw new AppError(422, "VALIDATION_FAILED", "Chức vụ / chức danh ban đầu đang ngừng hoạt động.");
     }
+    if (initialPosition.positionType === "MANAGEMENT") {
+      throw new AppError(422, "VALIDATION_FAILED", "Chức vụ quản lý cần được bổ nhiệm bằng quyết định công tác sau khi tạo hồ sơ.");
+    }
 
     let passwordHash: string | null = null;
+    let temporaryPassword: string | undefined;
     if (shouldCreateUser) {
-      const defaultPassword = process.env.DEFAULT_EMPLOYEE_PASSWORD || "Admin@123456";
-      passwordHash = await hash(defaultPassword, {
+      // Chỉ trả mật khẩu khởi tạo cho TCHC trong phản hồi tạo hồ sơ, không lưu bản rõ.
+      temporaryPassword = randomBytes(24).toString("base64url");
+      passwordHash = await hash(temporaryPassword, {
         memoryCost: 65536,
         timeCost: 3,
         parallelism: 4,
@@ -448,14 +456,14 @@ export class EmployeeService {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         created = await prisma.$transaction(async (tx) => {
-          const employeeCode = customCode || (await this.generateEmployeeCode(tx));
+          const employeeCode = customCode || (await this.generateEmployeeCode(input.hireDate, tx));
 
           const existing = await tx.employee.findFirst({
             where: {
               OR: [
                 { employeeCode },
                 { idCardNumber: input.idCardNumber.trim() },
-                { workEmail: normalizedWorkEmail },
+                { workEmail: { equals: normalizedWorkEmail, mode: "insensitive" } },
               ],
             },
           });
@@ -464,7 +472,7 @@ export class EmployeeService {
             if (existing.employeeCode === employeeCode) {
               throw new AppError(
                 409,
-                "CONFLICT_STATE",
+                customCode ? "CONFLICT_STATE" : "EMPLOYEE_CODE_COLLISION",
                 `Mã nhân sự '${employeeCode}' đã tồn tại.`
               );
             }
@@ -475,7 +483,7 @@ export class EmployeeService {
                 `Số CCCD '${input.idCardNumber}' đã tồn tại.`
               );
             }
-            if (existing.workEmail === normalizedWorkEmail) {
+            if (existing.workEmail.toLowerCase() === normalizedWorkEmail) {
               throw new AppError(
                 409,
                 "CONFLICT_STATE",
@@ -509,15 +517,16 @@ export class EmployeeService {
             const employeeRole = await tx.role.findUnique({
               where: { code: "ROLE_EMPLOYEE" },
             });
-            if (employeeRole) {
-              await tx.roleAssignment.create({
-                data: {
-                  userId: createdUser.id,
-                  roleId: employeeRole.id,
-                  validFrom: new Date(),
-                },
-              });
+            if (!employeeRole) {
+              throw new AppError(503, "SYSTEM_NOT_READY", "Vai trò nhân viên chưa được cấu hình.");
             }
+            await tx.roleAssignment.create({
+              data: {
+                userId: createdUser.id,
+                roleId: employeeRole.id,
+                validFrom: new Date(),
+              },
+            });
           }
 
           const hireDateObj = new Date(`${input.hireDate}T00:00:00.000Z`);
@@ -606,7 +615,8 @@ export class EmployeeService {
         const target = Array.isArray(err?.meta?.target) ? err.meta.target.join(",") : "";
         const isCodeCollision =
           isUniqueViolation && (!target || target.includes("employeeCode") || target.includes("employee_code"));
-        if (!customCode && isCodeCollision && attempt < maxAttempts) {
+        const isPreflightCodeCollision = err instanceof AppError && err.code === "EMPLOYEE_CODE_COLLISION";
+        if (!customCode && (isCodeCollision || isPreflightCodeCollision) && attempt < maxAttempts) {
           continue;
         }
         throw err;
@@ -634,6 +644,7 @@ export class EmployeeService {
       personalEmail: created.personalEmail || null,
       currentAddress: created.currentAddress || null,
       userId: created.userId || null,
+      ...(temporaryPassword ? { temporaryPassword } : {}),
     };
   }
 }

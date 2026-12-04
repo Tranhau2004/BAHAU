@@ -3,8 +3,10 @@
 import { fetchRecordPages } from '../lib/fetch-record-pages'
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { AlertCircle, ArrowRight, Loader2, RefreshCw, Search, Stamp, X } from 'lucide-react'
+import { AlertCircle, ArrowRight, Loader2, Plus, RefreshCw, Search, Stamp, X } from 'lucide-react'
+import type { EmployeeBasicDto } from '@bahau/contracts'
 import { Avatar, Badge, Button, Card, cx } from './ui'
+import { CreateEmployeeDialog } from './CreateEmployeeDialog'
 import { RecordDialog } from './RecordDialog'
 import { RECORDS_PER_PAGE, RecordPagination } from './RecordPagination'
 import { useAuth } from '../context/AuthContext'
@@ -75,8 +77,9 @@ function EmployeeStatus({ status }: { status: ApiEmployee['employmentStatus'] })
 }
 
 export function Employees() {
-  const { user } = useAuth()
+  const { can, user } = useAuth()
   const userId = user?.id
+  const canCreateEmployee = user?.roles.includes('ROLE_HR_OFFICER') && can('employee:create')
   const [data, setData] = useState<ApiEmployee[]>([])
   const [loading, setLoading] = useState(true)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -86,6 +89,17 @@ export function Employees() {
   const [selected, setSelected] = useState<ApiEmployee | null>(null)
   const [page, setPage] = useState(1)
   const [reloadKey, setReloadKey] = useState(0)
+  const [showCreateEmployee, setShowCreateEmployee] = useState(false)
+  const [recentEmployee, setRecentEmployee] = useState<Pick<EmployeeBasicDto, 'id' | 'employeeCode' | 'fullName'> | null>(null)
+
+  const handleEmployeeCreated = ({ id, employeeCode, fullName }: EmployeeBasicDto) => {
+    setRecentEmployee({ id, employeeCode, fullName })
+    setQ('')
+    setUnit('Tất cả đơn vị')
+    setDegree('ALL')
+    setPage(1)
+    setReloadKey((key) => key + 1)
+  }
 
   useEffect(() => {
     if (!userId) return
@@ -132,15 +146,29 @@ export function Employees() {
 
   return (
     <div className="mx-auto max-w-6xl">
-      <div className="mb-6 flex items-center justify-between gap-4">
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4 sm:items-center">
         <div>
           <h1 className="text-[26px] font-bold leading-tight text-ink">Danh bạ cán bộ giảng viên</h1>
           <p className="mt-1 text-[14px] text-muted">Tra cứu và quản lý hồ sơ nhân sự toàn trường.</p>
         </div>
-        <Button variant="outline" size="sm" onClick={() => setReloadKey((key) => key + 1)} disabled={loading}>
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Làm mới
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => setReloadKey((key) => key + 1)} disabled={loading}>
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" /> Làm mới
+          </Button>
+          {canCreateEmployee && (
+            <Button type="button" size="sm" onClick={() => setShowCreateEmployee(true)}>
+              <Plus size={16} aria-hidden="true" /> Thêm nhân viên
+            </Button>
+          )}
+        </div>
       </div>
+
+      {recentEmployee && (
+        <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          <span>Đã thêm {recentEmployee.fullName} ({recentEmployee.employeeCode}).</span>
+          <Link href={`/employees/${recentEmployee.id}`} className="font-semibold underline">Mở hồ sơ</Link>
+        </div>
+      )}
 
       {errorMsg && (
         <div role="alert" className="mb-4 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs sm:text-sm text-rose-800">
@@ -284,6 +312,9 @@ export function Employees() {
       </Card>
 
       {selected && <Drawer key={selected.id} employee={selected} onClose={() => setSelected(null)} />}
+      {canCreateEmployee && showCreateEmployee && (
+        <CreateEmployeeDialog key={userId} onClose={() => setShowCreateEmployee(false)} onCreated={handleEmployeeCreated} />
+      )}
     </div>
   )
 }

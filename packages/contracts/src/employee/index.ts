@@ -63,13 +63,13 @@ export const CreateEmployeeSchema = z
     fullName: z.string().trim().min(2, "Họ và tên tối thiểu 2 ký tự").max(255),
     gender: GenderEnum,
     dateOfBirth: isoDateSchema("Ngày sinh"),
-    idCardNumber: z.string().trim().min(9, "Số CCCD không hợp lệ").max(20),
-    idCardIssueDate: isoDateSchema("Ngày cấp CCCD").optional().nullable(),
-    idCardIssuePlace: z.string().trim().max(255).optional().nullable(),
+    idCardNumber: z.string().trim().regex(/^(?:\d{9}|\d{12})$/, "Số CMND/CCCD phải gồm 9 hoặc 12 chữ số"),
+    idCardIssueDate: isoDateSchema("Ngày cấp CCCD"),
+    idCardIssuePlace: z.string().trim().min(2, "Vui lòng nhập nơi cấp CCCD").max(255),
     taxCode: z.string().trim().max(20).optional().nullable(),
     personalEmail: z.string().trim().toLowerCase().email().optional().nullable(),
     workEmail: z.string().trim().toLowerCase().email("Email làm việc không đúng định dạng"),
-    phoneNumber: z.string().trim().min(9, "Số điện thoại tối thiểu 9 số").max(15).optional().nullable(),
+    phoneNumber: z.string().trim().regex(/^\+?[0-9]{9,14}$/, "Số điện thoại phải gồm 9–14 chữ số, có thể bắt đầu bằng +").optional().nullable(),
     currentAddress: z.string().trim().max(500).optional().nullable(),
     academicTitle: AcademicTitleEnum.optional().default("NONE"),
     academicDegree: AcademicDegreeEnum.optional().default("BACHELOR"),
@@ -86,14 +86,17 @@ export const CreateEmployeeSchema = z
   })
   .refine(
     (d) => {
-      if (!d.idCardIssueDate) return true;
       return d.idCardIssueDate > d.dateOfBirth;
     },
     {
       message: "Ngày cấp CCCD phải sau ngày sinh",
       path: ["idCardIssueDate"],
     }
-  );
+  )
+  .refine((d) => !d.createUserAccount || !["RESIGNED", "RETIRED"].includes(d.employmentStatus), {
+    message: "Không cấp tài khoản cho nhân sự đã nghỉ việc hoặc nghỉ hưu",
+    path: ["createUserAccount"],
+  });
 
 export type CreateEmployeeInput = z.infer<typeof CreateEmployeeSchema>;
 

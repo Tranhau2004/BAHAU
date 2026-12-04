@@ -33,6 +33,7 @@ router.get(
 router.post(
   "/employees",
   requireAuth,
+  requireRole("ROLE_HR_OFFICER"),
   requirePermission("employee:create"),
   validateBody(CreateEmployeeSchema),
   asyncHandler(createEmployee)

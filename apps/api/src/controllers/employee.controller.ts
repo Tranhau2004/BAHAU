@@ -71,9 +71,10 @@ export async function updateMyContact(req: Request, res: Response): Promise<void
 }
 
 export async function createEmployee(req: Request, res: Response): Promise<void> {
-  const employee = await EmployeeService.createEmployee(req.body);
+  const employee = await EmployeeService.createEmployee(req.body, req.user);
   const requestId = req.id || "00000000-0000-0000-0000-000000000000";
 
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
   res.status(201).json({
     success: true,
     data: employee,

@@ -57,6 +57,8 @@ Phân hệ **Nhân sự nền tảng (Core HR)** là xương sống dữ liệu 
   - **AC-02.3**: Khi tạo hồ sơ thành công, hệ thống tự động sinh bản ghi `User` tương ứng (trừ khi đánh dấu không cấp tài khoản), gán vai trò mặc định `ROLE_EMPLOYEE` và gửi email kích hoạt tài khoản có mật khẩu ngẫu nhiên/link đặt mật khẩu an toàn.
   - **AC-02.4**: Mọi thao tác chỉnh sửa các trường nhạy cảm (Số CCCD, Mã số thuế, Ngày sinh, Học hàm, Học vị) đều được ghi nhận vào `AuditEvent` kèm `userId` người thực hiện và dữ liệu trước/sau thay đổi.
 
+**Tình trạng triển khai:** Xem [quy trình tạo hồ sơ hiện tại](../employee-onboarding-current.md). AC-02.3 về email/link kích hoạt tự động chưa được đáp ứng; không coi mật khẩu khởi tạo bàn giao thủ công là email kích hoạt.
+
 ---
 
 #### US-03: Thiết lập Phân công Công tác & Kiêm nhiệm (Assignments)
