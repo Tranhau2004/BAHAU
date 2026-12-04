@@ -41,7 +41,8 @@ RUN --mount=type=cache,target=/root/.npm \
 # -----------------------------------------------------------------------------
 FROM deps AS builder
 ARG NEXT_PUBLIC_API_URL=""
-ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
+ENV NODE_ENV=production \
+    NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 
 COPY tsconfig.base.json ./
 COPY packages ./packages
