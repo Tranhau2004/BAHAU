@@ -24,6 +24,7 @@ export COMPOSE_PROGRESS="${COMPOSE_PROGRESS:-plain}"
 
 DEPLOY_DIR="${DEPLOY_DIR:-$(pwd)}"
 DEPLOY_ENV="${DEPLOY_ENV:-production}"
+DEPLOY_TARGET="${DEPLOY_TARGET:-all}"
 RUN_SEED="${RUN_SEED:-false}"
 USE_HOST_PROXY="${USE_HOST_PROXY:-false}"
 STATE_FILE=".deploy-state"
@@ -108,20 +109,25 @@ if [ "${RUN_SEED}" = "true" ] && [ "${DEPLOY_ENV}" != "staging" ]; then
 fi
 
 # -----------------------------------------------------------------------------
-# Step 1: Read PREVIOUS_IMAGE_TAG for auto-rollback
+# Step 1: Read previous tags for auto-rollback
 # -----------------------------------------------------------------------------
 PREVIOUS_IMAGE_TAG=""
+PREVIOUS_API_TAG=""
+PREVIOUS_WEB_TAG=""
 if [ -f "${STATE_FILE}" ]; then
   PREVIOUS_IMAGE_TAG="$(read_env_var "PREVIOUS_IMAGE_TAG" "${STATE_FILE}")"
+  PREVIOUS_API_TAG="$(read_env_var "PREVIOUS_API_TAG" "${STATE_FILE}")"
+  PREVIOUS_WEB_TAG="$(read_env_var "PREVIOUS_WEB_TAG" "${STATE_FILE}")"
 fi
-log "Starting BAHAU deploy | env=${DEPLOY_ENV} | host_proxy=${USE_HOST_PROXY} | previous_tag=${PREVIOUS_IMAGE_TAG:-<none>}"
+PREVIOUS_API_TAG="${PREVIOUS_API_TAG:-${PREVIOUS_IMAGE_TAG}}"
+PREVIOUS_WEB_TAG="${PREVIOUS_WEB_TAG:-${PREVIOUS_IMAGE_TAG}}"
+log "Starting BAHAU deploy | env=${DEPLOY_ENV} | target=${DEPLOY_TARGET} | host_proxy=${USE_HOST_PROXY} | prev_api=${PREVIOUS_API_TAG:-<none>} | prev_web=${PREVIOUS_WEB_TAG:-<none>}"
 
 # -----------------------------------------------------------------------------
 # Step 2: Merge environment variables securely into .env
 # -----------------------------------------------------------------------------
 MANAGED_KEYS=(
   IMAGE_PREFIX
-  IMAGE_TAG
   APP_DOMAIN
   WEB_BASE_URL
   CORS_ALLOWED_ORIGINS
@@ -150,6 +156,13 @@ MANAGED_KEYS=(
 touch "${ENV_FILE}"
 chmod 600 "${ENV_FILE}"
 
+# Preserve existing per-service tags when doing a targeted (api-only / web-only) deploy
+EXISTING_DEFAULT_TAG="$(read_env_var "IMAGE_TAG" "${ENV_FILE}")"
+EXISTING_API_TAG="$(read_env_var "API_IMAGE_TAG" "${ENV_FILE}")"
+EXISTING_WEB_TAG="$(read_env_var "WEB_IMAGE_TAG" "${ENV_FILE}")"
+EXISTING_API_TAG="${EXISTING_API_TAG:-${EXISTING_DEFAULT_TAG}}"
+EXISTING_WEB_TAG="${EXISTING_WEB_TAG:-${EXISTING_DEFAULT_TAG}}"
+
 for key in "${MANAGED_KEYS[@]}"; do
   val="${!key:-}"
   if [ -n "${val}" ]; then
@@ -157,10 +170,36 @@ for key in "${MANAGED_KEYS[@]}"; do
   fi
 done
 
+TARGET_IMAGE_TAG="${IMAGE_TAG:-${EXISTING_DEFAULT_TAG}}"
+if [ -z "${TARGET_IMAGE_TAG}" ]; then
+  die "Required variable 'IMAGE_TAG' is missing in both GitHub secrets and VPS ${ENV_FILE}."
+fi
+
+case "${DEPLOY_TARGET}" in
+  api-only)
+    upsert_env_var "API_IMAGE_TAG" "${TARGET_IMAGE_TAG}" "${ENV_FILE}"
+    if [ -n "${EXISTING_WEB_TAG}" ]; then
+      upsert_env_var "WEB_IMAGE_TAG" "${EXISTING_WEB_TAG}" "${ENV_FILE}"
+    fi
+    ;;
+  web-only)
+    upsert_env_var "WEB_IMAGE_TAG" "${TARGET_IMAGE_TAG}" "${ENV_FILE}"
+    if [ -n "${EXISTING_API_TAG}" ]; then
+      upsert_env_var "API_IMAGE_TAG" "${EXISTING_API_TAG}" "${ENV_FILE}"
+    fi
+    ;;
+  *)
+    DEPLOY_TARGET="all"
+    upsert_env_var "IMAGE_TAG" "${TARGET_IMAGE_TAG}" "${ENV_FILE}"
+    upsert_env_var "API_IMAGE_TAG" "${TARGET_IMAGE_TAG}" "${ENV_FILE}"
+    upsert_env_var "WEB_IMAGE_TAG" "${TARGET_IMAGE_TAG}" "${ENV_FILE}"
+    upsert_env_var "MIGRATOR_IMAGE_TAG" "${TARGET_IMAGE_TAG}" "${ENV_FILE}"
+    ;;
+esac
+
 # Validate mandatory runtime variables exist in merged .env
 REQUIRED_KEYS=(
   IMAGE_PREFIX
-  IMAGE_TAG
   POSTGRES_USER
   POSTGRES_PASSWORD
   POSTGRES_DB
@@ -176,7 +215,9 @@ for key in "${REQUIRED_KEYS[@]}"; do
 done
 
 EFFECTIVE_IMAGE_PREFIX="$(read_env_var "IMAGE_PREFIX" "${ENV_FILE}")"
-EFFECTIVE_IMAGE_TAG="$(read_env_var "IMAGE_TAG" "${ENV_FILE}")"
+EFFECTIVE_IMAGE_TAG="${TARGET_IMAGE_TAG}"
+EFFECTIVE_API_TAG="$(read_env_var "API_IMAGE_TAG" "${ENV_FILE}")"
+EFFECTIVE_WEB_TAG="$(read_env_var "WEB_IMAGE_TAG" "${ENV_FILE}")"
 EFFECTIVE_POSTGRES_USER="$(read_env_var "POSTGRES_USER" "${ENV_FILE}")"
 EFFECTIVE_POSTGRES_DB="$(read_env_var "POSTGRES_DB" "${ENV_FILE}")"
 EFFECTIVE_TRUST_PROXY="$(read_env_var "TRUST_PROXY" "${ENV_FILE}")"
@@ -188,10 +229,10 @@ case "${EFFECTIVE_TRUST_PROXY}" in
     ;;
 esac
 
-log "Configuration validated | image=ghcr.io/${EFFECTIVE_IMAGE_PREFIX}/*:${EFFECTIVE_IMAGE_TAG}"
+log "Configuration validated | target=${DEPLOY_TARGET} | image=ghcr.io/${EFFECTIVE_IMAGE_PREFIX}/*:${EFFECTIVE_IMAGE_TAG}"
 
 # -----------------------------------------------------------------------------
-# Step 3: Login to GHCR & pull immutable images with retry
+# Step 3: Login to GHCR & pull only required immutable images with retry
 # -----------------------------------------------------------------------------
 GHCR_TOKEN_EFFECTIVE="${CR_PAT:-${GHCR_TOKEN:-}}"
 GHCR_USER_EFFECTIVE="${GHCR_USER:-${GITHUB_ACTOR:-}}"
@@ -203,10 +244,17 @@ else
   log "No GHCR credentials supplied; assuming public packages or pre-authenticated host."
 fi
 
-log "Pulling api, web, and migrator images (tag=${EFFECTIVE_IMAGE_TAG})..."
+PULL_SERVICES=(api web migrator)
+if [ "${DEPLOY_TARGET}" = "api-only" ]; then
+  PULL_SERVICES=(api)
+elif [ "${DEPLOY_TARGET}" = "web-only" ]; then
+  PULL_SERVICES=(web)
+fi
+
+log "Pulling ${PULL_SERVICES[*]} image(s) (tag=${EFFECTIVE_IMAGE_TAG})..."
 PULL_OK="false"
 for attempt in 1 2 3; do
-  if compose --profile ops pull api web migrator; then
+  if compose --profile ops pull "${PULL_SERVICES[@]}"; then
     PULL_OK="true"
     break
   fi
@@ -216,12 +264,13 @@ for attempt in 1 2 3; do
   fi
 done
 if [ "${PULL_OK}" != "true" ]; then
-  die "Failed to pull images for tag '${EFFECTIVE_IMAGE_TAG}' after 3 attempts."
+  die "Failed to pull images (${PULL_SERVICES[*]}) for tag '${EFFECTIVE_IMAGE_TAG}' after 3 attempts."
 fi
 
 # -----------------------------------------------------------------------------
-# Step 4: Ensure PostgreSQL is running & ready
+# Step 4-7: PostgreSQL readiness, pre-deploy backup & Prisma migration (full deploy only)
 # -----------------------------------------------------------------------------
+if [ "${DEPLOY_TARGET}" = "all" ]; then
 log "Ensuring PostgreSQL service is up..."
 compose up -d postgres
 
@@ -276,10 +325,13 @@ log "Database migrations applied cleanly."
 # -----------------------------------------------------------------------------
 # Step 7: Optional staging-only database seed
 # -----------------------------------------------------------------------------
-if [ "${RUN_SEED}" = "true" ] && [ "${DEPLOY_ENV}" = "staging" ]; then
-  log "Running staging database seed (npm run db:seed)..."
-  compose --profile ops run --rm migrator npm run db:seed
-  log "Staging database seed completed."
+  if [ "${RUN_SEED}" = "true" ] && [ "${DEPLOY_ENV}" = "staging" ]; then
+    log "Running staging database seed (npm run db:seed)..."
+    compose --profile ops run --rm migrator npm run db:seed
+    log "Staging database seed completed."
+  fi
+else
+  log "Skipping DB backup & Prisma migration for fast '${DEPLOY_TARGET}' deploy."
 fi
 
 # -----------------------------------------------------------------------------
@@ -312,141 +364,148 @@ wait_for_healthy() {
 
 rollback_release() {
   local reason="$1"
-  log "ROLLBACK TRIGGERED: ${reason}"
+  log "ROLLBACK TRIGGERED (${DEPLOY_TARGET}): ${reason}"
   compose logs --tail=60 api web || true
 
-  if [ -n "${PREVIOUS_IMAGE_TAG}" ] && [ "${PREVIOUS_IMAGE_TAG}" != "${EFFECTIVE_IMAGE_TAG}" ]; then
+  if [ "${DEPLOY_TARGET}" = "api-only" ]; then
+    if [ -n "${PREVIOUS_API_TAG}" ] && [ "${PREVIOUS_API_TAG}" != "${EFFECTIVE_IMAGE_TAG}" ]; then
+      log "Restoring API_IMAGE_TAG=${PREVIOUS_API_TAG} and recreating api..."
+      upsert_env_var "API_IMAGE_TAG" "${PREVIOUS_API_TAG}" "${ENV_FILE}"
+      compose pull api >/dev/null 2>&1 || true
+      compose up -d --no-deps --force-recreate api || true
+      wait_for_healthy "bahau-api" 18 5 || true
+      die "Deployment failed (${reason}). Rolled back api to '${PREVIOUS_API_TAG}'."
+    fi
+  elif [ "${DEPLOY_TARGET}" = "web-only" ]; then
+    if [ -n "${PREVIOUS_WEB_TAG}" ] && [ "${PREVIOUS_WEB_TAG}" != "${EFFECTIVE_IMAGE_TAG}" ]; then
+      log "Restoring WEB_IMAGE_TAG=${PREVIOUS_WEB_TAG} and recreating web..."
+      upsert_env_var "WEB_IMAGE_TAG" "${PREVIOUS_WEB_TAG}" "${ENV_FILE}"
+      compose pull web >/dev/null 2>&1 || true
+      compose up -d --no-deps --force-recreate web || true
+      wait_for_healthy "bahau-web" 18 5 || true
+      die "Deployment failed (${reason}). Rolled back web to '${PREVIOUS_WEB_TAG}'."
+    fi
+  elif [ -n "${PREVIOUS_IMAGE_TAG}" ] && [ "${PREVIOUS_IMAGE_TAG}" != "${EFFECTIVE_IMAGE_TAG}" ]; then
     log "Restoring IMAGE_TAG=${PREVIOUS_IMAGE_TAG} in ${ENV_FILE} and recreating api + web..."
     upsert_env_var "IMAGE_TAG" "${PREVIOUS_IMAGE_TAG}" "${ENV_FILE}"
+    upsert_env_var "API_IMAGE_TAG" "${PREVIOUS_API_TAG:-${PREVIOUS_IMAGE_TAG}}" "${ENV_FILE}"
+    upsert_env_var "WEB_IMAGE_TAG" "${PREVIOUS_WEB_TAG:-${PREVIOUS_IMAGE_TAG}}" "${ENV_FILE}"
+    compose pull api web >/dev/null 2>&1 || true
     compose up -d --no-deps --force-recreate api web || true
     wait_for_healthy "bahau-api" 18 5 || true
     wait_for_healthy "bahau-web" 18 5 || true
     die "Deployment failed (${reason}). Rolled back api/web to '${PREVIOUS_IMAGE_TAG}'."
-  else
-    die "Deployment failed (${reason}). No distinct PREVIOUS_IMAGE_TAG available for auto-rollback."
   fi
+
+  die "Deployment failed (${reason}). No distinct previous tag available for auto-rollback."
 }
 
 # -----------------------------------------------------------------------------
-# Step 8: Staged rollout (api -> web -> proxy)
+# Step 8: Staged rollout (only targeted services)
 # -----------------------------------------------------------------------------
-log "Recreating api service..."
-if ! compose up -d --no-deps --force-recreate api; then
-  rollback_release "Failed to recreate api container"
-fi
-if ! wait_for_healthy "bahau-api" 24 5; then
-  rollback_release "bahau-api failed healthcheck"
-fi
-
-log "Recreating web service..."
-if ! compose up -d --no-deps --force-recreate web; then
-  rollback_release "Failed to recreate web container"
-fi
-if ! wait_for_healthy "bahau-web" 24 5; then
-  rollback_release "bahau-web failed healthcheck"
+if [ "${DEPLOY_TARGET}" = "all" ] || [ "${DEPLOY_TARGET}" = "api-only" ]; then
+  log "Recreating api service..."
+  if ! compose up -d --no-deps --force-recreate api; then
+    rollback_release "Failed to recreate api container"
+  fi
+  if ! wait_for_healthy "bahau-api" 24 5; then
+    rollback_release "bahau-api failed healthcheck"
+  fi
 fi
 
-if [ "${USE_HOST_PROXY}" != "true" ]; then
+if [ "${DEPLOY_TARGET}" = "all" ] || [ "${DEPLOY_TARGET}" = "web-only" ]; then
+  log "Recreating web service..."
+  if ! compose up -d --no-deps --force-recreate web; then
+    rollback_release "Failed to recreate web container"
+  fi
+  if ! wait_for_healthy "bahau-web" 24 5; then
+    rollback_release "bahau-web failed healthcheck"
+  fi
+fi
+
+if [ "${USE_HOST_PROXY}" != "true" ] && [ "${DEPLOY_TARGET}" = "all" ]; then
   log "Ensuring built-in Caddy reverse proxy is running..."
   compose up -d --no-deps proxy
 fi
 
 # -----------------------------------------------------------------------------
-# Step 9: Internal smoke tests (DB connectivity + retired 410 check + web /login)
+# Step 9: Internal smoke tests (scoped to deployed services)
 # -----------------------------------------------------------------------------
-log "Running internal smoke test: /api/v1/health (database === connected)..."
-if ! compose exec -T api node -e "
-  fetch('http://127.0.0.1:4000/api/v1/health')
-    .then(async (r) => {
-      const body = await r.json();
-      if (!r.ok || body?.data?.database !== 'connected') {
-        console.error('Unexpected health payload:', r.status, body);
-        process.exit(1);
-      }
-      console.log('Health OK: database=' + body.data.database);
-    })
-    .catch((err) => { console.error(err); process.exit(1); });
-"; then
-  rollback_release "Smoke check failed: /api/v1/health did not report database=connected"
+if [ "${DEPLOY_TARGET}" = "all" ] || [ "${DEPLOY_TARGET}" = "api-only" ]; then
+  log "Running internal smoke test: /api/v1/health (database === connected)..."
+  if ! compose exec -T api node -e "
+    fetch('http://127.0.0.1:4000/api/v1/health')
+      .then(async (r) => {
+        const body = await r.json();
+        if (!r.ok || body?.data?.database !== 'connected') {
+          console.error('Unexpected health payload:', r.status, body);
+          process.exit(1);
+        }
+        console.log('Health OK: database=' + body.data.database);
+      })
+      .catch((err) => { console.error(err); process.exit(1); });
+  "; then
+    rollback_release "Smoke check failed: /api/v1/health did not report database=connected"
+  fi
+
+  log "Running internal smoke test: retired /api/v1/attendance/kiosk-status must return 410..."
+  if ! compose exec -T api node -e "
+    fetch('http://127.0.0.1:4000/api/v1/attendance/kiosk-status')
+      .then(async (r) => {
+        const body = await r.json().catch(() => ({}));
+        if (r.status !== 410 || body?.error?.code !== 'ENDPOINT_RETIRED') {
+          console.error('Expected 410 ENDPOINT_RETIRED, got:', r.status, body);
+          process.exit(1);
+        }
+        console.log('Retired endpoint check OK: 410 ENDPOINT_RETIRED');
+      })
+      .catch((err) => { console.error(err); process.exit(1); });
+  "; then
+    rollback_release "Smoke check failed: /api/v1/attendance/kiosk-status did not return 410 ENDPOINT_RETIRED"
+  fi
 fi
 
-log "Running internal smoke test: retired /api/v1/attendance/kiosk-status must return 410..."
-if ! compose exec -T api node -e "
-  fetch('http://127.0.0.1:4000/api/v1/attendance/kiosk-status')
-    .then(async (r) => {
-      const body = await r.json().catch(() => ({}));
-      if (r.status !== 410 || body?.error?.code !== 'ENDPOINT_RETIRED') {
-        console.error('Expected 410 ENDPOINT_RETIRED, got:', r.status, body);
-        process.exit(1);
-      }
-      console.log('Retired endpoint check OK: 410 ENDPOINT_RETIRED');
-    })
-    .catch((err) => { console.error(err); process.exit(1); });
-"; then
-  rollback_release "Smoke check failed: /api/v1/attendance/kiosk-status did not return 410 ENDPOINT_RETIRED"
-fi
-
-log "Running internal smoke test: web /login HTTP 200..."
-if ! compose exec -T web node -e "
-  fetch('http://127.0.0.1:3000/login')
-    .then((r) => {
-      if (!r.ok) {
-        console.error('Web /login returned status:', r.status);
-        process.exit(1);
-      }
-      console.log('Web /login OK: HTTP ' + r.status);
-    })
-    .catch((err) => { console.error(err); process.exit(1); });
-"; then
-  rollback_release "Smoke check failed: web /login did not return HTTP 200"
+if [ "${DEPLOY_TARGET}" = "all" ] || [ "${DEPLOY_TARGET}" = "web-only" ]; then
+  log "Running internal smoke test: web /login HTTP 200..."
+  if ! compose exec -T web node -e "
+    fetch('http://127.0.0.1:3000/login')
+      .then((r) => {
+        if (!r.ok) {
+          console.error('Web /login returned status:', r.status);
+          process.exit(1);
+        }
+        console.log('Web /login OK: HTTP ' + r.status);
+      })
+      .catch((err) => { console.error(err); process.exit(1); });
+  "; then
+    rollback_release "Smoke check failed: web /login did not return HTTP 200"
+  fi
 fi
 
 # -----------------------------------------------------------------------------
-# Step 10: Persist deployment state & clean old images (NEVER prune volumes)
+# Step 10: Persist deployment state & clean ALL unused images (NEVER prune volumes)
 # -----------------------------------------------------------------------------
 cat > "${STATE_FILE}" <<EOF
 PREVIOUS_IMAGE_TAG=${EFFECTIVE_IMAGE_TAG}
+PREVIOUS_API_TAG=${EFFECTIVE_API_TAG:-${EFFECTIVE_IMAGE_TAG}}
+PREVIOUS_WEB_TAG=${EFFECTIVE_WEB_TAG:-${EFFECTIVE_IMAGE_TAG}}
+LAST_DEPLOY_TARGET=${DEPLOY_TARGET}
 LAST_DEPLOY_ENV=${DEPLOY_ENV}
 LAST_DEPLOYED_AT=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
 EOF
 chmod 600 "${STATE_FILE}"
 
-IMAGE_RETENTION_COUNT="${IMAGE_RETENTION_COUNT:-2}"
-MIGRATOR_RETENTION_COUNT="${MIGRATOR_RETENTION_COUNT:-1}"
-
 log "Disk usage before cleanup:"
 df -h / | tail -n 1 || true
 
-log "Cleaning stopped containers, dangling images, and old release tags (volumes untouched)..."
+log "Cleaning stopped containers, unused images, and build cache (volumes untouched)..."
 docker container prune -f >/dev/null 2>&1 || true
-docker image prune -f >/dev/null 2>&1 || true
+docker image prune -a -f >/dev/null 2>&1 || true
 docker builder prune -f --keep-storage=256MB >/dev/null 2>&1 || true
-
-# Keep 2 newest tags for api/web (active + 1 rollback tag) and 1 for one-shot migrator
-for svc in api web; do
-  repo="ghcr.io/${EFFECTIVE_IMAGE_PREFIX}/${svc}"
-  docker images "${repo}" --format '{{.ID}} {{.CreatedAt}}' \
-    | awk '!seen[$1]++' \
-    | sort -k2,3 -r \
-    | tail -n +"$((IMAGE_RETENTION_COUNT + 1))" \
-    | awk '{print $1}' \
-    | xargs -r docker rmi -f >/dev/null 2>&1 || true
-done
-
-migrator_repo="ghcr.io/${EFFECTIVE_IMAGE_PREFIX}/migrator"
-docker images "${migrator_repo}" --format '{{.ID}} {{.CreatedAt}}' \
-  | awk '!seen[$1]++' \
-  | sort -k2,3 -r \
-  | tail -n +"$((MIGRATOR_RETENTION_COUNT + 1))" \
-  | awk '{print $1}' \
-  | xargs -r docker rmi -f >/dev/null 2>&1 || true
-
-# Final dangling sweep after tag removals
-docker image prune -f >/dev/null 2>&1 || true
 
 # NEVER run 'docker volume prune' — protects postgres_data, bahau_storage (PKI keys), caddy_data!
 log "Disk usage after cleanup:"
 df -h / | tail -n 1 || true
 docker system df || true
 
-log "Deployment completed successfully! Active release: ${EFFECTIVE_IMAGE_TAG}"
+log "Deployment completed successfully! target=${DEPLOY_TARGET} | api=${EFFECTIVE_API_TAG:-${EFFECTIVE_IMAGE_TAG}} | web=${EFFECTIVE_WEB_TAG:-${EFFECTIVE_IMAGE_TAG}}"

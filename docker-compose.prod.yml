@@ -58,7 +58,7 @@ services:
           memory: ${POSTGRES_MEM_LIMIT:-512M}
 
   migrator:
-    image: ghcr.io/${IMAGE_PREFIX:?IMAGE_PREFIX is required}/migrator:${IMAGE_TAG:-latest}
+    image: ghcr.io/${IMAGE_PREFIX:?IMAGE_PREFIX is required}/migrator:${MIGRATOR_IMAGE_TAG:-${IMAGE_TAG:-latest}}
     profiles: ["ops"]
     restart: "no"
     environment:
@@ -73,7 +73,7 @@ services:
     logging: *default-logging
 
   api:
-    image: ghcr.io/${IMAGE_PREFIX:?IMAGE_PREFIX is required}/api:${IMAGE_TAG:-latest}
+    image: ghcr.io/${IMAGE_PREFIX:?IMAGE_PREFIX is required}/api:${API_IMAGE_TAG:-${IMAGE_TAG:-latest}}
     container_name: bahau-api
     init: true
     restart: unless-stopped
@@ -138,7 +138,7 @@ services:
           memory: ${API_MEM_LIMIT:-512M}
 
   web:
-    image: ghcr.io/${IMAGE_PREFIX:?IMAGE_PREFIX is required}/web:${IMAGE_TAG:-latest}
+    image: ghcr.io/${IMAGE_PREFIX:?IMAGE_PREFIX is required}/web:${WEB_IMAGE_TAG:-${IMAGE_TAG:-latest}}
     container_name: bahau-web
     init: true
     restart: unless-stopped

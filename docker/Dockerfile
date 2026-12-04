@@ -37,25 +37,32 @@ RUN --mount=type=cache,target=/root/.npm \
     npm ci --prefer-offline --no-audit --no-fund
 
 # -----------------------------------------------------------------------------
-# Stage 3a: Build backend workspaces (contracts -> database -> api)
-#           Kept separate from Next.js so api & migrator builds stay fast
+# Stage 3a: Build shared packages (contracts -> database + Prisma Client)
+#           Cached independently so apps/api or apps/web edits skip this stage
 # -----------------------------------------------------------------------------
-FROM deps AS backend-builder
+FROM deps AS packages-builder
 ENV NODE_ENV=production
 
 COPY tsconfig.base.json ./
 COPY packages ./packages
-COPY apps/api ./apps/api
 
 RUN npm run db:generate \
     && npm run build --workspace=@bahau/contracts \
-    && npm run build --workspace=@bahau/database \
-    && npm run build --workspace=@bahau/api
+    && npm run build --workspace=@bahau/database
 
 # -----------------------------------------------------------------------------
-# Stage 3b: Build Next.js standalone web app
+# Stage 3b: Build Express API (fast cache hit when only apps/api changes)
 # -----------------------------------------------------------------------------
-FROM backend-builder AS web-builder
+FROM packages-builder AS api-builder
+
+COPY apps/api ./apps/api
+
+RUN npm run build --workspace=@bahau/api
+
+# -----------------------------------------------------------------------------
+# Stage 3c: Build Next.js standalone web app (independent of apps/api changes)
+# -----------------------------------------------------------------------------
+FROM packages-builder AS web-builder
 ARG NEXT_PUBLIC_API_URL=""
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 
@@ -111,14 +118,14 @@ RUN apt-get update \
     && chown -R node:node /app
 
 COPY --from=api-deps --chown=node:node /app/node_modules ./node_modules
-COPY --from=backend-builder --chown=node:node /app/node_modules/.prisma ./node_modules/.prisma
-COPY --from=backend-builder --chown=node:node /app/package.json ./package.json
-COPY --from=backend-builder --chown=node:node /app/packages/contracts/package.json ./packages/contracts/package.json
-COPY --from=backend-builder --chown=node:node /app/packages/contracts/dist ./packages/contracts/dist
-COPY --from=backend-builder --chown=node:node /app/packages/database/package.json ./packages/database/package.json
-COPY --from=backend-builder --chown=node:node /app/packages/database/dist ./packages/database/dist
-COPY --from=backend-builder --chown=node:node /app/apps/api/package.json ./apps/api/package.json
-COPY --from=backend-builder --chown=node:node /app/apps/api/dist ./apps/api/dist
+COPY --from=packages-builder --chown=node:node /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=packages-builder --chown=node:node /app/package.json ./package.json
+COPY --from=packages-builder --chown=node:node /app/packages/contracts/package.json ./packages/contracts/package.json
+COPY --from=packages-builder --chown=node:node /app/packages/contracts/dist ./packages/contracts/dist
+COPY --from=packages-builder --chown=node:node /app/packages/database/package.json ./packages/database/package.json
+COPY --from=packages-builder --chown=node:node /app/packages/database/dist ./packages/database/dist
+COPY --from=api-builder --chown=node:node /app/apps/api/package.json ./apps/api/package.json
+COPY --from=api-builder --chown=node:node /app/apps/api/dist ./apps/api/dist
 
 USER node
 
@@ -164,11 +171,11 @@ FROM base AS migrator
 RUN chown -R node:node /app
 
 COPY --from=migrator-deps --chown=node:node /app/node_modules ./node_modules
-COPY --from=backend-builder --chown=node:node /app/node_modules/.prisma ./node_modules/.prisma
-COPY --from=backend-builder --chown=node:node /app/package.json ./package.json
-COPY --from=backend-builder --chown=node:node /app/tsconfig.base.json ./tsconfig.base.json
-COPY --from=backend-builder --chown=node:node /app/packages/contracts ./packages/contracts
-COPY --from=backend-builder --chown=node:node /app/packages/database ./packages/database
+COPY --from=packages-builder --chown=node:node /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=packages-builder --chown=node:node /app/package.json ./package.json
+COPY --from=packages-builder --chown=node:node /app/tsconfig.base.json ./tsconfig.base.json
+COPY --from=packages-builder --chown=node:node /app/packages/contracts ./packages/contracts
+COPY --from=packages-builder --chown=node:node /app/packages/database ./packages/database
 
 USER node
 

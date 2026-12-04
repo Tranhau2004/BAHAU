@@ -11,6 +11,15 @@ on:
         options:
           - production
           - staging
+      target:
+        description: "Services to build & deploy (use api-only or web-only for fast ~35s deploys)"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - api-only
+          - web-only
       run_seed:
         description: "Run prisma seed after migration (ONLY allowed on staging)"
         required: false
@@ -49,11 +58,13 @@ jobs:
       target_tag: ${{ steps.meta.outputs.target_tag }}
       env_tag: ${{ steps.meta.outputs.env_tag }}
       skip_build: ${{ steps.meta.outputs.skip_build }}
+      build_targets: ${{ steps.meta.outputs.build_targets }}
     steps:
       - name: Validate dispatch parameters & compute release tags
         id: meta
         env:
           INPUT_ENV: ${{ inputs.environment }}
+          INPUT_TARGET: ${{ inputs.target }}
           INPUT_RUN_SEED: ${{ inputs.run_seed }}
           INPUT_ROLLBACK_TAG: ${{ inputs.rollback_tag }}
           REPO_NAME: ${{ github.repository }}
@@ -87,18 +98,32 @@ jobs:
             ENV_TAG="staging"
           fi
 
+          case "${INPUT_TARGET}" in
+            api-only)
+              BUILD_TARGETS='["api"]'
+              ;;
+            web-only)
+              BUILD_TARGETS='["web"]'
+              ;;
+            *)
+              BUILD_TARGETS='["api","web","migrator"]'
+              ;;
+          esac
+
           {
             echo "image_prefix=${IMAGE_PREFIX}"
             echo "target_tag=${TARGET_TAG}"
             echo "env_tag=${ENV_TAG}"
             echo "skip_build=${SKIP_BUILD}"
+            echo "build_targets=${BUILD_TARGETS}"
           } >> "${GITHUB_OUTPUT}"
 
-          echo "Environment : ${INPUT_ENV}"
-          echo "Image prefix: ${IMAGE_PREFIX}"
-          echo "Target tag  : ${TARGET_TAG}"
-          echo "Env alias   : ${ENV_TAG}"
-          echo "Skip build  : ${SKIP_BUILD}"
+          echo "Environment  : ${INPUT_ENV}"
+          echo "Deploy target: ${INPUT_TARGET} (${BUILD_TARGETS})"
+          echo "Image prefix : ${IMAGE_PREFIX}"
+          echo "Target tag   : ${TARGET_TAG}"
+          echo "Env alias    : ${ENV_TAG}"
+          echo "Skip build   : ${SKIP_BUILD}"
 
   # ---------------------------------------------------------------------------
   # Job 2: Parallel Multi-Target BuildKit Build & Push to GHCR
@@ -116,10 +141,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        target:
-          - api
-          - web
-          - migrator
+        target: ${{ fromJson(needs.prepare.outputs.build_targets) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -226,7 +248,7 @@ jobs:
           port: ${{ secrets.VPS_PORT || '22' }}
           command_timeout: 25m
           envs: >-
-            DEPLOY_DIR,DEPLOY_ENV,RUN_SEED,USE_HOST_PROXY,IMAGE_PREFIX,IMAGE_TAG,
+            DEPLOY_DIR,DEPLOY_ENV,DEPLOY_TARGET,RUN_SEED,USE_HOST_PROXY,IMAGE_PREFIX,IMAGE_TAG,
             GHCR_USER,GHCR_TOKEN,APP_DOMAIN,WEB_BASE_URL,CORS_ALLOWED_ORIGINS,COOKIE_DOMAIN,
             POSTGRES_USER,POSTGRES_PASSWORD,POSTGRES_DB,SESSION_SECRET,TRUST_PROXY,
             ATTENDANCE_PUNCH_ENABLED,ATTENDANCE_PUNCH_RATE_LIMIT_PER_USER_PER_MIN,
@@ -242,6 +264,7 @@ jobs:
         env:
           DEPLOY_DIR: ${{ secrets.VPS_DEPLOY_PATH }}
           DEPLOY_ENV: ${{ inputs.environment }}
+          DEPLOY_TARGET: ${{ inputs.target }}
           RUN_SEED: ${{ inputs.run_seed }}
           USE_HOST_PROXY: ${{ inputs.use_host_proxy }}
           IMAGE_PREFIX: ${{ needs.prepare.outputs.image_prefix }}
