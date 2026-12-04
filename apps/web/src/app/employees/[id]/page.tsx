@@ -4,15 +4,10 @@ import { use, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertCircle, ArrowRight, X } from "lucide-react";
 import { AuthGuard } from "../../../components/AuthGuard";
+import { RecordDialog } from "../../../components/RecordDialog";
 import { useAuth } from "../../../context/AuthContext";
-import { getAuthHeaders } from "../../../lib/security";
-
-interface EmployeeAssignmentInfo {
-  unitId?: string;
-  unitName?: string | null;
-  positionId?: string;
-  positionName?: string | null;
-}
+import { fetchRecordPages } from "../../../lib/fetch-record-pages";
+import { authFetch, getAuthHeaders } from "../../../lib/security";
 
 interface EmployeeDetail {
   id: string;
@@ -31,7 +26,6 @@ interface EmployeeDetail {
   taxCode?: string | null;
   bankAccountNumber?: string | null;
   bankName?: string | null;
-  assignments?: EmployeeAssignmentInfo[];
 }
 
 interface ContractItem {
@@ -124,8 +118,9 @@ const TITLE_LABELS: Record<string, string> = {
 export default function EmployeeDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = use(params);
   const employeeId = resolvedParams.id;
-  const { hasRole } = useAuth();
-  const canAddEvent = hasRole(["HR_SPECIALIST", "RECTOR", "SYSTEM_ADMIN"]);
+  const { user, can } = useAuth();
+  const userId = user?.id;
+  const canAddEvent = Boolean(user?.roles.some((role) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(role))) && can("employee:update_official");
 
   const [employee, setEmployee] = useState<EmployeeDetail | null>(null);
   const [events, setEvents] = useState<EmploymentEventItem[]>([]);
@@ -134,6 +129,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [eventsError, setEventsError] = useState<string | null>(null);
+  const [contractsError, setContractsError] = useState<string | null>(null);
 
   const [showAddEventModal, setShowAddEventModal] = useState(false);
   const [eventForm, setEventForm] = useState({
@@ -149,71 +146,89 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
 
   const [units, setUnits] = useState<FlatUnitOption[]>([]);
   const [positions, setPositions] = useState<Array<{ id: string; name: string }>>([]);
+  const [optionsLoading, setOptionsLoading] = useState(false);
+  const [optionsError, setOptionsError] = useState<string | null>(null);
   const [formMsg, setFormMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const showAssignmentOptions = ["APPOINTED", "TRANSFERRED", "CONCURRENT_ASSIGNED"].includes(eventForm.eventType);
+  const requireAssignmentOptions = showAssignmentOptions && eventForm.syncAssignment;
 
-  const fetchEmployeeData = useCallback(async () => {
+  const fetchEmployeeData = useCallback(async (signal?: AbortSignal) => {
     try {
       setLoading(true);
       setErrorMsg(null);
-      const headers = getAuthHeaders();
+      setEventsError(null);
+      setContractsError(null);
 
-      const [resEmp, resEvents, resContracts, resUnits] = await Promise.all([
-        fetch(`/api/v1/employees/${employeeId}`, { credentials: "include", headers }),
-        fetch(`/api/v1/employees/${employeeId}/events`, { credentials: "include", headers }),
-        fetch(`/api/v1/contracts?employeeId=${employeeId}&pageSize=50`, { credentials: "include", headers }),
-        fetch(`/api/v1/units/tree`, { credentials: "include", headers }),
+      const [resEmp, eventResult, contractResult] = await Promise.allSettled([
+        authFetch(`/api/v1/employees/${employeeId}`, { signal }),
+        fetchRecordPages<EmploymentEventItem>(`/api/v1/employees/${employeeId}/events`, signal),
+        fetchRecordPages<ContractItem>(`/api/v1/contracts?employeeId=${employeeId}`, signal),
       ]);
+      if (signal?.aborted) return;
+      if (resEmp.status === "rejected") throw resEmp.reason;
 
-      const dataEmp = await resEmp.json().catch(() => null);
-      if (resEmp.ok && dataEmp?.success && dataEmp.data) {
+      const dataEmp = await resEmp.value.json().catch(() => null);
+      if (signal?.aborted) return;
+      if (resEmp.value.ok && dataEmp?.success && dataEmp.data) {
         setEmployee(dataEmp.data);
-        const posMap = new Map<string, string>();
-        if (Array.isArray(dataEmp.data.assignments)) {
-          for (const a of dataEmp.data.assignments as EmployeeAssignmentInfo[]) {
-            if (a.positionId && a.positionName) {
-              posMap.set(a.positionId, a.positionName);
-            }
-          }
-        }
-        setPositions(Array.from(posMap.entries()).map(([id, name]) => ({ id, name })));
       } else {
         setEmployee(null);
         setErrorMsg(
-          dataEmp?.error?.message || `Không thể tải hồ sơ nhân sự (HTTP ${resEmp.status}).`,
+          dataEmp?.error?.message || `Không thể tải hồ sơ nhân sự (HTTP ${resEmp.value.status}).`,
         );
       }
 
-      if (resEvents.ok) {
-        const dataEvents = await resEvents.json().catch(() => null);
-        if (dataEvents?.success && Array.isArray(dataEvents.data)) {
-          setEvents(dataEvents.data);
-        }
-      }
-
-      if (resContracts.ok) {
-        const dataContracts = await resContracts.json().catch(() => null);
-        if (dataContracts?.success && Array.isArray(dataContracts.data)) {
-          setContracts(dataContracts.data);
-        }
-      }
-
-      if (resUnits.ok) {
-        const dataUnits = await resUnits.json().catch(() => null);
-        if (dataUnits?.success && Array.isArray(dataUnits.data)) {
-          setUnits(flattenUnitTree(dataUnits.data));
-        }
-      }
+      setEvents(eventResult.status === "fulfilled" ? eventResult.value : []);
+      setContracts(contractResult.status === "fulfilled" ? contractResult.value : []);
+      if (eventResult.status === "rejected") setEventsError(eventResult.reason?.message || "Không thể tải lịch sử công tác.");
+      if (contractResult.status === "rejected") setContractsError(contractResult.reason?.message || "Không thể tải hợp đồng lao động.");
     } catch (err) {
+      if (signal?.aborted) return;
       setEmployee(null);
       setErrorMsg(err instanceof Error ? err.message : "Lỗi kết nối máy chủ.");
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [employeeId]);
 
   useEffect(() => {
-    fetchEmployeeData();
-  }, [fetchEmployeeData]);
+    if (!userId) return;
+    const controller = new AbortController();
+    setEmployee(null);
+    setFormMsg(null);
+    setShowAddEventModal(false);
+    fetchEmployeeData(controller.signal);
+    return () => controller.abort();
+  }, [fetchEmployeeData, userId]);
+
+  useEffect(() => {
+    if (!showAddEventModal || !canAddEvent) return;
+    const controller = new AbortController();
+    setOptionsLoading(true);
+    setOptionsError(null);
+    Promise.all([
+      fetchRecordPages<UnitTreeNode>("/api/v1/units/tree", controller.signal),
+      fetchRecordPages<{ id: string; name: string }>("/api/v1/employees/positions", controller.signal),
+    ])
+      .then(([unitTree, activePositions]) => {
+        if (controller.signal.aborted) return;
+        setUnits(flattenUnitTree(unitTree));
+        setPositions(activePositions);
+        if (unitTree.length === 0 || activePositions.length === 0) {
+          setOptionsError("Chưa có đơn vị hoặc chức vụ đang hoạt động để đồng bộ phân công.");
+        }
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setUnits([]);
+        setPositions([]);
+        setOptionsError(err instanceof Error ? err.message : "Không thể tải đơn vị và chức vụ.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setOptionsLoading(false);
+      });
+    return () => controller.abort();
+  }, [showAddEventModal, canAddEvent, userId]);
 
   async function handleAddEventSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -231,8 +246,8 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
           decisionNumber: eventForm.decisionNumber.trim() || null,
           decisionDate: eventForm.decisionDate || null,
           effectiveDate: eventForm.effectiveDate,
-          toUnitId: eventForm.toUnitId || null,
-          toPositionId: eventForm.toPositionId || null,
+          toUnitId: showAssignmentOptions ? eventForm.toUnitId || null : null,
+          toPositionId: showAssignmentOptions ? eventForm.toPositionId || null : null,
           note: eventForm.note.trim() || null,
           syncAssignment: eventForm.syncAssignment,
         }),
@@ -245,7 +260,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
           text: "Ghi nhận biến động công tác thành công!",
         });
         setShowAddEventModal(false);
-        fetchEmployeeData();
+        void fetchEmployeeData();
       } else {
         setFormMsg({
           type: "error",
@@ -296,11 +311,12 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
         </div>
 
         {errorMsg && (
-          <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs sm:text-sm text-rose-800">
+          <div role="alert" className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs sm:text-sm text-rose-800">
             <AlertCircle size={17} className="shrink-0 text-rose-600" />
             <span>{errorMsg}</span>
           </div>
         )}
+        {formMsg?.type === "success" && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{formMsg.text}</p>}
 
         {loading && !employee ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
@@ -354,7 +370,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                           decisionNumber: "",
                           decisionDate: today,
                           effectiveDate: today,
-                          toUnitId: units[0]?.id || "",
+                          toUnitId: "",
                           toPositionId: "",
                           note: "",
                           syncAssignment: true,
@@ -417,7 +433,9 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                   </div>
                 </div>
 
-                {events.length === 0 ? (
+                {eventsError ? (
+                  <p role="alert" className="text-sm text-rose-700">Không thể tải lịch sử công tác. {eventsError}</p>
+                ) : events.length === 0 ? (
                   <p className="text-xs text-slate-500">Chưa ghi nhận biến động công tác nào.</p>
                 ) : (
                   <div className="relative pl-6 space-y-8 before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">
@@ -503,7 +521,9 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-slate-800">
-                      {contracts.length === 0 ? (
+                      {contractsError ? (
+                        <tr><td colSpan={6} className="p-4 text-sm text-rose-700" role="alert">Không thể tải hợp đồng lao động. {contractsError}</td></tr>
+                      ) : contracts.length === 0 ? (
                         <tr>
                           <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
                             Chưa có dữ liệu hợp đồng lao động.
@@ -575,17 +595,18 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
 
         {/* Modal: Ghi Nhận Biến Động Công Tác */}
         {showAddEventModal && employee && canAddEvent && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-            <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl space-y-4">
+          <RecordDialog labelledBy="employee-event-dialog-title" onClose={() => { if (!submitting) setShowAddEventModal(false); }} className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto overscroll-contain rounded-2xl bg-white p-0 shadow-xl backdrop:bg-slate-900/50">
+            <div className="space-y-4 p-6">
               <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                 <div>
-                  <h3 className="text-lg font-bold text-slate-900">Thêm Biến Động Công Tác</h3>
+                  <h3 id="employee-event-dialog-title" className="text-lg font-bold text-slate-900">Thêm Biến Động Công Tác</h3>
                   <p className="text-xs text-slate-500">
                     Ghi nhận sự kiện cho {employee.fullName} ({employee.employeeCode})
                   </p>
                 </div>
                 <button
                   type="button"
+                  disabled={submitting}
                   aria-label="Đóng hộp thoại thêm biến động công tác"
                   onClick={() => setShowAddEventModal(false)}
                   className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100"
@@ -594,13 +615,10 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                 </button>
               </div>
 
-              {formMsg && (
+              {formMsg?.type === "error" && (
                 <div
-                  className={`rounded-lg p-3 text-xs font-medium ${
-                    formMsg.type === "success"
-                      ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                      : "bg-red-100 text-red-800 border border-red-300"
-                  }`}
+                  role="alert"
+                  className="rounded-lg border border-red-300 bg-red-100 p-3 text-xs font-medium text-red-800"
                 >
                   {formMsg.text}
                 </div>
@@ -656,16 +674,20 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                   </div>
                 </div>
 
-                {["APPOINTED", "TRANSFERRED", "CONCURRENT_ASSIGNED"].includes(eventForm.eventType) && (
-                  <div className="grid grid-cols-2 gap-3 bg-blue-50/50 p-3 rounded-xl border border-blue-100">
+                {showAssignmentOptions && (
+                  <div className="grid gap-3 rounded-xl border border-blue-100 bg-blue-50/50 p-3 sm:grid-cols-2">
+                    {optionsLoading && <p role="status" className="sm:col-span-2">Đang tải đơn vị và chức vụ…</p>}
+                    {optionsError && <p role="alert" className="text-rose-700 sm:col-span-2">{optionsError}</p>}
                     <div>
-                      <label htmlFor="employees--id--page-tsx-5" className="block font-semibold text-slate-700">Đơn Vị Mới</label>
+                      <label htmlFor="employees--id--page-tsx-5" className="block font-semibold text-slate-700">Đơn Vị Mới{requireAssignmentOptions && " *"}</label>
                       <select id="employees--id--page-tsx-5"
+                        required={requireAssignmentOptions}
+                        disabled={optionsLoading || !!optionsError}
                         value={eventForm.toUnitId}
                         onChange={(e) => setEventForm({ ...eventForm, toUnitId: e.target.value })}
                         className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-blue-900 focus:outline-none bg-white"
                       >
-                        <option value="">-- Giữ nguyên / Không chọn --</option>
+                        <option value="">{requireAssignmentOptions ? "Chọn đơn vị" : "Không chỉ định đơn vị"}</option>
                         {units.map((u) => (
                           <option key={u.id} value={u.id}>
                             {u.label}
@@ -675,13 +697,15 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                     </div>
 
                     <div>
-                      <label htmlFor="employees--id--page-tsx-6" className="block font-semibold text-slate-700">Vị Trí / Chức Vụ Mới</label>
+                      <label htmlFor="employees--id--page-tsx-6" className="block font-semibold text-slate-700">Vị Trí / Chức Vụ Mới{requireAssignmentOptions && " *"}</label>
                       <select id="employees--id--page-tsx-6"
+                        required={requireAssignmentOptions}
+                        disabled={optionsLoading || !!optionsError}
                         value={eventForm.toPositionId}
                         onChange={(e) => setEventForm({ ...eventForm, toPositionId: e.target.value })}
                         className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-blue-900 focus:outline-none bg-white"
                       >
-                        <option value="">-- Giữ nguyên / Không thay đổi --</option>
+                        <option value="">{requireAssignmentOptions ? "Chọn chức vụ" : "Không chỉ định chức vụ"}</option>
                         {positions.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.name}
@@ -719,6 +743,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                 <div className="flex justify-end space-x-2 pt-3 border-t border-slate-200">
                   <button
                     type="button"
+                    disabled={submitting}
                     onClick={() => setShowAddEventModal(false)}
                     className="rounded-lg bg-slate-100 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-200"
                   >
@@ -726,7 +751,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                   </button>
                   <button
                     type="submit"
-                    disabled={submitting}
+                    disabled={submitting || (requireAssignmentOptions && (optionsLoading || !!optionsError))}
                     className="rounded-lg bg-blue-900 px-5 py-2 font-semibold text-white hover:bg-blue-800 shadow disabled:opacity-50"
                   >
                     {submitting ? "Đang ghi nhận..." : "Ghi Nhận Sự Kiện"}
@@ -734,7 +759,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                 </div>
               </form>
             </div>
-          </div>
+          </RecordDialog>
         )}
       </div>
     </AuthGuard>

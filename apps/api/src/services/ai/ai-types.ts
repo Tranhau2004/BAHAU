@@ -1,4 +1,5 @@
 import type {
+  AgentMeta,
   AgentProposedAction,
   AgentToolTraceItem,
   AiProvider,
@@ -97,6 +98,8 @@ export interface AiSessionTurn {
   toolTraces?: AgentToolTraceItem[];
   proposedActions?: AgentProposedAction[];
   sources?: PolicySourceCitation[];
+  quickFollowUps?: string[];
+  meta?: AgentMeta;
 }
 
 export interface AiConversationSession {

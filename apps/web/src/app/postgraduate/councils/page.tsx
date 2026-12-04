@@ -214,6 +214,7 @@ const INITIAL_STUDENTS: PostgradStudentDto[] = [
 
 function PostgradCouncilsContent() {
   const { user } = useAuth();
+  const canSign = user?.roles.includes("ROLE_RECTOR");
   const searchParams = useSearchParams();
   const initialId = searchParams.get("id");
 
@@ -786,7 +787,7 @@ function PostgradCouncilsContent() {
                   </div>
                 </div>
 
-                {activeStudent.defenseResult?.isPassed && activeStudent.status !== "DEGREE_AWARDED" && (
+                {canSign && activeStudent.defenseResult?.isPassed && activeStudent.status !== "DEGREE_AWARDED" && (
                   <button
                     onClick={() => setIsPkiModalOpen(true)}
                     className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl shadow-lg shadow-emerald-600/20 flex items-center gap-1.5 transition-all active:scale-95"

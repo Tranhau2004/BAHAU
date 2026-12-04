@@ -1,6 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
+import type { LeaveRequestDetailDto, WorkflowStepStatus } from '@bahau/contracts'
 import {
   AlertCircle,
   AlertTriangle,
@@ -14,30 +16,28 @@ import {
   Eye,
   FileCheck,
   FileSpreadsheet,
-  FileText,
   Filter,
   Loader2,
   Plus,
   RefreshCw,
   Search,
   ShieldCheck,
-  Upload,
   UserCheck,
   Users,
   X,
 } from 'lucide-react'
 import { type LeaveRequest } from '../data'
-import { Badge, Button, Card, cx, Tabs } from './ui'
+import { Badge, Button, Card, Tabs } from './ui'
+import { RecordDialog } from './RecordDialog'
 import { useAuth } from '../context/AuthContext'
 import { getAuthHeaders } from '../lib/security'
 
-const STEPS = ['Đã nộp đơn', 'Trưởng khoa duyệt', 'Phòng TCHC xác nhận', 'Hoàn thành']
-const STEP_INDEX: Record<LeaveRequest['status'], number> = {
-  submitted: 0,
-  approving: 1,
-  confirming: 2,
-  done: 3,
-  rejected: 1,
+const LEAVE_DIALOG_CLASS = 'fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto overscroll-contain rounded-2xl bg-white p-0 shadow-2xl backdrop:bg-ink/40'
+const WORKFLOW_STEP_LABELS: Record<WorkflowStepStatus, string> = {
+  WAITING: 'Đang chờ duyệt',
+  APPROVED: 'Đã duyệt',
+  REJECTED: 'Đã từ chối',
+  SKIPPED: 'Bỏ qua',
 }
 
 const LEAVE_TYPE_LABELS: Record<string, string> = {
@@ -47,7 +47,7 @@ const LEAVE_TYPE_LABELS: Record<string, string> = {
   UNPAID: 'Nghỉ việc riêng không hưởng lương',
   BEREAVEMENT: 'Nghỉ hiếu',
   WEDDING: 'Nghỉ hỷ',
-  ACADEMIC: 'Đi công tác / Học thuật',
+  ACADEMIC: 'Nghỉ nghiên cứu học thuật / thi cử',
 }
 
 function getVnDateStr(offsetDays = 0): string {
@@ -76,7 +76,7 @@ function formatVnDateTime(iso?: string | null): string {
 
 async function authFetchJson(url: string, init: RequestInit = {}) {
   const headers = getAuthHeaders({
-    'Content-Type': 'application/json',
+    ...(init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
     ...((init.headers as Record<string, string>) || {}),
   })
   const res = await fetch(url, {
@@ -113,6 +113,7 @@ interface LeaveItem extends LeaveRequest {
 
 interface PendingApprovalItem {
   id: string
+  recordId: string
   stepId: string
   module: string
   requesterCode: string
@@ -131,10 +132,15 @@ interface PendingApprovalItem {
 
 export function Leave() {
   const { user } = useAuth()
-  const role = user?.role || 'LECTURER'
+  const rawRoles = user?.roles ?? []
+  const role = rawRoles.includes('ROLE_SYSADMIN') ? 'SYSTEM_ADMIN'
+    : rawRoles.includes('ROLE_RECTOR') ? 'RECTOR'
+    : rawRoles.includes('ROLE_HR_OFFICER') ? 'HR_SPECIALIST'
+    : rawRoles.includes('ROLE_UNIT_HEAD') ? 'DEAN' : 'LECTURER'
 
   const [modal, setModal] = useState(false)
-  const [modalType, setModalType] = useState<'leave' | 'trip'>('leave')
+  const [detailId, setDetailId] = useState<string | null>(null)
+  const [copyRequest, setCopyRequest] = useState<LeaveRequestDetailDto | null>(null)
   const [requests, setRequests] = useState<LeaveItem[]>([])
   const [deanPending, setDeanPending] = useState<PendingApprovalItem[]>([])
   const [hrPending, setHrPending] = useState<PendingApprovalItem[]>([])
@@ -208,7 +214,7 @@ export function Leave() {
           days: Number(r.totalDays ?? 0),
           reason: r.reason || '',
           substitute: r.substituteEmployeeName || '—',
-          substituteOk: true,
+          substituteOk: Boolean(r.substituteEmployeeName),
           status: mapBackendLeaveStatus(r.status),
           rawStatus: r.status,
         }))
@@ -225,6 +231,7 @@ export function Leave() {
           .filter((t: any) => t.module === 'LEAVE' || t.module === 'BUSINESS_TRIP')
           .map((t: any) => ({
             id: String(t.recordId || t.stepId).slice(0, 8).toUpperCase(),
+            recordId: t.recordId,
             stepId: t.stepId,
             module: t.module,
             requesterCode: t.requesterCode || '—',
@@ -383,37 +390,14 @@ export function Leave() {
         {/* Role-specific Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Action for Lecturer & Dean personal */}
-          <Button
-            variant="outline"
-            onClick={() => {
-              setModalType('trip')
-              setModal(true)
-            }}
-          >
+          <Link href="/trips?new=1" className="inline-flex items-center gap-2 rounded-lg border border-line bg-white px-4 py-2 text-sm font-medium text-ink hover:bg-slate-50">
             <Plus size={15} /> Đăng ký công tác
-          </Button>
+          </Link>
           <Button
-            onClick={() => {
-              setModalType('leave')
-              setModal(true)
-            }}
+            onClick={() => { setCopyRequest(null); setModal(true) }}
           >
             <Plus size={15} /> Tạo đơn xin nghỉ phép
           </Button>
-
-          {/* Action for HR */}
-          {role === 'HR_SPECIALIST' && (
-            <Button
-              variant="outline"
-              className="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border-emerald-300"
-              onClick={() => {
-                setSuccessToast('Đã xuất Báo cáo Tổng hợp Sổ phép toàn trường năm học 2025–2026 (Excel).')
-                setTimeout(() => setSuccessToast(null), 4000)
-              }}
-            >
-              <Download size={15} /> Xuất Sổ Phép Toàn Trường
-            </Button>
-          )}
         </div>
       </div>
 
@@ -457,7 +441,6 @@ export function Leave() {
           tabs={[
             { id: 'dept_approvals', label: 'Chờ Cấp Khoa Phê Duyệt', count: deanPending.length },
             { id: 'my_requests', label: 'Sổ Phép Cá Nhân Trưởng Khoa', count: requests.length },
-            { id: 'dept_stats', label: 'Thống Kê Hiện Diện Khoa Kiến Trúc' },
           ]}
         />
       )}
@@ -468,7 +451,7 @@ export function Leave() {
           onChange={setActiveTab}
           tabs={[
             { id: 'hr_confirm', label: 'Chờ TCHC Xác Nhận & Trừ Phép', count: hrPending.length },
-            { id: 'ledger_all', label: 'Sổ Cái Nghỉ Phép Toàn Trường (Ledger)', count: 428 },
+            { id: 'ledger_all', label: 'Sổ cái nghỉ phép toàn trường' },
             { id: 'my_requests', label: 'Đơn Cá Nhân Chuyên Viên', count: requests.length },
           ]}
         />
@@ -480,7 +463,6 @@ export function Leave() {
           onChange={setActiveTab}
           tabs={[
             { id: 'rector_approvals', label: 'Đoàn Công Tác & Trưởng Đơn Vị Xin Nghỉ', count: rectorPending.length },
-            { id: 'rector_overview', label: 'Báo Cáo Tỷ Lệ Vắng Mặt Toàn Trường' },
             { id: 'my_requests', label: 'Lịch Công Tác Cá Nhân', count: requests.length },
           ]}
         />
@@ -553,6 +535,7 @@ export function Leave() {
                     >
                       Yêu cầu bổ sung
                     </Button>
+                    {item.module === 'LEAVE' && <Button size="sm" variant="outline" onClick={() => setDetailId(item.recordId)}>Xem hồ sơ</Button>}
                   </div>
                 </div>
               </div>
@@ -628,16 +611,7 @@ export function Leave() {
                     >
                       <CheckCircle2 size={14} /> Chốt Trừ Sổ Phép
                     </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setSuccessToast(`Đã xuất trích lục quyết định nghỉ phép ${item.id} (PDF).`)
-                        setTimeout(() => setSuccessToast(null), 4000)
-                      }}
-                    >
-                      <FileText size={14} /> Trích lục PDF
-                    </Button>
+                    {item.module === 'LEAVE' && <Button size="sm" variant="outline" onClick={() => setDetailId(item.recordId)}>Xem hồ sơ</Button>}
                   </div>
                 </div>
               </div>
@@ -653,92 +627,7 @@ export function Leave() {
         </Card>
       )}
 
-      {/* VIEW 3: HR LEDGER TAB */}
-      {role === 'HR_SPECIALIST' && activeTab === 'ledger_all' && (
-        <Card className="p-6 space-y-4">
-          <div className="flex items-center justify-between border-b border-line pb-3">
-            <div>
-              <h3 className="text-base font-bold text-ink flex items-center gap-2">
-                <FileSpreadsheet size={18} className="text-emerald-600" />
-                Sổ Cái Nghỉ Phép Toàn Trường (Double-Entry Leave Ledger 2026)
-              </h3>
-              <p className="text-xs text-muted mt-0.5">
-                Bảo toàn số dư phép nguyên tử, chống ghi đè đồng thời và tự động kết chuyển 31/03 hàng năm
-              </p>
-            </div>
-            <div className="text-xs text-slate-500">
-              Tổng quỹ phép: <strong className="text-ink">5.136 ngày</strong> · Đã dùng: <strong className="text-brand-600">642 ngày</strong>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-line text-slate-600 font-semibold uppercase tracking-wider">
-                <tr>
-                  <th className="py-2.5 px-3">Mã CBGV</th>
-                  <th className="py-2.5 px-3">Họ và tên</th>
-                  <th className="py-2.5 px-3">Đơn vị</th>
-                  <th className="py-2.5 px-3">Tiêu chuẩn năm</th>
-                  <th className="py-2.5 px-3">Chuyển năm trước</th>
-                  <th className="py-2.5 px-3">Đã nghỉ</th>
-                  <th className="py-2.5 px-3">Số dư khả dụng</th>
-                  <th className="py-2.5 px-3 text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line text-slate-700">
-                <tr className="hover:bg-slate-50/70">
-                  <td className="py-2.5 px-3 font-mono font-medium">DAU260001</td>
-                  <td className="py-2.5 px-3 font-semibold text-ink">PGS.TS. Trần Thị Bình</td>
-                  <td className="py-2.5 px-3">Khoa Kiến trúc</td>
-                  <td className="py-2.5 px-3">12 ngày</td>
-                  <td className="py-2.5 px-3">3 ngày</td>
-                  <td className="py-2.5 px-3">4.5 ngày</td>
-                  <td className="py-2.5 px-3 font-bold text-emerald-700">10.5 ngày</td>
-                  <td className="py-2.5 px-3 text-right">
-                    <Button variant="ghost" size="sm" className="h-7 text-xs">Xem sổ chi tiết</Button>
-                  </td>
-                </tr>
-                <tr className="hover:bg-slate-50/70">
-                  <td className="py-2.5 px-3 font-mono font-medium">DAU260003</td>
-                  <td className="py-2.5 px-3 font-semibold text-ink">ThS. Nguyễn Văn An</td>
-                  <td className="py-2.5 px-3">Khoa Kiến trúc</td>
-                  <td className="py-2.5 px-3">12 ngày</td>
-                  <td className="py-2.5 px-3">2 ngày</td>
-                  <td className="py-2.5 px-3">1.5 ngày</td>
-                  <td className="py-2.5 px-3 font-bold text-emerald-700">10.5 ngày</td>
-                  <td className="py-2.5 px-3 text-right">
-                    <Button variant="ghost" size="sm" className="h-7 text-xs">Xem sổ chi tiết</Button>
-                  </td>
-                </tr>
-                <tr className="hover:bg-slate-50/70">
-                  <td className="py-2.5 px-3 font-mono font-medium">DAU260002</td>
-                  <td className="py-2.5 px-3 font-semibold text-ink">TS. Phạm Văn Dũng</td>
-                  <td className="py-2.5 px-3">Khoa Xây dựng</td>
-                  <td className="py-2.5 px-3">12 ngày</td>
-                  <td className="py-2.5 px-3">0 ngày</td>
-                  <td className="py-2.5 px-3">3.0 ngày</td>
-                  <td className="py-2.5 px-3 font-bold text-emerald-700">9.0 ngày</td>
-                  <td className="py-2.5 px-3 text-right">
-                    <Button variant="ghost" size="sm" className="h-7 text-xs">Xem sổ chi tiết</Button>
-                  </td>
-                </tr>
-                <tr className="hover:bg-slate-50/70">
-                  <td className="py-2.5 px-3 font-mono font-medium">DAU260008</td>
-                  <td className="py-2.5 px-3 font-semibold text-ink">ThS. Lê Minh Cường</td>
-                  <td className="py-2.5 px-3">Phòng TCHC</td>
-                  <td className="py-2.5 px-3">12 ngày</td>
-                  <td className="py-2.5 px-3">2.5 ngày</td>
-                  <td className="py-2.5 px-3">2.0 ngày</td>
-                  <td className="py-2.5 px-3 font-bold text-emerald-700">12.5 ngày</td>
-                  <td className="py-2.5 px-3 text-right">
-                    <Button variant="ghost" size="sm" className="h-7 text-xs">Xem sổ chi tiết</Button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
+      {role === 'HR_SPECIALIST' && activeTab === 'ledger_all' && <SchoolLeaveLedger />}
 
       {/* VIEW 4: RECTOR APPROVAL TAB */}
       {(role === 'RECTOR' || role === 'SYSTEM_ADMIN') && activeTab === 'rector_approvals' && (
@@ -797,8 +686,9 @@ export function Leave() {
                       className="bg-brand-600 hover:bg-brand-700 text-white"
                       onClick={() => handleRectorApprove(item)}
                     >
-                      <ShieldCheck size={14} /> Ký số QĐ Cử Công Tác
+                      <ShieldCheck size={14} /> Phê duyệt hồ sơ
                     </Button>
+                    {item.module === 'LEAVE' && <Button size="sm" variant="outline" onClick={() => setDetailId(item.recordId)}>Xem hồ sơ</Button>}
                   </div>
                 </div>
               </div>
@@ -849,7 +739,7 @@ export function Leave() {
             <div className="mb-5 flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold text-ink">Lịch Sử Đơn Từ & Tiến Trình Phê Duyệt</h3>
-                <p className="text-xs text-muted">Mỗi đơn từ đều được mã hóa và lưu trữ kiểm toán liên thông 4 bước</p>
+                <p className="text-xs text-muted">Mở hồ sơ để xem các bước duyệt và phản hồi.</p>
               </div>
               {loading && (
                 <span className="flex items-center gap-1.5 text-xs text-muted">
@@ -871,6 +761,7 @@ export function Leave() {
                         {r.from} → {r.to} · {r.days} ngày
                       </span>
                     </div>
+                    <Button size="sm" variant="outline" onClick={() => setDetailId(r.id)}>Xem hồ sơ</Button>
                     {r.rawStatus === 'PENDING' && (
                       <Button
                         size="sm"
@@ -889,7 +780,6 @@ export function Leave() {
                       <Badge tone="warning">Đang xử lý</Badge>
                     )}
                   </div>
-                  <Stepper current={STEP_INDEX[r.status] ?? 0} />
                 </div>
               ))}
               {requests.length === 0 && (
@@ -903,9 +793,12 @@ export function Leave() {
       )}
 
       {/* Create Modal */}
+      {detailId && <LeaveRequestDetails id={detailId} employeeId={user?.employeeId} onClose={() => setDetailId(null)}
+        onCopy={(detail) => { setCopyRequest(detail); setDetailId(null); setModal(true) }} />}
       {modal && (
         <LeaveModal
-          initialType={modalType}
+          employeeId={user?.employeeId}
+          copyRequest={copyRequest}
           onClose={() => setModal(false)}
           onSuccess={(newReq) => {
             handleCreated(newReq)
@@ -949,64 +842,245 @@ function Metric({
   )
 }
 
-function Stepper({ current }: { current: number }) {
+interface SchoolLedgerEntry {
+  id: string
+  employeeCode: string
+  fullName: string
+  action: string
+  amount: number
+  balanceAfter: number
+  createdAt: string
+}
+
+const LEDGER_ACTION_LABELS: Record<string, string> = {
+  GRANT_ANNUAL: 'Cấp phép năm', CARRY_FORWARD: 'Chuyển phép', HOLD: 'Tạm giữ',
+  USE: 'Sử dụng', RESTORE: 'Hoàn lại', EXPIRE: 'Hết hạn',
+}
+
+function saveDownload(data: Blob, name: string) {
+  const url = URL.createObjectURL(data)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1_000)
+}
+
+function LeaveRequestDetails({ id, employeeId, onClose, onCopy }: {
+  id: string; employeeId?: string | null; onClose: () => void; onCopy: (detail: LeaveRequestDetailDto) => void
+}) {
+  const [detail, setDetail] = useState<LeaveRequestDetailDto | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [downloading, setDownloading] = useState(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    authFetchJson(`/api/v1/leave/requests/${id}`, { signal: controller.signal })
+      .then((json) => { if (!controller.signal.aborted) setDetail(json.data) })
+      .catch((err) => { if (!controller.signal.aborted) setError(err.message) })
+    return () => controller.abort()
+  }, [id])
+
+  const downloadEvidence = async (filename: string) => {
+    setDownloading(true)
+    setError(null)
+    try {
+      const res = await fetch(`/api/v1/leave/requests/${id}/evidence`, { credentials: 'include', headers: getAuthHeaders() })
+      if (!res.ok) throw new Error('Không thể tải tệp minh chứng. Vui lòng thử lại.')
+      saveDownload(await res.blob(), filename)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể tải tệp minh chứng.')
+    } finally {
+      setDownloading(false)
+    }
+  }
+
   return (
-    <div className="flex items-center">
-      {STEPS.map((s, i) => {
-        const done = i < current
-        const active = i === current
-        return (
-          <div key={s} className="flex flex-1 items-center last:flex-none">
-            <div className="flex items-center gap-2">
-              <div
-                className={cx(
-                  'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold',
-                  done && 'bg-[#059669] text-white',
-                  active && 'bg-brand-500 text-white ring-4 ring-brand-100',
-                  !done && !active && 'border border-line bg-white text-slate-400',
-                )}
-              >
-                {done ? <Check size={13} /> : i + 1}
-              </div>
-              <span className={cx('hidden text-[12px] sm:inline', active ? 'font-semibold text-ink' : 'text-muted')}>{s}</span>
-            </div>
-            {i < STEPS.length - 1 && <div className={cx('mx-2 h-px flex-1', i < current ? 'bg-[#059669]' : 'bg-line')} />}
+    <RecordDialog labelledBy="leave-details-title" onClose={onClose} className={LEAVE_DIALOG_CLASS}>
+      <div className="space-y-4 p-6">
+        <div className="flex justify-between gap-3">
+          <h3 id="leave-details-title" className="font-bold text-ink">Chi tiết đơn nghỉ phép</h3>
+          <Button size="sm" variant="ghost" aria-label="Đóng chi tiết đơn" onClick={onClose}><X size={16} /></Button>
+        </div>
+        {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+        {!detail && !error && <p role="status" className="text-sm text-muted">Đang tải hồ sơ…</p>}
+        {detail && (
+          <div className="space-y-3 text-sm text-slate-700">
+            <p><strong>{detail.employeeName}</strong> · {LEAVE_TYPE_LABELS[detail.leaveType]}</p>
+            <p>{detail.startDate} → {detail.endDate} · {detail.totalDays.toLocaleString('vi-VN')} ngày</p>
+            <p className="whitespace-pre-wrap break-words">{detail.reason}</p>
+            {detail.substituteEmployeeName && <p>Người dạy thay / bàn giao · {detail.substituteEmployeeName}</p>}
+            {detail.workflow && detail.workflow.steps.length > 0 && (
+              <ol className="space-y-2" aria-label="Tiến trình phê duyệt">
+                {detail.workflow.steps.map((step) => (
+                  <li key={step.id} className="rounded-lg bg-slate-50 p-3">
+                    <p className="font-medium">{step.stepName}</p>
+                    <p>{WORKFLOW_STEP_LABELS[step.status]}</p>
+                    {step.comment && <p className="whitespace-pre-wrap break-words">{step.comment}</p>}
+                  </li>
+                ))}
+              </ol>
+            )}
+            {detail.evidenceFilename && (
+              <Button size="sm" variant="outline" loading={downloading} onClick={() => downloadEvidence(detail.evidenceFilename!)}>
+                <Download size={14} /> Tải minh chứng
+              </Button>
+            )}
+            {detail.status === 'RETURNED' && detail.employeeId === employeeId && (
+              <Button size="sm" variant="outline" onClick={() => onCopy(detail)}>Dùng thông tin để tạo đơn mới</Button>
+            )}
           </div>
-        )
-      })}
-    </div>
+        )}
+      </div>
+    </RecordDialog>
+  )
+}
+
+function SchoolLeaveLedger() {
+  const currentYear = Number(getVnDateStr().slice(0, 4))
+  const [year, setYear] = useState(currentYear)
+  const [page, setPage] = useState(1)
+  const [data, setData] = useState<{ entries: SchoolLedgerEntry[]; total: number } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const limit = 20
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setError(null)
+    setData(null)
+    authFetchJson(`/api/v1/leave/ledger?year=${year}&page=${page}&limit=${limit}`, { signal: controller.signal })
+      .then((json) => { if (!controller.signal.aborted) setData(json.data) })
+      .catch((err) => { if (!controller.signal.aborted) setError(err.message) })
+    return () => controller.abort()
+  }, [year, page])
+
+  const handleExport = async () => {
+    setExporting(true)
+    setError(null)
+    try {
+      const res = await fetch(`/api/v1/leave/ledger/export?year=${year}`, { credentials: 'include', headers: getAuthHeaders() })
+      if (!res.ok) throw new Error('Không thể xuất sổ phép. Vui lòng thử lại.')
+      saveDownload(await res.blob(), `so-phep-${year}.csv`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể xuất sổ phép.')
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  return (
+    <Card className="space-y-4 p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
+        <h3 className="flex items-center gap-2 font-bold text-ink"><FileSpreadsheet size={18} /> Sổ cái nghỉ phép toàn trường</h3>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="outline" aria-label="Xem năm trước" disabled={year <= 2000} onClick={() => { setYear(year - 1); setPage(1) }}>‹</Button>
+          <span>Năm {year}</span>
+          <Button size="sm" variant="outline" aria-label="Xem năm sau" disabled={year >= 2100} onClick={() => { setYear(year + 1); setPage(1) }}>›</Button>
+          <Button size="sm" variant="outline" loading={exporting} disabled={!data?.total} onClick={handleExport}>
+            <Download size={14} /> Xuất CSV
+          </Button>
+        </div>
+      </div>
+      {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+      {!error && !data && <p role="status" className="text-sm text-muted">Đang tải biến động sổ phép…</p>}
+      {data?.total === 0 && <p className="text-sm text-muted">Chưa có biến động sổ phép trong năm {year}.</p>}
+      {data && data.total > 0 && (
+        <>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-line bg-slate-50 text-slate-600">
+                <tr>{['Mã CBGV', 'Họ và tên', 'Biến động', 'Số ngày', 'Số dư sau biến động', 'Ngày ghi nhận'].map((label) => (
+                  <th key={label} scope="col" className="px-3 py-2.5">{label}</th>
+                ))}</tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {data.entries.map((entry) => (
+                  <tr key={entry.id}>
+                    <td className="px-3 py-2.5 font-mono">{entry.employeeCode}</td>
+                    <td className="px-3 py-2.5">{entry.fullName}</td>
+                    <td className="px-3 py-2.5">{LEDGER_ACTION_LABELS[entry.action] || entry.action}</td>
+                    <td className="px-3 py-2.5 tabular-nums">{entry.amount.toLocaleString('vi-VN')}</td>
+                    <td className="px-3 py-2.5 tabular-nums">{entry.balanceAfter.toLocaleString('vi-VN')}</td>
+                    <td className="px-3 py-2.5">{formatVnDateTime(entry.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {data.total > limit && (
+            <div className="flex items-center justify-end gap-2 text-xs">
+              <Button size="sm" variant="outline" disabled={page === 1} onClick={() => setPage(page - 1)}>Trang trước</Button>
+              <span>Trang {page}/{Math.ceil(data.total / limit)}</span>
+              <Button size="sm" variant="outline" disabled={page * limit >= data.total} onClick={() => setPage(page + 1)}>Trang sau</Button>
+            </div>
+          )}
+        </>
+      )}
+    </Card>
   )
 }
 
 function LeaveModal({
-  initialType,
+  employeeId,
+  copyRequest,
   onClose,
   onSuccess,
 }: {
-  initialType: 'leave' | 'trip'
+  employeeId?: string | null
+  copyRequest: LeaveRequestDetailDto | null
   onClose: () => void
   onSuccess: (req: LeaveItem) => void
 }) {
-  const [leaveType, setLeaveType] = useState(initialType === 'trip' ? 'ACADEMIC' : 'ANNUAL')
-  const [startDate, setStartDate] = useState(() => getVnDateStr(0))
-  const [endDate, setEndDate] = useState(() => getVnDateStr(1))
-  const [isHalfDay, setIsHalfDay] = useState(false)
-  const [reason, setReason] = useState('')
-  const [substitute, setSubstitute] = useState('ThS. Võ Hoàng Long — BM Kiến trúc công trình')
+  const [leaveType, setLeaveType] = useState<string>(copyRequest?.leaveType ?? 'ANNUAL')
+  const [startDate, setStartDate] = useState(() => copyRequest?.startDate ?? getVnDateStr(0))
+  const [endDate, setEndDate] = useState(() => copyRequest?.endDate ?? getVnDateStr(1))
+  const [isHalfDay, setIsHalfDay] = useState(copyRequest?.totalDays === 0.5)
+  const [reason, setReason] = useState(copyRequest?.reason ?? '')
+  const [substitute, setSubstitute] = useState<{ id: string; name: string } | null>(() =>
+    copyRequest?.substituteEmployeeId && copyRequest.substituteEmployeeName
+      ? { id: copyRequest.substituteEmployeeId, name: copyRequest.substituteEmployeeName } : null,
+  )
+  const [evidence, setEvidence] = useState<File | null>(null)
+  const [substituteSearch, setSubstituteSearch] = useState('')
+  const [substituteOptions, setSubstituteOptions] = useState<Array<{ id: string; fullName: string; employeeCode: string }>>([])
+  const [substituteError, setSubstituteError] = useState<string | null>(null)
+  const [dayCount, setDayCount] = useState<{ query: string; count: number } | null>(null)
+  const [dayCountError, setDayCountError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const calcDays = () => {
-    if (isHalfDay) return 0.5
-    const [sy, sm, sd] = startDate.split('-').map(Number)
-    const [ey, em, ed] = endDate.split('-').map(Number)
-    if (!sy || !sm || !sd || !ey || !em || !ed) return 1
-    const d1 = Date.UTC(sy, sm - 1, sd)
-    const d2 = Date.UTC(ey, em - 1, ed)
-    if (d2 < d1) return 1
-    const diff = Math.round((d2 - d1) / 86_400_000) + 1
-    return diff > 0 ? diff : 1
-  }
+  const effectiveEndDate = isHalfDay ? startDate : endDate
+  const dayCountQuery = startDate && effectiveEndDate >= startDate
+    ? new URLSearchParams({ leaveType, startDate, endDate: effectiveEndDate }).toString()
+    : ''
+  const calendarDays = dayCount?.query === dayCountQuery ? dayCount.count : null
+  const totalDays = calendarDays && isHalfDay ? 0.5 : calendarDays
+
+  useEffect(() => {
+    if (!dayCountQuery) return
+    const controller = new AbortController()
+    setDayCountError(null)
+    authFetchJson(`/api/v1/leave/day-count?${dayCountQuery}`, { signal: controller.signal })
+      .then((json) => setDayCount({ query: dayCountQuery, count: json.data.days }))
+      .catch((err) => { if (!controller.signal.aborted) setDayCountError(err.message) })
+    return () => controller.abort()
+  }, [dayCountQuery])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setSubstituteOptions([])
+    setSubstituteError(null)
+    const term = substituteSearch.trim()
+    if (term.length < 2) return
+    const timeout = setTimeout(() => {
+      const params = new URLSearchParams({ search: term })
+      authFetchJson(`/api/v1/leave/substitutes?${params}`, { signal: controller.signal })
+        .then((json) => { if (!controller.signal.aborted) setSubstituteOptions(json.data) })
+        .catch((err) => { if (!controller.signal.aborted) setSubstituteError(err.message) })
+    }, 250)
+    return () => { clearTimeout(timeout); controller.abort() }
+  }, [substituteSearch, employeeId])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -1015,26 +1089,32 @@ function LeaveModal({
       return
     }
 
-    const effectiveEndDate = isHalfDay ? startDate : endDate
     if (effectiveEndDate < startDate) {
       setError('Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu.')
       return
     }
 
-    const totalDays = calcDays()
+    if (!totalDays || totalDays > 365) {
+      setError(totalDays === null ? 'Chưa xác định được số ngày nghỉ.' : 'Chọn khoảng thời gian có từ 0,5 đến 365 ngày nghỉ.')
+      return
+    }
     setLoading(true)
     setError(null)
 
     try {
+      const data = JSON.stringify({
+        leaveType, startDate, endDate: effectiveEndDate, totalDays, reason: reason.trim(),
+        substituteEmployeeId: substitute?.id ?? null,
+      })
+      let body: string | FormData = data
+      if (evidence) {
+        body = new FormData()
+        body.set('request', data)
+        body.set('evidence', evidence)
+      }
       const json = await authFetchJson('/api/v1/leave/requests', {
         method: 'POST',
-        body: JSON.stringify({
-          leaveType,
-          startDate,
-          endDate: effectiveEndDate,
-          totalDays,
-          reason: reason.trim(),
-        }),
+        body,
       })
 
       const created = json?.data
@@ -1048,8 +1128,8 @@ function LeaveModal({
         to: created?.endDate || effectiveEndDate,
         days: Number(created?.totalDays ?? totalDays),
         reason: created?.reason || reason.trim(),
-        substitute,
-        substituteOk: true,
+        substitute: created?.substituteEmployeeName || '—',
+        substituteOk: Boolean(created?.substituteEmployeeName),
         status: mapBackendLeaveStatus(created?.status || 'PENDING'),
         rawStatus: created?.status || 'PENDING',
       }
@@ -1063,16 +1143,13 @@ function LeaveModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4" onClick={onClose}>
-      <div
-        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <RecordDialog labelledBy="leave-create-title" onClose={() => { if (!loading) onClose() }} className={LEAVE_DIALOG_CLASS}>
+      <div>
         <div className="flex items-center justify-between border-b border-line px-6 py-4">
-          <h3 className="text-[17px] font-semibold text-ink">
-            {initialType === 'trip' ? 'Đăng ký chuyến công tác chuyên môn' : 'Tạo đơn xin nghỉ phép'}
+          <h3 id="leave-create-title" className="text-[17px] font-semibold text-ink">
+            Tạo đơn xin nghỉ phép
           </h3>
-          <button type="button" aria-label="Đóng hộp thoại tạo đơn" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-ink">
+          <button type="button" aria-label="Đóng hộp thoại tạo đơn" onClick={onClose} disabled={loading} className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-ink">
             <X size={18} />
           </button>
         </div>
@@ -1091,10 +1168,7 @@ function LeaveModal({
               onChange={(e) => setLeaveType(e.target.value)}
               className="w-full rounded-lg border border-line bg-white px-3 py-2.5 text-[14px] outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
             >
-              <option value="ANNUAL">Nghỉ phép năm</option>
-              <option value="UNPAID">Nghỉ việc riêng không hưởng lương</option>
-              <option value="SICK">Nghỉ ốm / điều trị</option>
-              <option value="ACADEMIC">Đi công tác chuyên môn / Hội thảo</option>
+              {Object.entries(LEAVE_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </FormRow>
 
@@ -1111,7 +1185,7 @@ function LeaveModal({
             <FormRow label="Đến ngày">
               <input
                 type="date"
-                value={endDate}
+                value={effectiveEndDate}
                 onChange={(e) => setEndDate(e.target.value)}
                 disabled={isHalfDay}
                 required
@@ -1130,15 +1204,23 @@ function LeaveModal({
             Nghỉ nửa ngày (0.5 ngày)
           </label>
 
-          <FormRow label="Người dạy thay / bàn giao">
+          <FormRow label="Tìm người dạy thay / bàn giao (không bắt buộc)">
+            <input value={substituteSearch} onChange={(e) => setSubstituteSearch(e.target.value)}
+              placeholder="Nhập tên hoặc mã nhân sự…" className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
+          </FormRow>
+          {substituteError && <p role="status" className="text-xs text-rose-700">{substituteError}</p>}
+          <FormRow label="Người được chọn">
             <select
-              value={substitute}
-              onChange={(e) => setSubstitute(e.target.value)}
+              value={substitute?.id || ''}
+              onChange={(e) => {
+                const employee = substituteOptions.find((item) => item.id === e.target.value)
+                setSubstitute(employee ? { id: employee.id, name: `${employee.fullName} (${employee.employeeCode})` } : null)
+              }}
               className="w-full rounded-lg border border-line bg-white px-3 py-2.5 text-[14px] outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
             >
-              <option>ThS. Võ Hoàng Long — BM Kiến trúc công trình</option>
-              <option>ThS. Trịnh Lan — BM Quy hoạch</option>
-              <option>TS. Nguyễn Hải — BM Kiến trúc công trình</option>
+              <option value="">Chưa chọn</option>
+              {substitute && !substituteOptions.some((item) => item.id === substitute.id) && <option value={substitute.id}>{substitute.name}</option>}
+              {substituteOptions.map((item) => <option key={item.id} value={item.id}>{item.fullName} ({item.employeeCode})</option>)}
             </select>
           </FormRow>
 
@@ -1153,23 +1235,32 @@ function LeaveModal({
             />
           </FormRow>
 
-          <FormRow label="Minh chứng đính kèm (nếu có)">
-            <div className="flex flex-col items-center gap-1.5 rounded-lg border border-dashed border-line bg-slate-50 py-5 text-center cursor-pointer hover:bg-slate-100/70 transition-colors">
-              <Upload size={18} className="text-slate-400" />
-              <span className="text-[13px] text-muted">Kéo thả tệp hoặc bấm để tải lên</span>
-              <span className="font-mono text-[11px] text-slate-400">PDF, JPG · tối đa 5MB</span>
-            </div>
+          <FormRow label="Minh chứng đính kèm (PDF hoặc JPEG, tối đa 5 MB)">
+            <input type="file" accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg" className="block w-full rounded-lg border border-line px-2 py-2 text-xs"
+              onChange={(e) => {
+                const file = e.target.files?.[0] ?? null
+                if (file && (file.size === 0 || file.size > 5 * 1024 * 1024)) {
+                  setError('Chọn tệp minh chứng hợp lệ có dung lượng tối đa 5 MB.')
+                  setEvidence(null)
+                  e.target.value = ''
+                  return
+                }
+                setError(null)
+                setEvidence(file)
+              }} />
           </FormRow>
 
           <div className="flex items-center justify-between border-t border-line pt-4">
-            <span className="text-xs text-muted">
-              Tổng số ngày đăng ký: <strong className="text-brand-600">{calcDays()} ngày</strong>
+            <span className="text-xs text-muted" role="status">
+              {dayCountError || (totalDays !== null
+                ? `Tổng số ngày đăng ký: ${totalDays.toLocaleString('vi-VN')} ngày`
+                : dayCountQuery ? 'Đang tính số ngày nghỉ…' : 'Chọn khoảng ngày hợp lệ')}
             </span>
             <div className="flex gap-2">
               <Button variant="outline" type="button" onClick={onClose} disabled={loading}>
                 Hủy
               </Button>
-              <Button type="submit" disabled={loading}>
+              <Button type="submit" disabled={loading || !totalDays || totalDays > 365}>
                 {loading ? (
                   <>
                     <Loader2 size={16} className="animate-spin" /> Đang gửi...
@@ -1184,7 +1275,7 @@ function LeaveModal({
           </div>
         </form>
       </div>
-    </div>
+    </RecordDialog>
   )
 }
 

@@ -1,10 +1,13 @@
 'use client'
 
-import { getAuthHeaders } from '../lib/security'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { fetchRecordPages } from '../lib/fetch-record-pages'
+import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { AlertCircle, ArrowRight, Loader2, RefreshCw, Search, Stamp, X } from 'lucide-react'
-import { Avatar, Badge, Button, Card, StatusPill, cx } from './ui'
+import { Avatar, Badge, Button, Card, cx } from './ui'
+import { RecordDialog } from './RecordDialog'
+import { RECORDS_PER_PAGE, RecordPagination } from './RecordPagination'
+import { useAuth } from '../context/AuthContext'
 
 interface ApiEmployee {
   id: string
@@ -15,7 +18,7 @@ interface ApiEmployee {
   phoneNumber?: string | null
   academicTitle: 'NONE' | 'ASSOCIATE_PROFESSOR' | 'PROFESSOR'
   academicDegree: 'BACHELOR' | 'MASTER' | 'DOCTOR'
-  employmentStatus: 'ACTIVE' | 'ON_LEAVE' | 'RESIGNED' | 'RETIRED'
+  employmentStatus: 'ACTIVE' | 'ON_LEAVE' | 'PROBATION' | 'RESIGNED' | 'RETIRED'
   hireDate: string
   primaryUnitName?: string | null
   primaryPositionName?: string | null
@@ -58,13 +61,22 @@ const TITLE_LABELS: Record<ApiEmployee['academicTitle'], string> = {
   NONE: '',
 }
 
-function mapUiStatus(status: ApiEmployee['employmentStatus']): 'active' | 'on_leave' | 'pending' {
-  if (status === 'ON_LEAVE') return 'on_leave'
-  if (status === 'RESIGNED' || status === 'RETIRED') return 'pending'
-  return 'active'
+const EMPLOYEE_STATUS: Record<ApiEmployee['employmentStatus'], { label: string; tone: 'success' | 'warning' | 'danger' | 'info' | 'neutral' }> = {
+  ACTIVE: { label: 'Đang công tác', tone: 'success' },
+  ON_LEAVE: { label: 'Đang nghỉ phép', tone: 'warning' },
+  PROBATION: { label: 'Đang thử việc', tone: 'info' },
+  RESIGNED: { label: 'Đã nghỉ việc', tone: 'danger' },
+  RETIRED: { label: 'Đã nghỉ hưu', tone: 'neutral' },
+}
+
+function EmployeeStatus({ status }: { status: ApiEmployee['employmentStatus'] }) {
+  const badge = EMPLOYEE_STATUS[status]
+  return <Badge tone={badge?.tone ?? 'neutral'}>{badge?.label ?? 'Chưa xác định'}</Badge>
 }
 
 export function Employees() {
+  const { user } = useAuth()
+  const userId = user?.id
   const [data, setData] = useState<ApiEmployee[]>([])
   const [loading, setLoading] = useState(true)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -72,34 +84,28 @@ export function Employees() {
   const [unit, setUnit] = useState('Tất cả đơn vị')
   const [degree, setDegree] = useState<'ALL' | ApiEmployee['academicDegree']>('ALL')
   const [selected, setSelected] = useState<ApiEmployee | null>(null)
-
-  const loadEmployees = useCallback(async () => {
-    setLoading(true)
-    setErrorMsg(null)
-    try {
-      const res = await fetch('/api/v1/employees?page=1&pageSize=100', {
-        method: 'GET',
-        credentials: 'include',
-        headers: getAuthHeaders(),
-      })
-      const json = await res.json().catch(() => null)
-      if (!res.ok || json?.success === false) {
-        setData([])
-        setErrorMsg(json?.error?.message || `Không thể tải danh sách cán bộ (HTTP ${res.status}).`)
-        return
-      }
-      setData(Array.isArray(json?.data) ? json.data : [])
-    } catch (err) {
-      setData([])
-      setErrorMsg(err instanceof Error ? err.message : 'Lỗi kết nối máy chủ khi tải danh bạ nhân sự.')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+  const [page, setPage] = useState(1)
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
-    loadEmployees()
-  }, [loadEmployees])
+    if (!userId) return
+    const controller = new AbortController()
+    setLoading(true)
+    setErrorMsg(null)
+    fetchRecordPages<ApiEmployee>('/api/v1/employees', controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) setData(items)
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return
+        setData([])
+        setErrorMsg(err instanceof Error ? err.message : 'Lỗi kết nối máy chủ khi tải danh bạ nhân sự.')
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+    return () => controller.abort()
+  }, [reloadKey, userId])
 
   const unitOptions = useMemo(() => {
     const names = Array.from(
@@ -108,19 +114,21 @@ export function Employees() {
     return ['Tất cả đơn vị', ...names]
   }, [data])
 
-  const rows = useMemo(
-    () =>
-      data.filter(
+  const rows = useMemo(() => {
+    const term = q.trim().toLowerCase()
+    return data.filter(
         (e) =>
           (unit === 'Tất cả đơn vị' || e.primaryUnitName === unit) &&
           (degree === 'ALL' || e.academicDegree === degree) &&
-          (q === '' ||
-            e.fullName.toLowerCase().includes(q.toLowerCase()) ||
-            e.employeeCode.toLowerCase().includes(q.toLowerCase()) ||
-            e.workEmail.toLowerCase().includes(q.toLowerCase())),
-      ),
-    [data, q, unit, degree],
-  )
+          (!term ||
+            e.fullName.toLowerCase().includes(term) ||
+            e.employeeCode.toLowerCase().includes(term) ||
+            e.workEmail.toLowerCase().includes(term)),
+    )
+  }, [data, q, unit, degree])
+  const totalPages = Math.max(1, Math.ceil(rows.length / RECORDS_PER_PAGE))
+  const visiblePage = Math.min(page, totalPages)
+  const visibleRows = rows.slice((visiblePage - 1) * RECORDS_PER_PAGE, visiblePage * RECORDS_PER_PAGE)
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -129,13 +137,13 @@ export function Employees() {
           <h1 className="text-[26px] font-bold leading-tight text-ink">Danh bạ cán bộ giảng viên</h1>
           <p className="mt-1 text-[14px] text-muted">Tra cứu và quản lý hồ sơ nhân sự toàn trường.</p>
         </div>
-        <Button variant="outline" size="sm" onClick={loadEmployees} disabled={loading}>
+        <Button variant="outline" size="sm" onClick={() => setReloadKey((key) => key + 1)} disabled={loading}>
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Làm mới
         </Button>
       </div>
 
       {errorMsg && (
-        <div className="mb-4 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs sm:text-sm text-rose-800">
+        <div role="alert" className="mb-4 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs sm:text-sm text-rose-800">
           <AlertCircle size={16} className="shrink-0 text-rose-600" />
           <span>{errorMsg}</span>
         </div>
@@ -148,7 +156,7 @@ export function Employees() {
           <input
             aria-label="Tìm cán bộ theo tên, mã hoặc email"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => { setQ(e.target.value); setPage(1) }}
             placeholder="Tìm theo tên, mã CBGV hoặc email…"
             className="w-full rounded-lg border border-line bg-white py-2 pl-9 pr-3 text-[13px] outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
           />
@@ -156,7 +164,7 @@ export function Employees() {
         <select
           aria-label="Lọc theo đơn vị"
           value={unit}
-          onChange={(e) => setUnit(e.target.value)}
+          onChange={(e) => { setUnit(e.target.value); setPage(1) }}
           className="rounded-lg border border-line bg-white px-3 py-2 text-[13px] text-ink outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
         >
           {unitOptions.map((u) => (
@@ -168,7 +176,7 @@ export function Employees() {
         <select
           aria-label="Lọc theo học vị"
           value={degree}
-          onChange={(e) => setDegree(e.target.value as 'ALL' | ApiEmployee['academicDegree'])}
+          onChange={(e) => { setDegree(e.target.value as 'ALL' | ApiEmployee['academicDegree']); setPage(1) }}
           className="rounded-lg border border-line bg-white px-3 py-2 text-[13px] text-ink outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
         >
           {DEGREE_OPTIONS.map((opt) => (
@@ -205,7 +213,7 @@ export function Employees() {
                 </tr>
               ) : (
                 <>
-                  {rows.map((e) => {
+                  {visibleRows.map((e) => {
                     const degreeLabel = DEGREE_LABELS[e.academicDegree] || e.academicDegree
                     const titleLabel = TITLE_LABELS[e.academicTitle]
                     return (
@@ -239,7 +247,7 @@ export function Employees() {
                           <div className="font-mono text-[12px] text-slate-400">{e.phoneNumber || '—'}</div>
                         </Td>
                         <Td>
-                          <StatusPill status={mapUiStatus(e.employmentStatus)} />
+                          <EmployeeStatus status={e.employmentStatus} />
                         </Td>
                         <Td>
                           <div className="flex items-center gap-1.5">
@@ -263,7 +271,7 @@ export function Employees() {
                   {rows.length === 0 && (
                     <tr>
                       <td colSpan={7} className="py-12 text-center text-[13px] text-muted">
-                        Không tìm thấy cán bộ phù hợp bộ lọc.
+                        {errorMsg ? 'Danh sách cán bộ chưa tải được.' : 'Không tìm thấy cán bộ phù hợp bộ lọc.'}
                       </td>
                     </tr>
                   )}
@@ -272,9 +280,10 @@ export function Employees() {
             </tbody>
           </table>
         </div>
+        {!loading && <RecordPagination label="Trang danh bạ" page={visiblePage} totalPages={totalPages} onChange={setPage} />}
       </Card>
 
-      {selected && <Drawer employee={selected} onClose={() => setSelected(null)} />}
+      {selected && <Drawer key={selected.id} employee={selected} onClose={() => setSelected(null)} />}
     </div>
   )
 }
@@ -284,45 +293,34 @@ function Drawer({ employee, onClose }: { employee: ApiEmployee; onClose: () => v
   const [events, setEvents] = useState<EmployeeEventSummary[]>([])
   const [contracts, setContracts] = useState<EmployeeContractSummary[]>([])
   const [detailLoading, setDetailLoading] = useState(false)
-  const [detailError, setDetailError] = useState<string | null>(null)
+  const [eventsError, setEventsError] = useState<string | null>(null)
+  const [contractsError, setContractsError] = useState<string | null>(null)
   const tabs = ['Sơ yếu lý lịch', 'Biến động công tác', 'Hợp đồng']
 
   useEffect(() => {
-    let active = true
+    const controller = new AbortController()
     const loadDetails = async () => {
       setDetailLoading(true)
-      setDetailError(null)
-      try {
-        const [evRes, ctRes] = await Promise.all([
-          fetch(`/api/v1/employees/${employee.id}/events`, { credentials: 'include', headers: getAuthHeaders() }),
-          fetch(`/api/v1/contracts?employeeId=${employee.id}&pageSize=20`, { credentials: 'include', headers: getAuthHeaders() }),
-        ])
-        const evJson = await evRes.json().catch(() => null)
-        const ctJson = await ctRes.json().catch(() => null)
-        if (!active) return
-        if (evRes.ok && Array.isArray(evJson?.data)) setEvents(evJson.data)
-        if (ctRes.ok && Array.isArray(ctJson?.data)) setContracts(ctJson.data)
-      } catch {
-        if (active) setDetailError('Không thể tải chi tiết bổ nhiệm / hợp đồng.')
-      } finally {
-        if (active) setDetailLoading(false)
-      }
+      const [eventsResult, contractsResult] = await Promise.allSettled([
+        fetchRecordPages<EmployeeEventSummary>(`/api/v1/employees/${employee.id}/events`, controller.signal),
+        fetchRecordPages<EmployeeContractSummary>(`/api/v1/contracts?employeeId=${employee.id}`, controller.signal),
+      ])
+      if (controller.signal.aborted) return
+      if (eventsResult.status === 'fulfilled') setEvents(eventsResult.value)
+      else setEventsError(eventsResult.reason?.message || 'Không thể tải lịch sử biến động công tác.')
+      if (contractsResult.status === 'fulfilled') setContracts(contractsResult.value)
+      else setContractsError(contractsResult.reason?.message || 'Không thể tải hợp đồng lao động.')
+      setDetailLoading(false)
     }
     loadDetails()
-    return () => {
-      active = false
-    }
+    return () => controller.abort()
   }, [employee.id])
 
   const degreeText = [TITLE_LABELS[employee.academicTitle], DEGREE_LABELS[employee.academicDegree]].filter(Boolean).join(' · ')
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-ink/40" onClick={onClose}>
-      <div
-        className="flex h-full w-full max-w-[540px] flex-col bg-surface shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-        style={{ animation: 'slideIn .2s ease-out' }}
-      >
+    <RecordDialog labelledBy="employee-quick-detail" onClose={onClose} className="fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none w-full max-w-[540px] bg-surface p-0 shadow-2xl backdrop:bg-ink/40">
+      <div className="flex h-full flex-col">
         <div className="relative bg-brand-500 px-6 pb-5 pt-6 text-white">
           <button
             type="button" aria-label="Đóng chi tiết hồ sơ cán bộ" onClick={onClose}
@@ -336,7 +334,7 @@ function Drawer({ employee, onClose }: { employee: ApiEmployee; onClose: () => v
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-[19px] font-bold">{employee.fullName}</h2>
+                <h2 id="employee-quick-detail" className="text-[19px] font-bold">{employee.fullName}</h2>
                 <Stamp size={18} className="text-ochre-500" />
               </div>
               <p className="text-[13px] text-brand-100">
@@ -364,12 +362,6 @@ function Drawer({ employee, onClose }: { employee: ApiEmployee; onClose: () => v
         </div>
 
         <div className="flex-1 overflow-y-auto p-6">
-          {detailError && (
-            <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              {detailError}
-            </div>
-          )}
-
           {tab === 0 && (
             <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
               <Item label="Email công tác" value={employee.workEmail} mono />
@@ -377,12 +369,14 @@ function Drawer({ employee, onClose }: { employee: ApiEmployee; onClose: () => v
               <Item label="Học hàm / Học vị" value={degreeText || employee.academicDegree} />
               <Item label="Đơn vị chính" value={employee.primaryUnitName || '—'} />
               <Item label="Ngày tuyển dụng" value={employee.hireDate} mono />
-              <Item label="Trạng thái" value={employee.employmentStatus} />
+              <Item label="Trạng thái" value={EMPLOYEE_STATUS[employee.employmentStatus]?.label ?? 'Chưa xác định'} />
             </dl>
           )}
           {tab === 1 && (
             detailLoading ? (
               <p className="text-xs text-muted">Đang tải lịch sử biến động...</p>
+            ) : eventsError ? (
+              <p role="alert" className="text-xs text-rose-700">Không thể tải lịch sử biến động. {eventsError}</p>
             ) : events.length === 0 ? (
               <p className="text-xs text-muted">Chưa có bản ghi biến động công tác.</p>
             ) : (
@@ -405,8 +399,10 @@ function Drawer({ employee, onClose }: { employee: ApiEmployee; onClose: () => v
           {tab === 2 && (
             detailLoading ? (
               <p className="text-xs text-muted">Đang tải hợp đồng...</p>
+            ) : contractsError ? (
+              <p role="alert" className="text-xs text-rose-700">Không thể tải hợp đồng. {contractsError}</p>
             ) : contracts.length === 0 ? (
-              <p className="text-xs text-muted">Chưa có dữ liệu hợp đồng lao động (hoặc không có quyền xem).</p>
+              <p className="text-xs text-muted">Chưa có dữ liệu hợp đồng lao động.</p>
             ) : (
               <div className="space-y-3">
                 {contracts.map((c) => (
@@ -437,8 +433,7 @@ function Drawer({ employee, onClose }: { employee: ApiEmployee; onClose: () => v
           </Link>
         </div>
       </div>
-      <style>{`@keyframes slideIn { from { transform: translateX(24px); opacity: .6 } to { transform: translateX(0); opacity: 1 } }`}</style>
-    </div>
+    </RecordDialog>
   )
 }
 

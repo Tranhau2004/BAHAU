@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from "express";
-import { AiChatRequestSchema, AiEscalationRequestSchema } from "@bahau/contracts";
+import { AiChatRequestSchema, AiDraftCancellationSchema, AiEscalationRequestSchema } from "@bahau/contracts";
 import { AppError } from "../middlewares/error.middleware.js";
 import { AiAssistantService } from "../services/ai-assistant.service.js";
 import { aiLogService } from "../services/ai/ai-log.service.js";
@@ -107,10 +107,21 @@ export class AiController {
         throw new AppError(403, "FORBIDDEN", "Bạn không có quyền xem phiên hội thoại này.");
       }
 
+      res.setHeader("Cache-Control", "private, no-store");
       res.status(200).json({
         success: true,
         data: session,
       });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async cancelDraft(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { sessionId, turnId, actionType, actionIndex } = AiDraftCancellationSchema.parse(req.body);
+      aiLogService.cancelDraft(resolveEffectiveSessionId(req, sessionId), req.user!.id, turnId, actionType, actionIndex);
+      res.status(200).json({ success: true });
     } catch (error) {
       next(error);
     }

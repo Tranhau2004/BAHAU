@@ -225,6 +225,7 @@ export class AgentLoopService {
         authUser,
         actions,
         lastUserMessage: input.message,
+        toolTraces: traces,
       });
 
       const cfg = aiConfigService.getConfig();
@@ -263,6 +264,7 @@ export class AgentLoopService {
             authUser,
             actions,
             lastUserMessage: input.message,
+            toolTraces: traces,
           }),
           meta: {
             modelUsed: lastModelUsed !== "unknown" ? lastModelUsed : "fallback/bahau-partial",

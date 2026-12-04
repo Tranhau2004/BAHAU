@@ -146,7 +146,8 @@ sudo ufw status verbose
 ### 3.5 Khởi tạo Database lần đầu trên VPS hoàn toàn mới
 
 > **Quan trọng:** Thư mục `packages/database/prisma/migrations/` hiện bắt đầu từ migration bổ sung `20261203090000_attendance_ip_location_policy` (tạo 5 bảng chấm công IP/GPS và backfill RBAC lên 36 bảng lõi).
-> - **Nếu VPS đã có sẵn database lịch sử** (đã có `users`, `employees`, `attendance_records`, ...): chạy thẳng workflow `Deploy to VPS (Manual)` — `migrator` sẽ áp dụng `prisma migrate deploy` an toàn mà không đụng dữ liệu cũ.
+> - **Database đã có lịch sử Prisma Migrate**: workflow `Deploy to VPS (Manual)` áp dụng các migration còn chờ.
+> - **Database đã có bảng lõi và chưa có lịch sử Prisma Migrate**: thực hiện bước 2 để ghi nhận migration đầu tiên, rồi chạy bước 3.
 > - **Nếu VPS hoàn toàn mới (PostgreSQL trống 100%, chưa có bảng nào):** chạy bước khởi tạo nền **một lần duy nhất** trước lần deploy đầu tiên:
 >
 > ```bash
@@ -155,9 +156,16 @@ sudo ufw status verbose
 > docker compose -f docker-compose.prod.yml up -d postgres
 > docker compose -f docker-compose.prod.yml --profile ops run --rm migrator \
 >   npx prisma db push --skip-generate --schema=packages/database/prisma/schema.prisma
-> # 2. Đánh dấu & áp dụng migration chính thức
+> # 2. Áp dụng migration bổ sung đầu tiên rồi ghi nhận làm baseline
+> docker compose -f docker-compose.prod.yml --profile ops run --rm migrator \
+>   npx prisma db execute --schema=packages/database/prisma/schema.prisma \
+>   --file=packages/database/prisma/migrations/20261203090000_attendance_ip_location_policy/migration.sql
+> docker compose -f docker-compose.prod.yml --profile ops run --rm migrator \
+>   npx prisma migrate resolve --schema=packages/database/prisma/schema.prisma \
+>   --applied 20261203090000_attendance_ip_location_policy
+> # 3. Áp dụng các migration còn lại
 > docker compose -f docker-compose.prod.yml --profile ops run --rm migrator
-> # 3. (Tùy chọn cho staging/môi trường khởi tạo mới) Seed dữ liệu ban đầu
+> # 4. (Tùy chọn cho staging/môi trường khởi tạo mới) Seed dữ liệu ban đầu
 > docker compose -f docker-compose.prod.yml --profile ops run --rm migrator npm run db:seed
 > ```
 >

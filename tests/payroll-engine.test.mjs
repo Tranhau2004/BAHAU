@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomInt } from "node:crypto";
 import { PDFDocument, PDFPage } from "pdf-lib";
 import { httpRequest } from "./e2e/helpers/http.mjs";
 import { ProcessManager, waitForPort } from "./e2e/helpers/process-manager.mjs";
@@ -44,6 +45,8 @@ async function runPayrollEngineTests() {
 
   const pm = new ProcessManager();
   const testPort = "4019";
+  let payrollFixture;
+  let prisma;
 
   try {
     const entry = pm.spawn("api-payroll-test", "npm", ["run", "dev", "--workspace=apps/api"], {
@@ -196,8 +199,18 @@ async function runPayrollEngineTests() {
     // --------------------------------------------------------------------------
     console.log("\n-> TC-PAY-06: Period Aggregation, Multi-tier Approval & PKI Signatures...");
 
+    // Reserve a standalone fixture so repeated runs never operate on the same persisted period.
+    ({ prisma } = await import("@bahau/database"));
+    for (let attempt = 0; attempt < 10 && !payrollFixture; attempt++) {
+      const candidate = { month: randomInt(1, 13), year: randomInt(2070, 2101) };
+      const result = await prisma.payrollPeriod.createMany({ data: candidate, skipDuplicates: true });
+      if (result.count === 1) payrollFixture = candidate;
+    }
+    assert.ok(payrollFixture, "An unused sample payroll period is required");
+    const { month, year } = payrollFixture;
+
     // 6.1 Calculate full period -> DRAFT
-    const periodDetail = await PayrollService.calculateFullPeriod(9, 2026, true);
+    const periodDetail = await PayrollService.calculateFullPeriod(month, year, true);
     assert.strictEqual(periodDetail.status, "DRAFT");
     assert.ok(periodDetail.totalEmployees >= 5);
     assert.ok(periodDetail.totalGrossPayout > 50000000);
@@ -205,18 +218,28 @@ async function runPayrollEngineTests() {
     console.log(`   ✓ Full period calculated (DRAFT): ${periodDetail.totalEmployees} employees, Net Payout: ${periodDetail.totalNetPayout.toLocaleString("vi-VN")}đ`);
 
     // 6.2 Submit period -> SUBMITTED
-    const submitted = await PayrollService.submitPeriod(9, 2026, "Trưởng phòng KHTC");
+    const submitted = await PayrollService.submitPeriod(month, year, "Trưởng phòng KHTC");
     assert.strictEqual(submitted.status, "SUBMITTED");
     assert.strictEqual(submitted.submittedBy, "Trưởng phòng KHTC");
     assert.ok(submitted.submittedAt);
     console.log("   ✓ Period submitted to Rector (SUBMITTED status verified)");
 
     // 6.3 Approve period -> APPROVED with PKI Signature
-    const approved = await PayrollService.approvePeriod(9, 2026, "GS.TS. Nguyễn Hiệu Trưởng");
+    const approved = await PayrollService.approvePeriod(month, year, "GS.TS. Nguyễn Hiệu Trưởng");
     assert.strictEqual(approved.status, "APPROVED");
     assert.strictEqual(approved.approvedBy, "GS.TS. Nguyễn Hiệu Trưởng");
     assert.ok(approved.pkiSignature && approved.pkiSignature.length > 50);
-    console.log("   ✓ Period approved by Rector with RSA-2048 PKI Signature applied");
+    const locked = await PayrollService.lockPeriod(month, year);
+    const persisted = await prisma.payrollPeriod.findUniqueOrThrow({
+      where: { month_year: { month, year } },
+    });
+    assert.equal(locked.status, "LOCKED");
+    assert.equal(persisted.status, "LOCKED");
+    assert.equal(persisted.snapshot.pkiSignature, approved.pkiSignature);
+    assert.equal(persisted.snapshot.items.length, periodDetail.totalEmployees);
+    const historicalPayslip = await PayrollService.calculateEmployeePayslip(periodDetail.items[0].employeeId, 1, 2000);
+    assert.equal(historicalPayslip.overtimeTeachingHours, 0);
+    console.log("   ✓ Period state, RSA signature, and payslips persist in PostgreSQL after lock");
 
     // --------------------------------------------------------------------------
     // TEST 7: PDF Payslip Generation
@@ -303,7 +326,12 @@ async function runPayrollEngineTests() {
     console.log("  🎉 ALL 8 PAYROLL ENGINE & INTEGRATION TESTS PASSED 100%!");
     console.log("================================================================================\n");
   } finally {
-    await pm.stopAll();
+    try {
+      if (payrollFixture) await prisma.payrollPeriod.deleteMany({ where: payrollFixture });
+    } finally {
+      await pm.stopAll();
+      await prisma?.$disconnect();
+    }
   }
 }
 

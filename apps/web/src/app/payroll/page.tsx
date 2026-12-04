@@ -95,8 +95,10 @@ function computeInsuranceBreakdown(item: PayslipDto) {
 
 export default function PayrollPage() {
   const { user } = useAuth()
-  const role = user?.role || 'LECTURER'
-  const canManagePayroll = role === 'HR_SPECIALIST' || role === 'RECTOR' || role === 'SYSTEM_ADMIN'
+  const userId = user?.id
+  const isHr = user?.roles.includes('ROLE_HR_OFFICER') ?? false
+  const isRector = user?.roles.includes('ROLE_RECTOR') ?? false
+  const canManagePayroll = isHr || isRector
 
   const [month, setMonth] = useState(9)
   const [year, setYear] = useState(2026)
@@ -172,12 +174,14 @@ export default function PayrollPage() {
   }, [month, year, selectedUnit, searchQuery, canManagePayroll])
 
   useEffect(() => {
+    if (!userId) return
     if (canManagePayroll) {
       fetchPayrollTable(false)
     } else {
       fetchPersonalPayslip()
     }
-  }, [month, year, selectedUnit, role, canManagePayroll])
+    return () => { fetchSeqRef.current += 1 }
+  }, [month, year, selectedUnit, userId, canManagePayroll])
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
@@ -187,7 +191,7 @@ export default function PayrollPage() {
   }
 
   const handleSubmitPeriod = async () => {
-    if (role !== 'HR_SPECIALIST') return
+    if (!isHr) return
     setActionLoading(true)
     setSuccessMessage(null)
     setErrorMessage(null)
@@ -207,7 +211,7 @@ export default function PayrollPage() {
   }
 
   const handleApprovePeriod = async () => {
-    if (role !== 'RECTOR' && role !== 'SYSTEM_ADMIN') return
+    if (!isRector) return
     setActionLoading(true)
     setSuccessMessage(null)
     setErrorMessage(null)
@@ -292,7 +296,7 @@ export default function PayrollPage() {
   ]
 
   // ==========================================
-  // VIEW 1: PERSONAL PAYSLIP WORKSPACE (LECTURER / DEAN / SYSTEM_ADMIN)
+  // VIEW 1: PERSONAL PAYSLIP WORKSPACE
   // ==========================================
   if (!canManagePayroll) {
     const stateIncomeTotal = myPayslip
@@ -658,23 +662,23 @@ export default function PayrollPage() {
   // VIEW 2: HR_SPECIALIST & RECTOR PAYROLL MANAGEMENT
   // ==========================================
   return (
-    <AuthGuard allowedRoles={['HR_SPECIALIST', 'RECTOR']} moduleName="Quản Lý Bảng Lương Toàn Trường">
+    <AuthGuard moduleName="Quản Lý Bảng Lương Toàn Trường">
       <div className="space-y-6 p-4 sm:p-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-line pb-5">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted mb-1">
-              <span>{role === 'HR_SPECIALIST' ? 'Phòng TCHC' : 'Ban Giám Hiệu'}</span>
+              <span>{isHr ? 'Phòng TCHC' : 'Ban Giám Hiệu'}</span>
               <ChevronRight size={12} />
               <span>Thu nhập & Lương 2 Thành phần</span>
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-ink flex items-center gap-2.5">
               <Banknote className="text-brand-600" size={26} />
-              {role === 'HR_SPECIALIST'
+              {isHr
                 ? 'Bảng Lương Toàn Trường & Quyết Toán Thu Nhập'
                 : 'Phê Duyệt Quỹ Lương & Ngân Sách Thu Nhập Toàn Trường'}
             </h1>
             <p className="text-xs text-muted mt-1">
-              {role === 'HR_SPECIALIST'
+              {isHr
                 ? 'Tính toán bảng lương từ kỳ công đã chốt, thù lao vượt giờ và xếp loại KPI tháng'
                 : 'Kiểm soát tổng quỹ ngân sách chi trả, thẩm tra phân bổ thù lao và ký số PKI phê duyệt'}
             </p>
@@ -721,7 +725,7 @@ export default function PayrollPage() {
               </Button>
             )}
 
-            {role === 'HR_SPECIALIST' && period?.status === 'DRAFT' && (
+            {isHr && period?.status === 'DRAFT' && (
               <Button
                 size="sm"
                 variant="primary"
@@ -733,7 +737,7 @@ export default function PayrollPage() {
               </Button>
             )}
 
-            {(role === 'RECTOR' || role === 'SYSTEM_ADMIN') && period?.status === 'SUBMITTED' && (
+            {isRector && period?.status === 'SUBMITTED' && (
               <Button
                 size="sm"
                 className="bg-red-600 hover:bg-red-700 text-white shadow-sm font-bold"

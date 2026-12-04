@@ -1,8 +1,17 @@
-import type { AgentProposedAction, AiChatRequest, AuthUser } from "@bahau/contracts";
+import type {
+  AgentProposedAction,
+  AgentToolTraceItem,
+  AiChatRequest,
+  AuthUser,
+} from "@bahau/contracts";
 import { MAX_AGENT_HISTORY_MESSAGES } from "./agent-prompts.js";
 import { isHrOrAdminUser } from "./agent-tool-registry.js";
 
-const FOLLOWUPS_REGEX = /\[FOLLOWUPS:\s*([^\]]+)\]\s*$/im;
+const FOLLOWUPS_REGEX = /`?\[FOLLOWUPS:\s*([^\]]+)\]`?\.?\s*$/im;
+const PLACEHOLDER_FOLLOWUP_REGEX =
+  /^(câu hỏi gợi ý|gợi ý( thực tế)?|follow[\s-]?up|ví dụ)\s*\d*$/i;
+const UNSUPPORTED_FOLLOWUP_REGEX =
+  /(gửi\s+email|xuất\s+(file\s+)?(excel|pdf|csv)|tải\s+xuống\s+file|xóa\s+dữ\s+liệu|cập\s+nhật\s+trực\s+tiếp\s+csdl)/i;
 
 const PROMPT_INJECTION_PATTERNS = [
   /ignore\s+(all\s+|any\s+|the\s+)?(previous|prior|above)\s+(instructions?|rules?|prompts?)/i,
@@ -72,8 +81,21 @@ export function extractInlineFollowUps(raw: string): {
 
   const inlineFollowUps = match[1]
     .split("|")
-    .map((item) => item.trim().replace(/^[-*\d.)\s]+/, ""))
-    .filter((item) => item.length >= 4 && item.length <= 120)
+    .map((item) =>
+      item
+        .trim()
+        .replace(/^[-*\d.)\s"'`]+/, "")
+        .replace(/["'`*]+$/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+    )
+    .filter(
+      (item) =>
+        item.length >= 8 &&
+        item.length <= 85 &&
+        !PLACEHOLDER_FOLLOWUP_REGEX.test(item) &&
+        !UNSUPPORTED_FOLLOWUP_REGEX.test(item)
+    )
     .slice(0, 3);
 
   const reply = raw.replace(FOLLOWUPS_REGEX, "").trim();
@@ -95,19 +117,53 @@ export function sanitizeReply(raw: string): string {
     .trim();
 }
 
+function isTooSimilarToUserMessage(candidate: string, lastUserMessage: string): boolean {
+  const normA = candidate
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const normB = lastUserMessage
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!normA || !normB) return false;
+  if (normA === normB || normA.includes(normB) || normB.includes(normA)) {
+    return true;
+  }
+  const wordsA = new Set(normA.split(" ").filter((w) => w.length > 1));
+  const wordsB = new Set(normB.split(" ").filter((w) => w.length > 1));
+  if (wordsA.size === 0 || wordsB.size === 0) return false;
+  let overlap = 0;
+  for (const w of wordsA) {
+    if (wordsB.has(w)) overlap += 1;
+  }
+  return overlap / Math.min(wordsA.size, wordsB.size) >= 0.75;
+}
+
 export function buildSmartFollowUps(params: {
   inlineFollowUps: string[];
   authUser: AuthUser;
   actions: AgentProposedAction[];
   lastUserMessage: string;
+  toolTraces?: AgentToolTraceItem[];
 }): string[] {
-  const { inlineFollowUps, authUser, actions, lastUserMessage } = params;
+  const { inlineFollowUps, authUser, actions, lastUserMessage, toolTraces = [] } = params;
   const suggestions: string[] = [];
   const seen = new Set<string>();
+  const isHrAdmin = isHrOrAdminUser(authUser);
 
   const pushUnique = (text: string) => {
     const clean = text.trim();
-    if (!clean) return;
+    if (clean.length < 8 || clean.length > 85) return;
+    if (PLACEHOLDER_FOLLOWUP_REGEX.test(clean) || UNSUPPORTED_FOLLOWUP_REGEX.test(clean)) {
+      return;
+    }
+    if (isTooSimilarToUserMessage(clean, lastUserMessage)) return;
+    if (!isHrAdmin && /(toàn\s+trường|quỹ\s+lương\s+kỳ|hồ\s+sơ\s+đang\s+chờ\s+phê\s+duyệt)/i.test(clean)) {
+      return;
+    }
     const key = clean.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
@@ -119,34 +175,77 @@ export function buildSmartFollowUps(params: {
     if (suggestions.length >= 3) return suggestions;
   }
 
+  const calledTools = new Set(toolTraces.map((t) => t.tool));
   const hasLeaveDraft = actions.some((a) => a.type === "LEAVE_DRAFT");
-  if (hasLeaveDraft) {
-    pushUnique("Kiểm tra số dư ngày phép năm hiện tại của tôi");
+  const hasAttendanceDraft = actions.some((a) => a.type === "ATTENDANCE_ADJUSTMENT_DRAFT");
+  const qLower = (lastUserMessage || "").toLowerCase();
+
+  // Context-aware next steps based on what the agent just executed
+  if (hasLeaveDraft || calledTools.has("propose_leave_request")) {
+    pushUnique("Kiểm tra số dư phép năm hiện tại của tôi");
     pushUnique("Quy định nghỉ phép thường niên theo QĐ 45/QĐ-ĐHKT");
   }
+  if (hasAttendanceDraft || calledTools.has("propose_attendance_adjustment")) {
+    pushUnique("Xem tổng hợp chấm công tháng này của tôi");
+    pushUnique("Quy định giờ làm việc và đi muộn (CC-DAU-2026)");
+  }
+  if (calledTools.has("get_payroll_period_summary")) {
+    pushUnique("Mở trang Phê duyệt Lương & BHXH");
+    pushUnique("Kiểm tra danh sách hồ sơ đang chờ phê duyệt");
+    pushUnique("Xem cảnh báo hợp đồng & chứng chỉ sắp hết hạn");
+  }
+  if (calledTools.has("get_pending_approvals")) {
+    pushUnique("Mở Hộp thư Phê duyệt");
+    pushUnique("Kiểm tra tổng hợp quỹ lương kỳ hiện tại");
+    pushUnique("Xem cảnh báo hợp đồng & chứng chỉ sắp hết hạn");
+  }
+  if (calledTools.has("get_hr_overview_alerts")) {
+    pushUnique("Mở trang Quản lý Hợp đồng");
+    pushUnique("Kiểm tra danh sách hồ sơ đang chờ phê duyệt");
+    pushUnique("Quy định nâng bậc lương theo QyĐ 89/QyĐ-ĐHKT");
+  }
+  if (calledTools.has("search_employee_info")) {
+    pushUnique("Xem bảng công và phiếu lương của cán bộ này");
+    pushUnique("Mở Danh bạ Nhân sự");
+  }
+  if (calledTools.has("get_employee_payroll_attendance")) {
+    pushUnique("Kiểm tra tổng hợp quỹ lương kỳ hiện tại");
+    pushUnique("Mở trang Phê duyệt Lương & BHXH");
+  }
+  if (calledTools.has("get_my_leave_balance")) {
+    pushUnique("Soạn đơn xin nghỉ phép 1 ngày");
+    pushUnique("Quy định nghỉ phép thường niên theo QĐ 45/QĐ-ĐHKT");
+  }
+  if (calledTools.has("get_my_attendance_summary")) {
+    pushUnique("Soạn đơn giải trình quên quẹt thẻ");
+    pushUnique("Quy định chấm công và đi muộn (CC-DAU-2026)");
+  }
+  if (calledTools.has("get_my_payslip")) {
+    pushUnique("Mở trang Phiếu lương của tôi");
+    pushUnique("Quy định đóng BHXH và thuế TNCN hiện hành");
+  }
 
-  const qLower = (lastUserMessage || "").toLowerCase();
-  const isHrAdmin = isHrOrAdminUser(authUser);
-
+  // General role-scoped fallbacks (skipping topics just asked/queried)
   if (isHrAdmin) {
-    if (authUser.roles.includes("ROLE_SYSADMIN")) {
-      pushUnique("Tổng hợp cảnh báo hợp đồng & chứng chỉ sắp hết hạn");
-      pushUnique("Kiểm tra tổng hợp quỹ lương kỳ hiện tại");
-      pushUnique("Danh sách hồ sơ đang chờ phê duyệt");
-    } else {
-      pushUnique("Xem cảnh báo hợp đồng sắp hết hạn 30/60/90 ngày");
-      pushUnique("Tổng hợp quỹ lương tháng này");
-      pushUnique("Kiểm tra danh sách hồ sơ đang chờ phê duyệt");
+    if (!calledTools.has("get_hr_overview_alerts") && !qLower.includes("hợp đồng")) {
+      pushUnique("Xem cảnh báo hợp đồng & chứng chỉ sắp hết hạn");
     }
+    if (!calledTools.has("get_payroll_period_summary") && !qLower.includes("quỹ lương")) {
+      pushUnique("Kiểm tra tổng hợp quỹ lương kỳ hiện tại");
+    }
+    if (!calledTools.has("get_pending_approvals") && !qLower.includes("phê duyệt")) {
+      pushUnique("Danh sách hồ sơ đang chờ phê duyệt");
+    }
+    pushUnique("Tra cứu quy chế đánh giá KPI (QĐ 210/QĐ-ĐHKT)");
   } else {
-    if (!qLower.includes("phép")) {
+    if (!calledTools.has("get_my_leave_balance") && !qLower.includes("phép")) {
       pushUnique("Kiểm tra số dư phép năm hiện tại của tôi");
     }
-    if (!qLower.includes("lương") && !qLower.includes("thu nhập")) {
+    if (!calledTools.has("get_my_payslip") && !qLower.includes("lương") && !qLower.includes("thu nhập")) {
       pushUnique("Xem phiếu lương tháng hiện tại của tôi");
     }
-    if (!qLower.includes("công") && !qLower.includes("chấm công")) {
-      pushUnique("Xem tổng hợp chấm công tháng này");
+    if (!calledTools.has("get_my_attendance_summary") && !qLower.includes("công")) {
+      pushUnique("Xem tổng hợp chấm công tháng này của tôi");
     }
     pushUnique("Định mức giờ chuẩn giảng viên theo QĐ 128/QĐ-ĐHKT");
     pushUnique("Soạn đơn xin nghỉ phép 1 ngày");

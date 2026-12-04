@@ -199,12 +199,14 @@ const INITIAL_COUNCIL_APPLICATIONS: TenureApplicationDto[] = [
 
 export default function TenureCouncilPage() {
   const { user } = useAuth();
+  const canSign = user?.roles.includes("ROLE_RECTOR");
   const [applications, setApplications] = useState<TenureApplicationDto[]>([]);
   const [selectedApp, setSelectedApp] = useState<TenureApplicationDto | null>(null);
 
   // Voting Modal State
   const [showVoteModal, setShowVoteModal] = useState(false);
   const [totalVoters, setTotalVoters] = useState(15);
+  const [councilSize, setCouncilSize] = useState(15);
   const [votesYes, setVotesYes] = useState(14);
   const [foreignLangPass, setForeignLangPass] = useState(true);
   const [councilNotes, setCouncilNotes] = useState("");
@@ -264,6 +266,7 @@ export default function TenureCouncilPage() {
     setSelectedApp(app);
     setAlertMsg(null);
     setTotalVoters(15);
+    setCouncilSize(15);
     setVotesYes(14);
     setForeignLangPass(true);
     setCouncilNotes(`Hội đồng nhất trí đề nghị bổ nhiệm cho ứng viên ${app.employeeName}.`);
@@ -272,28 +275,29 @@ export default function TenureCouncilPage() {
 
   const handleExecuteVote = async () => {
     if (!selectedApp) return;
-    if (totalVoters < 5) {
+    if (!Number.isInteger(totalVoters) || !Number.isInteger(councilSize) ||
+      totalVoters < 5 || councilSize > 50 || totalVoters > councilSize || totalVoters * 3 < councilSize * 2) {
       setAlertMsg({
         type: "error",
-        text: "Tổng số thành viên hội đồng tham gia biểu quyết tối thiểu là 5 người.",
+        text: "Cần ít nhất 5 người có mặt và đủ hai phần ba hội đồng. Tổng quy mô hội đồng tối đa 50 người.",
       });
-      setShowVoteModal(false);
       return;
     }
-    if (votesYes < 0 || votesYes > totalVoters) {
+    if (!Number.isInteger(votesYes) || votesYes < 0 || votesYes > totalVoters) {
       setAlertMsg({
         type: "error",
         text: "Số phiếu tán thành không hợp lệ (phải từ 0 đến tổng số thành viên biểu quyết).",
       });
-      setShowVoteModal(false);
       return;
     }
 
+    setAlertMsg(null);
     setIsProcessing(true);
 
     const votePayload: TenureCouncilVoteInput = {
       votesYes,
       totalVoters,
+      councilSize,
       foreignLanguagePass: foreignLangPass,
       councilNotes,
     };
@@ -333,7 +337,7 @@ export default function TenureCouncilPage() {
         type: passed ? "success" : "error",
         text: passed
           ? `Biểu quyết thành công: Tán thành ${ratio}% (>= 66.7%). Đủ điều kiện đề nghị Hiệu trưởng ban hành quyết định!`
-          : `Kết quả: Tán thành ${ratio}% (< 66.7%). Không đạt ngưỡng quy định theo Điều 16 QĐ 37/2018/QĐ-TTg.`,
+          : `Kết quả không đạt. Tỷ lệ tán thành ${ratio}%. ${foreignLangPass ? "Chưa đủ hai phần ba phiếu tán thành." : "Ứng viên chưa đạt yêu cầu ngoại ngữ."}`,
       });
     } catch (err) {
       setAlertMsg({
@@ -414,7 +418,7 @@ export default function TenureCouncilPage() {
   };
 
   const calculatedRatio = Math.round((votesYes / (totalVoters || 1)) * 1000) / 10;
-  const isThresholdMet = calculatedRatio >= 66.67;
+  const isThresholdMet = votesYes * 3 >= totalVoters * 2 && totalVoters > 0;
 
   return (
     <AuthGuard
@@ -617,7 +621,7 @@ export default function TenureCouncilPage() {
                       </button>
                     )}
 
-                    {isVoted && isPassed && !isAppointed && (
+                    {canSign && isVoted && isPassed && !isAppointed && (
                       <button
                         onClick={() => openPkiSignModal(app)}
                         className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-emerald-700 text-white hover:bg-emerald-800 transition shadow-xs"
@@ -668,6 +672,25 @@ export default function TenureCouncilPage() {
               </div>
 
               <div className="space-y-3.5 text-xs">
+                {alertMsg?.type === "error" && (
+                  <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-rose-800">
+                    {alertMsg.text}
+                  </p>
+                )}
+                <div>
+                  <label htmlFor="tenure-council-size" className="block text-stone-700 font-semibold mb-1">
+                    Tổng số thành viên Hội đồng theo quyết định:
+                  </label>
+                  <input
+                    id="tenure-council-size"
+                    type="number"
+                    min={5}
+                    max={50}
+                    value={councilSize}
+                    onChange={(e) => setCouncilSize(Number(e.target.value))}
+                    className="w-full p-2 rounded-lg border border-stone-300"
+                  />
+                </div>
                 <div>
                   <label htmlFor="tenure-council-total-voters" className="block text-stone-700 font-semibold mb-1">
                     Tổng số thành viên Hội đồng có mặt:
@@ -675,7 +698,8 @@ export default function TenureCouncilPage() {
                   <input
                     id="tenure-council-total-voters"
                     type="number"
-                    min={1}
+                    min={5}
+                    max={councilSize}
                     value={totalVoters}
                     onChange={(e) => setTotalVoters(Number(e.target.value))}
                     className="w-full p-2 rounded-lg border border-stone-300"

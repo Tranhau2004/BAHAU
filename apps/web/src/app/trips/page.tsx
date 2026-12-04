@@ -4,27 +4,9 @@ import { getAuthHeaders } from "../../lib/security";
 import React, { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, AlertTriangle, X } from "lucide-react";
 import { AuthGuard } from "../../components/AuthGuard";
+import type { BusinessTripDto, BusinessTripDetailDto } from "@bahau/contracts";
 
-interface BusinessTripItem {
-  id: string;
-  purpose: string;
-  destination: string;
-  startDate: string;
-  endDate: string;
-  totalDays: number;
-  budgetEstimate?: number | null;
-  fundingSource?: string | null;
-  status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
-  createdAt: string;
-  steps?: {
-    stepName: string;
-    approverRoleCode?: string;
-    approverEmployeeName?: string;
-    status: string;
-    comment?: string;
-    actionAt?: string;
-  }[];
-}
+const STEP_LABELS = { APPROVED: "Đã duyệt", WAITING: "Đang chờ", REJECTED: "Đã trả lại / từ chối", SKIPPED: "Đã bỏ qua" };
 
 function diffVnCalendarDays(startYmd: string, endYmd: string): number {
   const [sy, sm, sd] = startYmd.split("-").map(Number);
@@ -35,13 +17,16 @@ function diffVnCalendarDays(startYmd: string, endYmd: string): number {
 }
 
 export default function BusinessTripsPage() {
-  const [trips, setTrips] = useState<BusinessTripItem[]>([]);
+  const [trips, setTrips] = useState<BusinessTripDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const [showModal, setShowModal] = useState(false);
-  const [selectedTrip, setSelectedTrip] = useState<BusinessTripItem | null>(null);
+  const [selectedTrip, setSelectedTrip] = useState<BusinessTripDetailDto | null>(null);
+  const [tripDetailsLoading, setTripDetailsLoading] = useState(false);
+  const [tripDetailsError, setTripDetailsError] = useState<string | null>(null);
+  const selectedTripId = selectedTrip?.id;
 
   // Form State
   const [formData, setFormData] = useState({
@@ -82,6 +67,36 @@ export default function BusinessTripsPage() {
   useEffect(() => {
     fetchTrips();
   }, [fetchTrips]);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("new") === "1") {
+      setShowModal(true);
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedTripId) return;
+    const controller = new AbortController();
+    setTripDetailsLoading(true);
+    setTripDetailsError(null);
+    const loadDetails = async () => {
+      try {
+        const res = await fetch(`/api/v1/trips/requests/${selectedTripId}`, {
+          credentials: "include", headers: getAuthHeaders(), signal: controller.signal,
+        });
+        const json = await res.json();
+        if (!res.ok || !json.success) throw new Error(json.error?.message || "Không thể tải tiến trình công tác.");
+        if (!controller.signal.aborted) setSelectedTrip(json.data);
+      } catch (err) {
+        if (!controller.signal.aborted) setTripDetailsError(err instanceof Error ? err.message : "Không thể tải tiến trình công tác.");
+      } finally {
+        if (!controller.signal.aborted) setTripDetailsLoading(false);
+      }
+    };
+    void loadDetails();
+    return () => controller.abort();
+  }, [selectedTripId]);
 
   useEffect(() => {
     if (formData.startDate && formData.endDate && formData.endDate >= formData.startDate) {
@@ -125,8 +140,8 @@ export default function BusinessTripsPage() {
           startDate: formData.startDate,
           endDate: formData.endDate,
           totalDays: days,
-          budgetEstimate: formData.budgetEstimate ? parseFloat(formData.budgetEstimate) : null,
-          fundingSource: formData.fundingSource.trim() || null,
+          budgetEstimate: formData.budgetEstimate ? Number(formData.budgetEstimate) : undefined,
+          fundingSource: formData.fundingSource.trim() || undefined,
         }),
       });
       const json = await res.json().catch(() => null);
@@ -240,7 +255,7 @@ export default function BusinessTripsPage() {
           </div>
           <div className="mt-2 flex items-baseline justify-between">
             <span className="text-3xl font-bold text-blue-900">
-              {trips.filter((t) => t.status !== "CANCELLED").reduce((acc, t) => acc + t.totalDays, 0)}
+              {trips.filter((t) => t.status === "APPROVED" || t.status === "PENDING").reduce((acc, t) => acc + t.totalDays, 0)}
             </span>
             <span className="text-xs font-medium text-slate-500">ngày</span>
           </div>
@@ -324,12 +339,17 @@ export default function BusinessTripsPage() {
                     )}
                     {t.status === "PENDING" && (
                       <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
-                        Chờ BGH duyệt
+                        Đang chờ duyệt
                       </span>
                     )}
                     {t.status === "REJECTED" && (
                       <span className="inline-flex items-center rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-medium text-rose-800">
                         Đã từ chối
+                      </span>
+                    )}
+                    {t.status === "RETURNED" && (
+                      <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+                        Yêu cầu bổ sung
                       </span>
                     )}
                     {t.status === "CANCELLED" && (
@@ -545,14 +565,19 @@ export default function BusinessTripsPage() {
             </div>
 
             <div className="mt-6 space-y-6">
-              {selectedTrip.steps?.map((step, idx) => (
-                <div key={idx} className="relative flex items-start space-x-4">
+              {tripDetailsLoading && <p role="status" className="text-sm text-slate-600">Đang tải tiến trình…</p>}
+              {tripDetailsError && <p role="alert" className="text-sm text-rose-700">{tripDetailsError}</p>}
+              {!tripDetailsLoading && !tripDetailsError && !selectedTrip.workflow?.steps.length && (
+                <p className="text-sm text-slate-600">Hồ sơ chưa có bước phê duyệt.</p>
+              )}
+              {selectedTrip.workflow?.steps.map((step, idx) => (
+                <div key={step.id} className="relative flex items-start space-x-4">
                   <div
                     className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white shadow ${
                       step.status === "APPROVED"
                         ? "bg-emerald-600"
                         : step.status === "WAITING"
-                        ? "bg-amber-500"
+                        ? "bg-amber-500" : step.status === "SKIPPED" ? "bg-slate-500"
                         : "bg-rose-600"
                     }`}
                   >
@@ -566,15 +591,11 @@ export default function BusinessTripsPage() {
                           step.status === "APPROVED"
                             ? "bg-emerald-100 text-emerald-800"
                             : step.status === "WAITING"
-                            ? "bg-amber-100 text-amber-800"
+                            ? "bg-amber-100 text-amber-800" : step.status === "SKIPPED" ? "bg-slate-100 text-slate-600"
                             : "bg-rose-100 text-rose-800"
                         }`}
                       >
-                        {step.status === "APPROVED"
-                          ? "Đã duyệt"
-                          : step.status === "WAITING"
-                          ? "Đang chờ"
-                          : "Từ chối"}
+                        {STEP_LABELS[step.status]}
                       </span>
                     </div>
 
@@ -601,6 +622,23 @@ export default function BusinessTripsPage() {
             </div>
 
             <div className="mt-6 flex justify-end border-t border-slate-200 pt-3">
+              {selectedTrip.status === "RETURNED" && (
+                <button type="button" className="mr-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white"
+                  onClick={() => {
+                    setFormData({
+                      purpose: selectedTrip.purpose, destination: selectedTrip.destination,
+                      startDate: selectedTrip.startDate, endDate: selectedTrip.endDate,
+                      totalDays: String(selectedTrip.totalDays), budgetEstimate: selectedTrip.budgetEstimate === null || selectedTrip.budgetEstimate === undefined ? "" : String(selectedTrip.budgetEstimate),
+                      fundingSource: selectedTrip.fundingSource ?? "",
+                    });
+                    setSelectedTrip(null);
+                    setFormError(null);
+                    setFormSuccess(null);
+                    setShowModal(true);
+                  }}>
+                  Dùng thông tin để tạo đơn mới
+                </button>
+              )}
               <button
                 onClick={() => setSelectedTrip(null)}
                 className="rounded-lg bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 transition"

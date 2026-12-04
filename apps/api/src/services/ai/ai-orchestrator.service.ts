@@ -49,7 +49,7 @@ export class AiOrchestratorService {
 
   constructor(
     private readonly loopService: Pick<AgentLoopService, "run"> = agentLoopService,
-    private readonly logService: Pick<AiLogService, "withChatSession" | "recordTurn" | "markEscalated"> = aiLogService,
+    private readonly logService: Pick<AiLogService, "withChatSession" | "recordTurn" | "markEscalated" | "submitDraft"> = aiLogService,
     private readonly quotaService: Pick<AiQuotaService, "reserve"> = aiQuotaService
   ) {}
 
@@ -121,9 +121,31 @@ export class AiOrchestratorService {
       return response;
     }
 
-    return this.logService.withChatSession(effectiveSessionId, authUser.id, () =>
-      this.runChat(authUser, input, effectiveSessionId, startedAt, emit)
-    );
+    return this.logService.withChatSession(effectiveSessionId, authUser.id, async () => {
+      const actionType = input.confirmDraft ? "LEAVE_DRAFT" : input.confirmAction?.type;
+      if (!input.draftTurnId || !actionType) {
+        return this.runChat(authUser, input, effectiveSessionId, startedAt, emit);
+      }
+
+      const response = await this.logService.submitDraft(
+        effectiveSessionId,
+        authUser.id,
+        input.draftTurnId,
+        actionType,
+        input.draftActionIndex,
+        (action) => this.runChat(
+          authUser,
+          action.type === "LEAVE_DRAFT"
+            ? { ...input, draftPayload: action.payload }
+            : { ...input, confirmAction: { type: action.type, payload: action.payload } },
+          effectiveSessionId,
+          startedAt,
+          (event) => { if (event.type !== "complete") emit(event); }
+        )
+      );
+      emit({ type: "complete", response });
+      return response;
+    });
   }
 
   private async runChat(
@@ -165,26 +187,7 @@ export class AiOrchestratorService {
         ...parsedDraft.data,
         reason: sanitizeLeaveDraftReason(parsedDraft.data.reason),
       };
-      let createdLeave;
-      try {
-        createdLeave = await this.submitLeaveDraft(authUser, draft);
-      } catch (err) {
-        if (err instanceof AppError && err.code === "INSUFFICIENT_LEAVE_BALANCE") {
-          const failResp: AiChatResponse = {
-            reply: `⚠️ Không thể khởi tạo đơn: ${err.message}`,
-            meta: {
-              modelUsed: "bahau-workflow",
-              fallbackTier: 0,
-              latencyMs: Math.max(1, Date.now() - startedAt),
-              provider: "LOCAL_ONLY",
-            },
-          };
-          emitDeltaChunks(failResp.reply, emit);
-          emit({ type: "complete", response: failResp });
-          return failResp;
-        }
-        throw err;
-      }
+      const createdLeave = await this.submitLeaveDraft(authUser, draft);
 
       const summary = `Đơn nghỉ phép (${createdLeave.leaveType}): ${createdLeave.totalDays} ngày từ ${createdLeave.startDate} đến ${createdLeave.endDate}`;
       const response: AiChatResponse = {
@@ -218,14 +221,15 @@ export class AiOrchestratorService {
       this.logService.recordTurn(
         effectiveSessionId,
         {
-          userMessage: input.message,
+          userMessage: input.draftTurnId ? "" : input.message,
           modelUsed: "bahau-workflow",
           fallbackTier: 0,
           latencyMs: response.meta!.latencyMs,
           assistantReply: response.reply,
-          proposedActions: response.proposedActions,
+          proposedActions: input.draftTurnId ? undefined : response.proposedActions,
         },
-        userMeta
+        userMeta,
+        input.clientTurnId
       );
 
       emitDeltaChunks(response.reply, emit);
@@ -333,14 +337,15 @@ export class AiOrchestratorService {
       this.logService.recordTurn(
         effectiveSessionId,
         {
-          userMessage: input.message,
+          userMessage: input.draftTurnId ? "" : input.message,
           modelUsed: "bahau-workflow",
           fallbackTier: 0,
           latencyMs: response.meta!.latencyMs,
           assistantReply: response.reply,
-          proposedActions: response.proposedActions,
+          proposedActions: input.draftTurnId ? undefined : response.proposedActions,
         },
-        userMeta
+        userMeta,
+        input.clientTurnId
       );
 
       emitDeltaChunks(response.reply, emit);
@@ -382,8 +387,11 @@ export class AiOrchestratorService {
           fallbackTier: 0,
           latencyMs: response.meta!.latencyMs,
           assistantReply: reply,
+          quickFollowUps: response.quickFollowUps,
+          meta: response.meta,
         },
-        userMeta
+        userMeta,
+        input.clientTurnId
       );
 
       emitDeltaChunks(reply, emit);
@@ -408,8 +416,11 @@ export class AiOrchestratorService {
         toolTraces: response.toolTraces,
         proposedActions: response.proposedActions,
         sources: response.sources,
+        quickFollowUps: response.quickFollowUps,
+        meta: response.meta,
       },
-      userMeta
+      userMeta,
+      input.clientTurnId
     );
 
     emit({ type: "complete", response });

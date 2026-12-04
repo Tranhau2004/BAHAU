@@ -21,29 +21,19 @@ import { AiMarkdown } from "./AiMarkdown";
 import { AiToolTrace } from "./AiToolTrace";
 import { AiActionCard } from "./AiActionCard";
 import {
-  getAiAuthHeaders,
   streamAiChat,
-  type AgentProposedAction,
   type AgentToolTraceItem,
 } from "./ai-stream-client";
 
-interface WidgetMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  timestamp: string;
-  toolTraces?: AgentToolTraceItem[];
-  proposedActions?: AgentProposedAction[];
-  excludeFromHistory?: boolean;
-}
-
-function getVnTime(): string {
-  return new Date().toLocaleTimeString("vi-VN", {
-    timeZone: "Asia/Ho_Chi_Minh",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+import {
+  createAiTurnId,
+  formatAiTime,
+  getAiSessionId,
+  notifyAiSessionUpdated,
+  useAiDraftActions,
+  useAiSessionHistory,
+  type AiSessionMessage,
+} from "./ai-session-history";
 
 function getPathSuggestions(pathname: string): { title: string; prompts: string[] } {
   if (pathname.startsWith("/payroll")) {
@@ -117,14 +107,15 @@ function FloatingAiConversation({ userId }: { userId: string }) {
   const pathname = usePathname();
 
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState<WidgetMessage[]>([]);
+  const [messages, setMessages] = useState<AiSessionMessage[]>([]);
   const [inputQuery, setInputQuery] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [agentStatus, setAgentStatus] = useState("");
   const [liveTraces, setLiveTraces] = useState<AgentToolTraceItem[]>([]);
   const [streamingContent, setStreamingContent] = useState("");
   const [chatError, setChatError] = useState<string | null>(null);
-  const [confirmingMsgId, setConfirmingMsgId] = useState<string | null>(null);
+  const { setIsEscalated, syncSession } = useAiSessionHistory(userId, setMessages, isOpen && pathname !== "/ai-assistant");
+  const { confirmingMsgId, submitDraft, discardDraft } = useAiDraftActions(userId, setMessages, setChatError, syncSession);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -137,7 +128,7 @@ function FloatingAiConversation({ userId }: { userId: string }) {
           role: "assistant",
           content:
             "Xin chào! Tôi là **Trợ lý AI DAU**. Tôi có thể tra cứu nhanh quy chế DAU, số dư phép, bảng công, phiếu lương hoặc soạn thảo đơn từ trực tiếp cho Thầy/Cô.",
-          timestamp: getVnTime(),
+          timestamp: formatAiTime(),
         },
       ]);
     }
@@ -163,18 +154,19 @@ function FloatingAiConversation({ userId }: { userId: string }) {
     if (isStreaming) return;
 
     setChatError(null);
-    const userMsg: WidgetMessage = {
-      id: `u-${Date.now()}`,
+    const clientTurnId = createAiTurnId();
+    const userMsg: AiSessionMessage = {
+      id: `${clientTurnId}-user`,
       role: "user",
       content: q,
-      timestamp: getVnTime(),
+      timestamp: formatAiTime(),
     };
 
     const historyPayload = messages
-      .filter((m) => !m.excludeFromHistory && m.id !== "welcome-widget")
+      .filter((m) => !m.excludeFromHistory && m.id !== "welcome-widget" && m.role !== "admin")
       .slice(-10)
       .map((m) => ({
-        role: m.role,
+        role: m.role as "user" | "assistant",
         content: m.content.slice(0, 2000),
       }));
 
@@ -190,7 +182,8 @@ function FloatingAiConversation({ userId }: { userId: string }) {
         {
           message: q.slice(0, 2000),
           history: historyPayload,
-          sessionId: `drawer-${userId}`,
+          sessionId: getAiSessionId(userId),
+          clientTurnId,
           currentPath: pathname || "/",
         },
         {
@@ -222,23 +215,28 @@ function FloatingAiConversation({ userId }: { userId: string }) {
         return;
       }
 
+      if (result.data.meta?.modelUsed === "human-handoff") {
+        setIsEscalated(true);
+      }
       const refused = result.data.meta?.modelUsed === "bahau-guardrail";
-      const botMsg: WidgetMessage = {
-        id: `b-${Date.now()}`,
+      const botMsg: AiSessionMessage = {
+        id: `${clientTurnId}-assistant`,
+        draftTurnId: clientTurnId,
         role: "assistant",
         content: result.data.reply,
-        timestamp: getVnTime(),
+        timestamp: formatAiTime(),
         toolTraces: result.data.toolTraces,
         proposedActions: result.data.proposedActions,
         excludeFromHistory: refused,
       };
 
       setMessages((prev) => [
-        ...prev.map((message) =>
+        ...prev.filter((message) => message.id !== botMsg.id).map((message) =>
           refused && message.id === userMsg.id ? { ...message, excludeFromHistory: true } : message
         ),
         botMsg,
       ]);
+      notifyAiSessionUpdated();
     } catch (err) {
       setChatError(err instanceof Error ? err.message : "Lỗi kết nối Trợ lý AI.");
     } finally {
@@ -247,157 +245,6 @@ function FloatingAiConversation({ userId }: { userId: string }) {
       setLiveTraces([]);
       setStreamingContent("");
     }
-  };
-
-  const handleConfirmLeaveDraft = async (
-    msgId: string,
-    payload: Record<string, unknown>
-  ) => {
-    setConfirmingMsgId(msgId);
-    setChatError(null);
-
-    try {
-      const res = await fetch("/api/v1/ai/chat", {
-        method: "POST",
-        credentials: "include",
-        headers: getAiAuthHeaders(true),
-        body: JSON.stringify({
-          message: "Xác nhận gửi đơn nghỉ phép",
-          history: [],
-          sessionId: `drawer-${userId}`,
-          confirmDraft: true,
-          draftPayload: payload,
-        }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || json?.success === false || !json?.data) {
-        setChatError(json?.error?.message || "Không thể gửi đơn nháp.");
-        return;
-      }
-
-      const createdId = json.data.draftProposal?.createdRecordId;
-      setMessages((prev) => [
-        ...prev.map((m) => {
-          if (m.id !== msgId) return m;
-          return {
-            ...m,
-            proposedActions: m.proposedActions?.map((act) =>
-              act.type === "LEAVE_DRAFT"
-                ? { ...act, status: "SUBMITTED" as const, createdRecordId: createdId }
-                : act
-            ),
-          };
-        }),
-        {
-          id: `bot-conf-${Date.now()}`,
-          role: "assistant",
-          content: json.data.reply || "Đã gửi đơn nghỉ phép vào hàng đợi phê duyệt.",
-          timestamp: getVnTime(),
-        },
-      ]);
-    } catch {
-      setChatError("Lỗi kết nối khi gửi đơn nghỉ phép.");
-    } finally {
-      setConfirmingMsgId(null);
-    }
-  };
-
-  const handleCancelLeaveDraft = (msgId: string) => {
-    setMessages((prev) =>
-      prev.map((m) => {
-        if (m.id !== msgId) return m;
-        return {
-          ...m,
-          proposedActions: m.proposedActions?.map((act) =>
-            act.type === "LEAVE_DRAFT"
-              ? { ...act, status: "CANCELLED" as const }
-              : act
-          ),
-        };
-      })
-    );
-  };
-
-  const handleConfirmAttendanceAdjustment = async (
-    msgId: string,
-    payload: {
-      workDate: string;
-      requestedCheckIn?: string;
-      requestedCheckOut?: string;
-      reason: string;
-    }
-  ) => {
-    setConfirmingMsgId(msgId);
-    setChatError(null);
-
-    try {
-      const res = await fetch("/api/v1/ai/chat", {
-        method: "POST",
-        credentials: "include",
-        headers: getAiAuthHeaders(true),
-        body: JSON.stringify({
-          message: "Xác nhận gửi đơn giải trình công",
-          history: [],
-          sessionId: `drawer-${userId}`,
-          confirmAction: {
-            type: "ATTENDANCE_ADJUSTMENT_DRAFT",
-            payload,
-          },
-        }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || json?.success === false || !json?.data) {
-        setChatError(json?.error?.message || "Không thể gửi giải trình công.");
-        return;
-      }
-
-      const createdId =
-        json.data.proposedActions?.find(
-          (a: any) => a.type === "ATTENDANCE_ADJUSTMENT_DRAFT"
-        )?.createdRecordId || json.data.draftProposal?.createdRecordId;
-
-      setMessages((prev) => [
-        ...prev.map((m) => {
-          if (m.id !== msgId) return m;
-          return {
-            ...m,
-            proposedActions: m.proposedActions?.map((act) =>
-              act.type === "ATTENDANCE_ADJUSTMENT_DRAFT"
-                ? { ...act, status: "SUBMITTED" as const, createdRecordId: createdId }
-                : act
-            ),
-          };
-        }),
-        {
-          id: `bot-conf-${Date.now()}`,
-          role: "assistant",
-          content:
-            json.data.reply ||
-            "Đã gửi giải trình chấm công thành công vào hệ thống phê duyệt.",
-          timestamp: getVnTime(),
-        },
-      ]);
-    } catch {
-      setChatError("Lỗi kết nối khi gửi giải trình công.");
-    } finally {
-      setConfirmingMsgId(null);
-    }
-  };
-
-  const handleCancelAttendanceAdjustment = (msgId: string) => {
-    setMessages((prev) =>
-      prev.map((m) => {
-        if (m.id !== msgId) return m;
-        return {
-          ...m,
-          proposedActions: m.proposedActions?.map((act) =>
-            act.type === "ATTENDANCE_ADJUSTMENT_DRAFT"
-              ? { ...act, status: "CANCELLED" as const }
-              : act
-          ),
-        };
-      })
-    );
   };
 
   return (
@@ -469,13 +316,14 @@ function FloatingAiConversation({ userId }: { userId: string }) {
           <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-3.5 bg-slate-50/50">
             {messages.map((m) => {
               const isUser = m.role === "user";
+              const isAdmin = m.role === "admin";
               return (
                 <div
                   key={m.id}
                   className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}
                 >
                   <div className="mb-0.5 px-1 text-[10px] text-slate-400">
-                    {isUser ? user?.fullName || "Bạn" : "Trợ lý AI DAU"} • {m.timestamp}
+                    {isUser ? user?.fullName || "Bạn" : isAdmin ? m.authorName || "Phòng Tổ chức - Hành chính" : "Trợ lý AI DAU"} • {m.timestamp}
                   </div>
 
                   <div
@@ -503,14 +351,14 @@ function FloatingAiConversation({ userId }: { userId: string }) {
                           action={action}
                           isConfirming={confirmingMsgId === m.id}
                           onConfirmLeaveDraft={(payload) =>
-                            handleConfirmLeaveDraft(m.id, payload)
+                            submitDraft(m, "LEAVE_DRAFT", payload, aIdx)
                           }
-                          onCancelLeaveDraft={() => handleCancelLeaveDraft(m.id)}
+                          onCancelLeaveDraft={() => discardDraft(m, "LEAVE_DRAFT", aIdx)}
                           onConfirmAttendanceAdjustment={(payload) =>
-                            handleConfirmAttendanceAdjustment(m.id, payload)
+                            submitDraft(m, "ATTENDANCE_ADJUSTMENT_DRAFT", payload, aIdx)
                           }
                           onCancelAttendanceAdjustment={() =>
-                            handleCancelAttendanceAdjustment(m.id)
+                            discardDraft(m, "ATTENDANCE_ADJUSTMENT_DRAFT", aIdx)
                           }
                         />
                       ))}
@@ -592,6 +440,7 @@ function FloatingAiConversation({ userId }: { userId: string }) {
               />
               <button
                 type="submit"
+                aria-label="Gửi tin nhắn"
                 disabled={!inputQuery.trim() || isStreaming}
                 className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-900 text-white shadow hover:bg-blue-800 disabled:opacity-50 transition cursor-pointer shrink-0"
               >

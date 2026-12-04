@@ -773,6 +773,7 @@ model LeaveRequest {
   employee           Employee      @relation("EmployeeLeaveRequests", fields: [employeeId], references: [id], onDelete: Restrict)
   substituteEmployee Employee?     @relation("SubstituteEmployeeLeaveRequests", fields: [substituteEmployeeId], references: [id], onDelete: SetNull)
   ledgerEntries      LeaveLedger[]
+  evidence           LeaveRequestEvidence?
 
   @@index([employeeId])
   @@index([employeeId, status])
@@ -781,6 +782,16 @@ model LeaveRequest {
   @@index([status])
   @@index([createdAt])
   @@map("leave_requests")
+}
+
+model LeaveRequestEvidence {
+  leaveRequestId String @id @db.Uuid
+  filename       String @db.VarChar(255)
+  mediaType      String @db.VarChar(32)
+  bytes          Bytes
+  leaveRequest   LeaveRequest @relation(fields: [leaveRequestId], references: [id], onDelete: Cascade)
+
+  @@map("leave_request_evidence")
 }
 
 // -----------------------------------------------------------------------------
@@ -1299,6 +1310,18 @@ model OvertimeRequest {
 // -----------------------------------------------------------------------------
 // 37. Model AttendanceSite: Danh mục cơ sở trường áp dụng chấm công IP + vị trí
 // -----------------------------------------------------------------------------
+model PayrollPeriod {
+  month       Int
+  year        Int
+  status      String   @default("DRAFT") @db.VarChar(16)
+  revision    Int      @default(0)
+  snapshot    Json?
+  updatedAt   DateTime @updatedAt @db.Timestamptz
+
+  @@id([month, year])
+  @@map("payroll_periods")
+}
+
 model AttendanceSite {
   id                    String   @id @default(uuid()) @db.Uuid
   code                  String   @unique @db.VarChar(50)

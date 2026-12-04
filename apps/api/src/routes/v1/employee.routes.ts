@@ -5,6 +5,7 @@ import {
   getMyProfile,
   updateMyContact,
   createEmployee,
+  getActivePositions,
 } from "../../controllers/employee.controller.js";
 import { validateBody, validateQuery } from "../../middlewares/validate.middleware.js";
 import { requireAuth, requirePermission, requireRole } from "../../middlewares/auth.middleware.js";
@@ -42,6 +43,13 @@ router.put(
   requireAuth,
   validateBody(UpdateMyContactSchema),
   asyncHandler(updateMyContact)
+);
+router.get(
+  "/employees/positions",
+  requireAuth,
+  requireRole("ROLE_HR_OFFICER", "ROLE_RECTOR"),
+  requirePermission("employee:update_official"),
+  asyncHandler(getActivePositions)
 );
 router.get(
   "/employees/:id",

@@ -1,4 +1,4 @@
-import { prisma } from "@bahau/database";
+import { Prisma, prisma } from "@bahau/database";
 import { AppError } from "../middlewares/error.middleware.js";
 import { WorkloadService } from "./workload.service.js";
 import { PkiService } from "./pki.service.js";
@@ -14,6 +14,14 @@ const BASE_SALARY_RATE = 2340000; // Mức lương cơ sở hiện hành 2.340.0
 const BASE_KPI_FUND_PER_CAPITA = 4000000; // Định mức quỹ thu nhập tăng thêm theo KPI / người / tháng
 const BHXH_BHYT_INSURANCE_CAP = 20 * BASE_SALARY_RATE; // Trần đóng BHXH/BHYT = 20 lần lương cơ sở (46.800.000 VNĐ)
 const BHTN_INSURANCE_CAP = 88200000; // Trần đóng BHTN = 20 lần lương tối thiểu vùng (88.200.000 VNĐ)
+
+function isPayrollDatabaseOffline(error: unknown): boolean {
+  if (error instanceof AppError && error.code === "DATABASE_UNAVAILABLE") return true;
+  if (typeof error !== "object" || error === null) return false;
+  const { code, errorCode } = error as { code?: string; errorCode?: string };
+  if (["P1001", "P1002", "P1008", "P1017", "P2024"].includes(code ?? errorCode ?? "")) return true;
+  return error instanceof Prisma.PrismaClientInitializationError && /can't reach database server|connection timed out|server has closed the connection/i.test(error.message);
+}
 
 const NON_TEACHING_POSITION_CODES = new Set([
   "CHUYEN_VIEN",
@@ -190,18 +198,41 @@ export const DEFAULT_FACULTY_MEMBERS: FacultyMemberRecord[] = [
 ];
 
 export class PayrollService {
-  // Kho lưu trữ các kỳ lương đã tính toán trong bộ nhớ
-  private static periodsStore = new Map<string, PayrollPeriodDetailDto>();
+  private static async getPeriodRow(month: number, year: number) {
+    try {
+      return await prisma.payrollPeriod.findUnique({ where: { month_year: { month, year } } });
+    } catch (err) {
+      if (!isPayrollDatabaseOffline(err)) throw err;
+      console.error("[Payroll] Could not load payroll period", err);
+      throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể tải kỳ lương từ cơ sở dữ liệu.");
+    }
+  }
+
+  private static snapshotJson(detail: PayrollPeriodDetailDto): Prisma.InputJsonValue {
+    return JSON.parse(JSON.stringify(detail)) as Prisma.InputJsonValue;
+  }
+
+  private static readSnapshot(snapshot: Prisma.JsonValue): PayrollPeriodDetailDto {
+    return snapshot as unknown as PayrollPeriodDetailDto;
+  }
+
+  private static async saveSnapshot(detail: PayrollPeriodDetailDto, revision: number): Promise<boolean> {
+    const { month, year, status } = detail;
+    const result = await prisma.payrollPeriod.updateMany({
+      where: { month, year, revision },
+      data: { status, snapshot: this.snapshotJson(detail), revision: { increment: 1 } },
+    });
+    return result.count === 1;
+  }
 
   /**
    * Làm mới cache kỳ lương khi phát sinh thưởng thành tích hoặc tiền công tăng ca mới (chỉ xóa khi còn DRAFT)
    */
-  public static invalidateDraftPeriod(month: number, year: number): void {
-    const key = `${month}-${year}`;
-    const existing = this.periodsStore.get(key);
-    if (existing && existing.status === "DRAFT") {
-      this.periodsStore.delete(key);
-    }
+  public static async invalidateDraftPeriod(month: number, year: number): Promise<void> {
+    await prisma.payrollPeriod.updateMany({
+      where: { month, year, status: { in: ["DRAFT", "CALCULATED"] } },
+      data: { snapshot: Prisma.DbNull, revision: { increment: 1 } },
+    });
   }
 
   /**
@@ -589,6 +620,15 @@ export class PayrollService {
     };
   }
 
+  private static async getTeachingOvertimeHours(employeeId: string, year: number): Promise<number> {
+    // Payroll supports 2000, before the earliest academic year covered by workload (2000–2001).
+    if (year === 2000) return 0;
+    const quota = await WorkloadService.getEmployeeQuota(employeeId, `${year - 1}-${year}`, {
+      allowOfflineFallback: false,
+    });
+    return Math.round((quota.overtimeHours / 12) * 10) / 10;
+  }
+
   /**
    * Tính toán phiếu lương cho 1 cán bộ (tự động truy vấn DB hoặc dùng danh bạ cơ hữu)
    */
@@ -597,13 +637,14 @@ export class PayrollService {
     month = 9,
     year = 2026
   ): Promise<PayslipDto> {
-    const period = this.periodsStore.get(`${month}-${year}`);
-    if (period?.status === "PAID") {
-      const paidPayslip = period.items.find((item) => item.employeeId === employeeId);
-      if (paidPayslip) return paidPayslip;
-    }
-
     try {
+      const stored = await this.getPeriodRow(month, year);
+      if (stored?.snapshot && ["SUBMITTED", "APPROVED", "LOCKED", "PAID"].includes(stored.status)) {
+        const payslip = this.readSnapshot(stored.snapshot).items.find((item) => item.employeeId === employeeId);
+        if (payslip) return payslip;
+        throw new AppError(404, "RESOURCE_NOT_FOUND", "Không có phiếu lương của nhân sự này trong kỳ lương đã chốt.");
+      }
+
       const employee = await prisma.employee.findUnique({
         where: { id: employeeId },
         include: {
@@ -659,22 +700,14 @@ export class PayrollService {
         const kpiEval = employee.kpiEvaluations?.[0];
         const kpiRanking = mapKpiRankingToLetter(kpiEval?.ranking);
 
-        let overtimeHours = 0;
-        try {
-          const quota = await WorkloadService.getEmployeeQuota(employee.id, `${year - 1}-${year}`);
-          if (quota && quota.overtimeHours > 0) {
-            // Định mức vượt giờ tính theo năm học -> chia đều 12 tháng, không nhân 12 lần
-            overtimeHours = Math.round((quota.overtimeHours / 12) * 10) / 10;
-          }
-        } catch {
-          overtimeHours = 0;
-        }
+        const overtimeHours = await this.getTeachingOvertimeHours(employee.id, year);
 
         const rewardsOt = await RewardsOvertimeService.getApprovedTotalsForEmployee(
           employee.id,
           employee.employeeCode,
           month,
-          year
+          year,
+          { allowOfflineFallback: false },
         );
 
         return this.computeSinglePayslip({
@@ -710,11 +743,8 @@ export class PayrollService {
         `Không tìm thấy hồ sơ cán bộ (${employeeId}) để tính phiếu lương.`
       );
     } catch (error) {
-      if (error instanceof AppError) {
-        throw error;
-      }
-
-      // Chỉ cho phép fallback danh sách mẫu khớp chính xác employeeId khi DB lỗi ở môi trường không phải production
+      if (!isPayrollDatabaseOffline(error)) throw error;
+      // Giữ phiếu ước tính của hồ sơ mẫu trong môi trường phát triển khi CSDL ngoại tuyến.
       if (process.env["NODE_ENV"] !== "production") {
         const found = DEFAULT_FACULTY_MEMBERS.find(
           (m) =>
@@ -757,30 +787,26 @@ export class PayrollService {
     year = 2026,
     recalculate = false
   ): Promise<PayrollPeriodDetailDto> {
-    const periodKey = `${month}-${year}`;
-    const existing = this.periodsStore.get(periodKey);
-    const existingStatus = existing?.status;
-
-    if (!recalculate && existing) {
-      return existing;
+    let row = await this.getPeriodRow(month, year);
+    if (!row) {
+      await prisma.payrollPeriod.createMany({ data: { month, year }, skipDuplicates: true });
+      row = await this.getPeriodRow(month, year);
     }
 
-    if (
-      recalculate &&
-      existing &&
-      (existing.status === "APPROVED" ||
-        existing.status === "LOCKED" ||
-        existing.status === "PAID")
-    ) {
-      throw new AppError(
-        409,
-        "PERIOD_LOCKED",
-        "Kỳ lương đã được phê duyệt, khóa hoặc chi trả, không thể tính lại."
-      );
+    for (let attempt = 0; row && attempt < 3; attempt++) {
+      if (row.snapshot && !recalculate) return this.readSnapshot(row.snapshot);
+      if (row.status !== "DRAFT" && row.status !== "CALCULATED") {
+        throw new AppError(409, "PERIOD_LOCKED", "Kỳ lương đã trình duyệt, không thể tính lại.");
+      }
+      const detail = await this.computePayrollSnapshot(month, year);
+      if (await this.saveSnapshot(detail, row.revision)) return detail;
+      row = await this.getPeriodRow(month, year);
     }
+    throw new AppError(409, "CONFLICT_STATE", "Kỳ lương vừa thay đổi. Vui lòng tải lại và thử lại.");
+  }
 
+  private static async computePayrollSnapshot(month: number, year: number): Promise<PayrollPeriodDetailDto> {
     let items: PayslipDto[] = [];
-    let dbQueried = false;
 
     const monthStart = new Date(Date.UTC(year, month - 1, 1));
     const monthEnd = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
@@ -835,8 +861,6 @@ export class PayrollService {
         },
       }) as any[];
 
-      dbQueried = true;
-
       if (eligibleEmployees && eligibleEmployees.length > 0) {
         items = await Promise.all(
           eligibleEmployees.map(async (emp) => {
@@ -863,21 +887,14 @@ export class PayrollService {
             const kpiEval = emp.kpiEvaluations?.[0];
             const kpiRanking = mapKpiRankingToLetter(kpiEval?.ranking);
 
-            let overtimeTeachingHours = 0;
-            try {
-              const quota = await WorkloadService.getEmployeeQuota(emp.id, `${year - 1}-${year}`);
-              if (quota && quota.overtimeHours > 0) {
-                overtimeTeachingHours = Math.round((quota.overtimeHours / 12) * 10) / 10;
-              }
-            } catch {
-              overtimeTeachingHours = 0;
-            }
+            const overtimeTeachingHours = await this.getTeachingOvertimeHours(emp.id, year);
 
             const rewardsOt = await RewardsOvertimeService.getApprovedTotalsForEmployee(
               emp.id,
               emp.employeeCode,
               month,
-              year
+              year,
+              { allowOfflineFallback: false },
             );
 
             return this.computeSinglePayslip({
@@ -908,30 +925,9 @@ export class PayrollService {
           })
         );
       }
-    } catch {
-      // Fallback to standard faculty only when DB is offline
-    }
-
-    if (!dbQueried && items.length === 0 && process.env["NODE_ENV"] !== "production") {
-      items = await Promise.all(
-        DEFAULT_FACULTY_MEMBERS.map(async (member) => {
-          const rewardsOt = await RewardsOvertimeService.getApprovedTotalsForEmployee(
-            member.employeeId,
-            member.employeeCode,
-            month,
-            year
-          );
-          return this.computeSinglePayslip({
-            ...member,
-            month,
-            year,
-            achievementBonus: rewardsOt.achievementBonus,
-            overtimeWorkHours: rewardsOt.overtimeWorkHours,
-            overtimeWorkPay: rewardsOt.overtimeWorkPay,
-            overtimeTaxExemptAmount: rewardsOt.overtimeTaxExemptAmount,
-          });
-        })
-      );
+    } catch (err) {
+      console.error("[Payroll] Could not calculate payroll snapshot", err);
+      throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể truy xuất đủ dữ liệu để tính kỳ lương.");
     }
 
     const totalGrossPayout = items.reduce((sum, item) => sum + item.grossIncome, 0);
@@ -941,7 +937,7 @@ export class PayrollService {
     const totalRewardsPayout = items.reduce((sum, item) => sum + (item.achievementBonus || 0), 0);
     const totalOvertimeWorkPayout = items.reduce((sum, item) => sum + (item.overtimeWorkPay || 0), 0);
 
-    const periodDetail: PayrollPeriodDetailDto = {
+    return {
       id: `PAYROLL-${year}-${month.toString().padStart(2, "0")}`,
       month,
       year,
@@ -956,12 +952,6 @@ export class PayrollService {
       items,
     };
 
-    const latest = this.periodsStore.get(periodKey);
-    if (latest && (latest !== existing || latest.status !== existingStatus)) {
-      return latest;
-    }
-    this.periodsStore.set(periodKey, periodDetail);
-    return periodDetail;
   }
 
   /**
@@ -971,11 +961,23 @@ export class PayrollService {
     month = 9,
     year = 2026
   ): Promise<PayrollPeriodDetailDto> {
-    const periodKey = `${month}-${year}`;
-    if (!this.periodsStore.has(periodKey)) {
-      return await this.calculateFullPeriod(month, year, false);
+    return this.calculateFullPeriod(month, year);
+  }
+
+  private static async transitionPeriod(
+    month: number,
+    year: number,
+    mutate: (detail: PayrollPeriodDetailDto) => void,
+  ): Promise<PayrollPeriodDetailDto> {
+    const row = await this.getPeriodRow(month, year);
+    if (!row?.snapshot) {
+      throw new AppError(409, "INVALID_STATE_TRANSITION", "Cần tính bảng lương trước khi xử lý kỳ lương.");
     }
-    return this.periodsStore.get(periodKey)!;
+    const detail = this.readSnapshot(row.snapshot);
+    const previousStatus = detail.status;
+    mutate(detail);
+    if (detail.status === previousStatus || await this.saveSnapshot(detail, row.revision)) return detail;
+    throw new AppError(409, "CONFLICT_STATE", "Kỳ lương vừa thay đổi. Vui lòng tải lại và thử lại.");
   }
 
   /**
@@ -1032,20 +1034,19 @@ export class PayrollService {
     submitterName = "Kế toán viên KHTC",
     submitterId?: string
   ): Promise<PayrollPeriodDetailDto> {
-    const detail = await this.getPeriodDetail(month, year);
-    if (detail.status !== "DRAFT" && detail.status !== "CALCULATED") {
-      throw new AppError(
-        409,
-        "INVALID_STATE_TRANSITION",
-        `Chỉ có thể trình duyệt kỳ lương ở trạng thái DRAFT hoặc CALCULATED (trạng thái hiện tại: ${detail.status}).`
-      );
-    }
-    detail.status = "SUBMITTED";
-    detail.submittedBy = submitterName;
-    detail.submittedById = submitterId;
-    detail.submittedAt = new Date().toISOString();
-    this.periodsStore.set(`${month}-${year}`, detail);
-    return detail;
+    await this.getPeriodDetail(month, year);
+    return this.transitionPeriod(month, year, (detail) => {
+      if (detail.status !== "DRAFT" && detail.status !== "CALCULATED") {
+        throw new AppError(409, "INVALID_STATE_TRANSITION", "Chỉ có thể trình duyệt kỳ lương nháp.");
+      }
+      if (detail.items.length === 0) {
+        throw new AppError(422, "EMPTY_PAYROLL_PERIOD", "Không thể trình duyệt kỳ lương chưa có phiếu lương.");
+      }
+      detail.status = "SUBMITTED";
+      detail.submittedBy = submitterName;
+      detail.submittedById = submitterId;
+      detail.submittedAt = new Date().toISOString();
+    });
   }
 
   /**
@@ -1058,29 +1059,21 @@ export class PayrollService {
     customSignature?: string,
     approverId?: string
   ): Promise<PayrollPeriodDetailDto> {
-    const detail = await this.getPeriodDetail(month, year);
-    if (detail.status !== "SUBMITTED") {
-      throw new AppError(
-        409,
-        "INVALID_STATE_TRANSITION",
-        `Kỳ lương phải ở trạng thái SUBMITTED trước khi phê duyệt (trạng thái hiện tại: ${detail.status}).`
-      );
-    }
+    return this.transitionPeriod(month, year, (detail) => {
+      if (detail.status !== "SUBMITTED") {
+        throw new AppError(409, "INVALID_STATE_TRANSITION", "Kỳ lương phải được trình duyệt trước khi phê duyệt.");
+      }
+      if (approverId && detail.submittedById === approverId) {
+        throw new AppError(403, "FORBIDDEN", "Người trình duyệt không thể tự phê duyệt kỳ lương.");
+      }
 
-    if (approverId && detail.submittedById === approverId) {
-      throw new AppError(403, "FORBIDDEN", "Người trình duyệt không thể tự phê duyệt kỳ lương.");
-    }
-
-    const summaryPayload = `DAU-PAYROLL##${year}##${month}##GROSS:${detail.totalGrossPayout}##NET:${detail.totalNetPayout}##EMP:${detail.totalEmployees}`;
-    const signature = customSignature ?? PkiService.signData(summaryPayload).signatureValue;
-    detail.status = "APPROVED";
-    detail.approvedBy = approverName;
-    detail.approvedById = approverId;
-    detail.approvedAt = new Date().toISOString();
-    detail.pkiSignature = signature;
-
-    this.periodsStore.set(`${month}-${year}`, detail);
-    return detail;
+      const summaryPayload = `DAU-PAYROLL##${year}##${month}##GROSS:${detail.totalGrossPayout}##NET:${detail.totalNetPayout}##EMP:${detail.totalEmployees}`;
+      detail.pkiSignature = customSignature ?? PkiService.signData(summaryPayload).signatureValue;
+      detail.status = "APPROVED";
+      detail.approvedBy = approverName;
+      detail.approvedById = approverId;
+      detail.approvedAt = new Date().toISOString();
+    });
   }
 
   /**
@@ -1090,17 +1083,12 @@ export class PayrollService {
     month: number,
     year: number
   ): Promise<PayrollPeriodDetailDto> {
-    const detail = await this.getPeriodDetail(month, year);
-    if (detail.status !== "APPROVED") {
-      throw new AppError(
-        409,
-        "INVALID_STATE_TRANSITION",
-        `Kỳ lương phải ở trạng thái APPROVED trước khi khóa (trạng thái hiện tại: ${detail.status}).`
-      );
-    }
-    detail.status = "LOCKED";
-    this.periodsStore.set(`${month}-${year}`, detail);
-    return detail;
+    return this.transitionPeriod(month, year, (detail) => {
+      if (detail.status !== "APPROVED") {
+        throw new AppError(409, "INVALID_STATE_TRANSITION", "Kỳ lương phải được phê duyệt trước khi khóa.");
+      }
+      detail.status = "LOCKED";
+    });
   }
 
   /** Đánh dấu kỳ lương đã khóa là đã chi trả. */
@@ -1109,20 +1097,16 @@ export class PayrollService {
     year: number,
     payerName: string
   ): Promise<PayrollPeriodDetailDto> {
-    const detail = await this.getPeriodDetail(month, year);
-    if (detail.status === "PAID") return detail;
-    if (detail.status !== "LOCKED") {
-      throw new AppError(
-        409,
-        "INVALID_STATE_TRANSITION",
-        `Kỳ lương phải ở trạng thái LOCKED trước khi chi trả (trạng thái hiện tại: ${detail.status}).`
-      );
-    }
-    detail.status = "PAID";
-    detail.paidBy = payerName;
-    detail.paidAt = new Date().toISOString();
-    detail.items = detail.items.map((item) => ({ ...item, status: "PAID" }));
-    return detail;
+    return this.transitionPeriod(month, year, (detail) => {
+      if (detail.status === "PAID") return;
+      if (detail.status !== "LOCKED") {
+        throw new AppError(409, "INVALID_STATE_TRANSITION", "Kỳ lương phải được khóa trước khi chi trả.");
+      }
+      detail.status = "PAID";
+      detail.paidBy = payerName;
+      detail.paidAt = new Date().toISOString();
+      detail.items = detail.items.map((item) => ({ ...item, status: "PAID" }));
+    });
   }
 
   /**

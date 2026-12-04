@@ -6,6 +6,7 @@ import { WorkflowService } from "./workflow.service.js";
 import type {
   AuthUser,
   CreateLeaveRequestInput,
+  LeaveDayCountQuery,
   LeaveRequestDto,
   LeaveRequestDetailDto,
   LeaveBalanceDto,
@@ -57,12 +58,6 @@ function parseCalendarDate(dateStr: string): Date {
   return date;
 }
 
-function formatMonthDayUtc(date: Date): string {
-  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
-  const d = String(date.getUTCDate()).padStart(2, "0");
-  return `${m}-${d}`;
-}
-
 function validateBaseDays(startDate: Date, endDate: Date, totalDays: number): number {
   if (endDate < startDate) {
     throw new AppError(422, "INVALID_DATE_RANGE", "Ngày kết thúc không được nhỏ hơn ngày bắt đầu.");
@@ -93,19 +88,16 @@ function validateBaseDays(startDate: Date, endDate: Date, totalDays: number): nu
   return calendarDays;
 }
 
-async function validateLeaveDaysAgainstWorkingCalendar(
+async function countLeaveDays(
   tx: Prisma.TransactionClient,
   employeeId: string,
   leaveType: string,
   startDate: Date,
   endDate: Date,
-  totalDays: number
-): Promise<void> {
-  validateBaseDays(startDate, endDate, totalDays);
-
-  // Nghỉ thai sản theo luật BHXH tính theo ngày lịch; các loại phép còn lại tính theo ngày làm việc
+): Promise<number> {
+  const calendarDays = Math.floor((endDate.getTime() - startDate.getTime()) / 86_400_000) + 1;
   if (leaveType === "MATERNITY") {
-    return;
+    return calendarDays;
   }
 
   const holidayRecords = await tx.attendanceRecord.findMany({
@@ -117,21 +109,38 @@ async function validateLeaveDaysAgainstWorkingCalendar(
     select: { workDate: true },
   });
 
-  const holidayDates = new Set(holidayRecords.map((r) => r.workDate.toISOString().split("T")[0]));
-
-  let workingDays = 0;
-  const cursor = new Date(startDate.getTime());
-  while (cursor <= endDate) {
-    const dow = cursor.getUTCDay();
-    const iso = cursor.toISOString().split("T")[0];
-    const mmdd = formatMonthDayUtc(cursor);
-    const isWeekend = dow === 0 || dow === 6;
-    const isHoliday = FIXED_VN_HOLIDAYS.has(mmdd) || holidayDates.has(iso);
-    if (!isWeekend && !isHoliday) {
-      workingDays++;
+  const holidayDates = new Set(holidayRecords.map((r) => r.workDate.toISOString().slice(0, 10)));
+  for (let year = startDate.getUTCFullYear(); year <= endDate.getUTCFullYear(); year++) {
+    for (const monthDay of FIXED_VN_HOLIDAYS) {
+      const date = `${String(year).padStart(4, "0")}-${monthDay}`;
+      const holiday = new Date(`${date}T00:00:00Z`);
+      if (holiday >= startDate && holiday <= endDate) holidayDates.add(date);
     }
-    cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
+
+  let weekdays = Math.floor(calendarDays / 7) * 5;
+  for (let i = 0; i < calendarDays % 7; i++) {
+    const weekDay = (startDate.getUTCDay() + i) % 7;
+    if (weekDay > 0 && weekDay < 6) weekdays++;
+  }
+  for (const date of holidayDates) {
+    const weekDay = new Date(`${date}T00:00:00Z`).getUTCDay();
+    if (weekDay > 0 && weekDay < 6) weekdays--;
+  }
+  return weekdays;
+}
+
+async function validateLeaveDaysAgainstWorkingCalendar(
+  tx: Prisma.TransactionClient,
+  employeeId: string,
+  leaveType: string,
+  startDate: Date,
+  endDate: Date,
+  totalDays: number,
+): Promise<void> {
+  validateBaseDays(startDate, endDate, totalDays);
+  if (leaveType === "MATERNITY") return;
+  const workingDays = await countLeaveDays(tx, employeeId, leaveType, startDate, endDate);
 
   if (workingDays === 0) {
     throw new AppError(
@@ -235,12 +244,74 @@ async function isUnitHeadManagingEmployee(
 }
 
 export class LeaveService {
+  static async findSubstitutes(currentUser: AuthUser, search: string) {
+    if (!currentUser.employeeId) {
+      throw new AppError(403, "FORBIDDEN", "Tài khoản hiện tại chưa được gán hồ sơ nhân sự.");
+    }
+    return prisma.employee.findMany({
+      where: {
+        id: { not: currentUser.employeeId },
+        employmentStatus: { notIn: ["RESIGNED", "RETIRED"] },
+        OR: [
+          { fullName: { contains: search, mode: "insensitive" } },
+          { employeeCode: { contains: search, mode: "insensitive" } },
+        ],
+      },
+      orderBy: [{ fullName: "asc" }, { employeeCode: "asc" }],
+      take: 30,
+      select: { id: true, fullName: true, employeeCode: true },
+    });
+  }
+
+  static async getLeaveEvidence(id: string, currentUser: AuthUser) {
+    await this.getLeaveRequestById(id, currentUser);
+    const evidence = await prisma.leaveRequestEvidence.findUnique({ where: { leaveRequestId: id } });
+    if (!evidence) throw new AppError(404, "RESOURCE_NOT_FOUND", "Đơn nghỉ phép không có minh chứng đính kèm.");
+    return evidence;
+  }
+  static async getLeaveDayCount(currentUser: AuthUser, query: LeaveDayCountQuery): Promise<{ days: number }> {
+    if (!currentUser.employeeId) {
+      throw new AppError(403, "FORBIDDEN", "Tài khoản hiện tại chưa được gán hồ sơ nhân sự.");
+    }
+    const startDate = parseCalendarDate(query.startDate);
+    const endDate = parseCalendarDate(query.endDate);
+    if (endDate < startDate) {
+      throw new AppError(422, "INVALID_DATE_RANGE", "Ngày kết thúc không được nhỏ hơn ngày bắt đầu.");
+    }
+    const days = await countLeaveDays(prisma, currentUser.employeeId, query.leaveType, startDate, endDate);
+    return { days };
+  }
+
+  static async getSchoolLeaveLedger(year: number, limit?: number, page = 1) {
+    const where = { year };
+    const [entries, total] = await prisma.$transaction([
+      prisma.leaveLedger.findMany({
+        where, skip: limit ? (page - 1) * limit : undefined, take: limit,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        include: { employee: { select: { employeeCode: true, fullName: true } } },
+      }),
+      prisma.leaveLedger.count({ where }),
+    ]);
+    return {
+      total,
+      entries: entries.map((entry) => ({
+        id: entry.id,
+        employeeCode: entry.employee.employeeCode,
+        fullName: entry.employee.fullName,
+        action: entry.action,
+        amount: Number(entry.amount),
+        balanceAfter: Number(entry.balanceAfter),
+        createdAt: entry.createdAt.toISOString(),
+      })),
+    };
+  }
   /**
    * Tạo đơn xin nghỉ phép mới kèm tạm giữ phép trên Sổ cái và kích hoạt Workflow
    */
   public static async createLeaveRequest(
     currentUser: AuthUser,
-    input: CreateLeaveRequestInput
+    input: CreateLeaveRequestInput,
+    evidence?: { filename: string; mediaType: string; bytes: Uint8Array<ArrayBuffer> },
   ): Promise<LeaveRequestDto> {
     if (!currentUser.employeeId) {
       throw new AppError(403, "FORBIDDEN", "Tài khoản hiện tại chưa được gán hồ sơ nhân sự.");
@@ -319,6 +390,7 @@ export class LeaveService {
             reason: input.reason,
             substituteEmployeeId: input.substituteEmployeeId || null,
             status: "PENDING",
+            evidence: evidence ? { create: evidence } : undefined,
           },
           include: {
             employee: { select: { fullName: true, employeeCode: true } },
@@ -344,7 +416,9 @@ export class LeaveService {
           endDate: input.endDate,
           totalDays: Number(leave.totalDays),
           reason: leave.reason,
+          substituteEmployeeId: leave.substituteEmployeeId,
           substituteEmployeeName: leave.substituteEmployee?.fullName || null,
+          evidenceFilename: evidence?.filename ?? null,
           workflowInstanceId: wfInstanceId,
           status: leave.status as any,
           createdAt: leave.createdAt.toISOString(),
@@ -384,6 +458,7 @@ export class LeaveService {
         include: {
           employee: { select: { fullName: true, employeeCode: true } },
           substituteEmployee: { select: { fullName: true } },
+          evidence: { select: { filename: true } },
         },
       });
 
@@ -397,7 +472,9 @@ export class LeaveService {
         endDate: l.endDate.toISOString().split("T")[0],
         totalDays: Number(l.totalDays),
         reason: l.reason,
+        substituteEmployeeId: l.substituteEmployeeId,
         substituteEmployeeName: l.substituteEmployee?.fullName || null,
+        evidenceFilename: l.evidence?.filename ?? null,
         workflowInstanceId: l.workflowInstanceId || null,
         status: l.status as any,
         createdAt: l.createdAt.toISOString(),
@@ -424,6 +501,7 @@ export class LeaveService {
         include: {
           employee: { select: { fullName: true, employeeCode: true } },
           substituteEmployee: { select: { fullName: true } },
+          evidence: { select: { filename: true } },
         },
       });
 
@@ -460,7 +538,9 @@ export class LeaveService {
         endDate: leave.endDate.toISOString().split("T")[0],
         totalDays: Number(leave.totalDays),
         reason: leave.reason,
+        substituteEmployeeId: leave.substituteEmployeeId,
         substituteEmployeeName: leave.substituteEmployee?.fullName || null,
+        evidenceFilename: leave.evidence?.filename ?? null,
         workflowInstanceId: leave.workflowInstanceId || null,
         status: leave.status as any,
         createdAt: leave.createdAt.toISOString(),

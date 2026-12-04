@@ -24,7 +24,6 @@ import {
   Network,
   Plane,
   ScrollText,
-  Signal,
   Bot,
   TrendingUp,
   User,
@@ -144,9 +143,22 @@ export function Shell({
     await login(email, 'Admin@123456')
   }
 
-  const filteredNavGroups = userRole
-    ? ROLE_NAV_GROUPS[userRole] || ROLE_NAV_GROUPS.LECTURER
-    : []
+  const roles = user?.roles ?? []
+  const canManagePayroll = roles.includes('ROLE_HR_OFFICER') || roles.includes('ROLE_RECTOR')
+  const showAiInbox = roles.includes('ROLE_HR_OFFICER') && !hasRole('SYSTEM_ADMIN')
+  const navGroups = userRole ? ROLE_NAV_GROUPS[userRole] || ROLE_NAV_GROUPS.LECTURER : []
+  const filteredNavGroups = navGroups.map((group) => ({
+    ...group,
+    items: group.items.map((item) =>
+      item.href === '/payroll' && !canManagePayroll ? { ...item, label: 'Phiếu lương & BHXH' } : item
+    ),
+  }))
+  if (showAiInbox) {
+    filteredNavGroups.push({
+      group: 'HỖ TRỢ NHÂN SỰ',
+      items: [{ href: '/admin/system', label: 'Hộp thư hỗ trợ AI', icon: <Inbox size={18} /> }],
+    })
+  }
 
   const handleLogout = async () => {
     setUserMenuOpen(false)
@@ -231,8 +243,6 @@ export function Shell({
                               'rounded-full px-1.5 py-0.2 text-[10px] font-mono font-semibold',
                               item.badge === 'AI'
                                 ? 'bg-purple-100 text-purple-700 border border-purple-200'
-                                : item.badge === 'K8s'
-                                ? 'bg-blue-100 text-blue-700 border border-blue-200'
                                 : 'bg-amber-100 text-amber-800 border border-amber-200',
                             )}
                           >
@@ -247,14 +257,6 @@ export function Shell({
             ))
           )}
         </nav>
-
-        {/* System telemetry footer */}
-        <div className="border-t border-line p-3">
-          <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-2.5 py-2 text-[11px] text-muted border border-slate-100">
-            <Signal size={13} className="text-emerald-600 shrink-0" />
-            <span className="font-mono text-[10px] truncate">API 4000 · PostgreSQL 17</span>
-          </div>
-        </div>
       </aside>
 
       {/* =========================================================================
@@ -382,11 +384,11 @@ export function Shell({
               <>
                 <div className="hidden lg:flex items-center gap-1.5">
                   <Link
-                    href="/checkin"
+                    href="/attendance"
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sky-50 text-sky-800 hover:bg-sky-100 border border-sky-200 text-xs font-bold transition-colors shadow-2xs"
                   >
                     <CalendarCheck size={14} className="text-sky-600" />
-                    <span>Trạm Check-in Kiosk</span>
+                    <span>Chấm công</span>
                   </Link>
 
                   <Link

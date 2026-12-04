@@ -184,11 +184,21 @@ export const AiEscalationRequestSchema = z.object({
 });
 export type AiEscalationRequest = z.infer<typeof AiEscalationRequestSchema>;
 
+export const AiDraftCancellationSchema = z.object({
+  sessionId: z.string().max(128).optional(),
+  turnId: z.string().min(1).max(128),
+  actionType: z.enum(["LEAVE_DRAFT", "ATTENDANCE_ADJUSTMENT_DRAFT"]),
+  actionIndex: z.number().int().nonnegative().optional(),
+});
+
 export const AiChatRequestSchema = z
   .object({
     message: z.string().min(2, "Câu hỏi phải có ít nhất 2 ký tự").max(2000, "Câu hỏi không vượt quá 2000 ký tự"),
     history: z.array(ChatMessageSchema).max(50, "Lịch sử hội thoại tối đa 50 tin nhắn").optional().default([]),
     sessionId: z.string().max(128).optional(),
+    clientTurnId: z.string().regex(/^chat_[a-z0-9-]+$/i).max(128).optional(),
+    draftTurnId: z.string().min(1).max(128).optional(),
+    draftActionIndex: z.number().int().nonnegative().optional(),
     liveContext: AiLiveContextSchema.optional(),
     confirmDraft: z.boolean().optional().default(false),
     draftPayload: z.record(z.any()).optional(),

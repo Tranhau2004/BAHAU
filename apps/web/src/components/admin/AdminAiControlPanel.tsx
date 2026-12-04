@@ -24,6 +24,7 @@ import {
   Zap,
 } from "lucide-react";
 import { getAiAuthHeaders } from "../ai/ai-stream-client";
+import { getSessionMessages, type StoredSession } from "../ai/ai-session-history";
 
 type AiProvider = "CODEX" | "GROQ" | "LOCAL_ONLY";
 
@@ -51,34 +52,7 @@ interface TestConnectionResult {
   error?: string;
 }
 
-interface SessionToolTrace {
-  id: string;
-  tool: string;
-  label: string;
-  status: string;
-  summary?: string;
-  durationMs?: number;
-  input?: Record<string, unknown>;
-  output?: Record<string, unknown>;
-}
-
-interface SessionTurn {
-  id?: string;
-  role: "user" | "assistant" | "admin";
-  content: string;
-  timestamp?: string;
-  createdAt?: string;
-  authorName?: string;
-  toolTraces?: SessionToolTrace[];
-  meta?: {
-    modelUsed?: string;
-    fallbackTier?: number;
-    latencyMs?: number;
-    provider?: string;
-  };
-}
-
-interface AiLogSession {
+interface AiLogSession extends StoredSession {
   id?: string;
   sessionId: string;
   userId?: string;
@@ -90,8 +64,6 @@ interface AiLogSession {
   escalationReason?: string;
   updatedAt?: string;
   createdAt?: string;
-  turns?: SessionTurn[];
-  messages?: SessionTurn[];
 }
 
 const CODEX_MODEL_PRESETS = [
@@ -151,8 +123,9 @@ async function adminFetchJson<T = any>(
   };
 }
 
-export function AdminAiControlPanel() {
-  const [subTab, setSubTab] = useState<"config" | "logs">("config");
+export function AdminAiControlPanel({ inboxOnly = false }: { inboxOnly?: boolean }) {
+  const [selectedTab, setSubTab] = useState<"config" | "logs">("config");
+  const subTab = inboxOnly ? "logs" : selectedTab;
 
   // Config state
   const [loadingConfig, setLoadingConfig] = useState(true);
@@ -271,8 +244,8 @@ export function AdminAiControlPanel() {
   }, []);
 
   useEffect(() => {
-    loadConfig();
-  }, [loadConfig]);
+    if (!inboxOnly) loadConfig();
+  }, [inboxOnly, loadConfig]);
 
   useEffect(() => {
     if (subTab === "logs") {
@@ -504,7 +477,9 @@ export function AdminAiControlPanel() {
     null;
 
   const selectedTurns = selectedSession
-    ? selectedSession.turns || selectedSession.messages || []
+    ? getSessionMessages(selectedSession, (value) =>
+        value ? new Date(value).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }) : ""
+      )
     : [];
 
   return (
@@ -517,15 +492,15 @@ export function AdminAiControlPanel() {
           </div>
           <div>
             <h2 className="text-base font-extrabold text-ink">
-              Bảng Điều Khiển AI Agent &amp; API Gateway (MORI Pattern)
+              {inboxOnly ? "Hộp thư hỗ trợ AI" : "Bảng Điều Khiển AI Agent & API Gateway (MORI Pattern)"}
             </h2>
-            <p className="text-xs text-muted">
+            {!inboxOnly && <p className="text-xs text-muted">
               Cắm API Key là chạy ngay không cần restart, bảo vệ SSRF &amp; thanh tra Tool Calls theo thời gian thực
-            </p>
+            </p>}
           </div>
         </div>
 
-        <div className="flex items-center gap-2 rounded-xl bg-slate-100 p-1">
+        {!inboxOnly && <div className="flex items-center gap-2 rounded-xl bg-slate-100 p-1">
           <button
             type="button"
             onClick={() => setSubTab("config")}
@@ -550,7 +525,7 @@ export function AdminAiControlPanel() {
             <MessageSquare size={14} />
             <span>Nhật ký Hội thoại &amp; Tool Inspector</span>
           </button>
-        </div>
+        </div>}
       </div>
 
       {/* ===================================================================== */}
@@ -1110,7 +1085,7 @@ export function AdminAiControlPanel() {
                 />
                 <span>Làm mới</span>
               </button>
-              <button
+              {!inboxOnly && <button
                 type="button"
                 onClick={handleClearAllLogs}
                 disabled={sessions.length === 0}
@@ -1118,7 +1093,7 @@ export function AdminAiControlPanel() {
               >
                 <Trash2 size={13} />
                 <span>Xóa toàn bộ nhật ký</span>
-              </button>
+              </button>}
             </div>
           </div>
 
@@ -1178,7 +1153,7 @@ export function AdminAiControlPanel() {
                                 Cần hỗ trợ
                               </span>
                             )}
-                            <button
+                            {!inboxOnly && <button
                               type="button"
                               onClick={() => handleDeleteSession(sid)}
                               aria-label={`Xóa phiên ${sid}`}
@@ -1186,7 +1161,7 @@ export function AdminAiControlPanel() {
                               className="text-slate-400 hover:text-rose-600 p-0.5 cursor-pointer"
                             >
                               <Trash2 size={12} />
-                            </button>
+                            </button>}
                           </div>
                         </div>
                       </div>
@@ -1259,9 +1234,7 @@ export function AdminAiControlPanel() {
                                   {turn.meta.latencyMs ?? 0}ms
                                 </span>
                               )}
-                              {(turn.timestamp || turn.createdAt) && (
-                                <span>{turn.timestamp || turn.createdAt}</span>
-                              )}
+                              {turn.timestamp && <span>{turn.timestamp}</span>}
                             </div>
                           </div>
 

@@ -12,6 +12,14 @@ import type {
 } from "@bahau/contracts";
 
 export class EmployeeService {
+  public static async getActivePositions() {
+    return prisma.position.findMany({
+      where: { isActive: true },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+      select: { id: true, name: true },
+    });
+  }
+
   /**
    * Lấy danh sách nhân sự có phân trang, tìm kiếm và lọc theo Scope quyền
    */
@@ -133,7 +141,7 @@ export class EmployeeService {
         where,
         skip,
         take: pageSize,
-        orderBy: { [sortBy]: sortOrder },
+        orderBy: [{ [sortBy]: sortOrder }, { id: "asc" }],
         include: {
           assignments: {
             where: { assignmentType: "PRIMARY", status: "ACTIVE" },

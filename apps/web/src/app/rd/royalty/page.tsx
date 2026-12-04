@@ -222,6 +222,7 @@ const INITIAL_PROJECTS: RdProjectDto[] = [
 
 function RdRoyaltyContent() {
   const { user } = useAuth();
+  const canSign = user?.roles.includes("ROLE_RECTOR");
   const searchParams = useSearchParams();
   const initialId = searchParams.get("id");
 
@@ -803,7 +804,7 @@ function RdRoyaltyContent() {
                   </div>
                 </div>
 
-                {activeProject.councilReview?.isPassed && activeProject.status !== "COMPLETED" && (
+                {canSign && activeProject.councilReview?.isPassed && activeProject.status !== "COMPLETED" && (
                   <button
                     onClick={() => setIsPkiModalOpen(true)}
                     className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl shadow-lg shadow-emerald-600/20 flex items-center gap-1.5 transition-all active:scale-95"

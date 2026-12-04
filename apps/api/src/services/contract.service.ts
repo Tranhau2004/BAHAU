@@ -337,7 +337,7 @@ export class ContractService {
         where,
         skip,
         take: pageSize,
-        orderBy: [{ status: "asc" }, { expiryDate: "asc" }, { createdAt: "desc" }],
+        orderBy: [{ status: "asc" }, { expiryDate: "asc" }, { createdAt: "desc" }, { id: "asc" }],
         include: {
           employee: {
             select: {

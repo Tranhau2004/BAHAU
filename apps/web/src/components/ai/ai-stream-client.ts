@@ -80,6 +80,7 @@ export interface StreamAiChatParams {
   message: string;
   history: Array<{ role: "user" | "assistant"; content: string }>;
   sessionId: string;
+  clientTurnId?: string;
   currentPath?: string;
 }
 
@@ -137,6 +138,7 @@ async function fallbackNonStreamingChat(
         message: params.message.slice(0, 2000),
         history: params.history,
         sessionId: params.sessionId,
+        clientTurnId: params.clientTurnId,
         liveContext: params.currentPath ? { currentPath: params.currentPath } : undefined,
       }),
     });
@@ -189,6 +191,7 @@ export async function streamAiChat(
         message: params.message.slice(0, 2000),
         history: params.history,
         sessionId: params.sessionId,
+        clientTurnId: params.clientTurnId,
         liveContext: params.currentPath ? { currentPath: params.currentPath } : undefined,
       }),
     });

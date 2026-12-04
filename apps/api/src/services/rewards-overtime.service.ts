@@ -1582,7 +1582,8 @@ export class RewardsOvertimeService {
     employeeId: string,
     employeeCode: string,
     month: number,
-    year: number
+    year: number,
+    { allowOfflineFallback = true }: { allowOfflineFallback?: boolean } = {},
   ): Promise<{
     achievementBonus: number;
     overtimeWorkHours: number;
@@ -1619,6 +1620,7 @@ export class RewardsOvertimeService {
           overtimeTaxExemptAmount: Math.round(Number(otAgg._sum.taxExemptAmount || 0)),
         };
       } catch (err) {
+        if (!allowOfflineFallback) throw err;
         if (!isDbFallbackError(err) || process.env["NODE_ENV"] === "production") {
           return {
             achievementBonus: 0,
@@ -1628,6 +1630,10 @@ export class RewardsOvertimeService {
           };
         }
       }
+    }
+
+    if (!allowOfflineFallback) {
+      throw new AppError(422, "INVALID_EMPLOYEE_ID", "Mã hồ sơ nhân sự không hợp lệ để tính lương.");
     }
 
     if (process.env["NODE_ENV"] === "production") {

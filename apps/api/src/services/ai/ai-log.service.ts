@@ -1,11 +1,50 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { AppError } from "../../middlewares/error.middleware.js";
-import type { AdminReplyItem, AiConversationSession, AiSessionTurn } from "./ai-types.js";
+import type { AdminReplyItem, AgentProposedAction, AiConversationSession, AiSessionTurn } from "./ai-types.js";
+import { AiLeaveDraftPayloadSchema } from "@bahau/contracts";
+import { sanitizeLeaveDraftReason } from "./supervisor-guardrail.js";
 
 export type { AdminReplyItem, AiConversationSession, AiSessionTurn };
 
 const MAX_SESSIONS = 100;
+type DraftAction = Exclude<AgentProposedAction, { type: "NAVIGATE" }>;
+
+function draftKey(action: DraftAction) {
+  if (action.type === "ATTENDANCE_ADJUSTMENT_DRAFT") {
+    const { workDate, requestedCheckIn, requestedCheckOut, reason } = action.payload;
+    return JSON.stringify([action.type, workDate, requestedCheckIn || "", requestedCheckOut || "", reason.trim()]);
+  }
+  const parsed = AiLeaveDraftPayloadSchema.safeParse(action.payload);
+  if (!parsed.success) return undefined;
+  const { leaveType, startDate, endDate, totalDays, reason, substituteEmployeeId } = parsed.data;
+  return JSON.stringify([action.type, leaveType, startDate, endDate, totalDays, sanitizeLeaveDraftReason(reason), substituteEmployeeId || ""]);
+}
+
+function reconcileSubmittedDrafts(session: AiConversationSession) {
+  const pending: DraftAction[] = [];
+  const resolved = new Set<string>();
+  for (const turn of session.turns) {
+    for (const action of turn.proposedActions ?? []) {
+      if (action.type === "NAVIGATE") continue;
+      if (action.status === "SUBMITTED" && action.createdRecordId) {
+        if (turn.modelUsed === "bahau-workflow" && !resolved.has(action.createdRecordId)) {
+          const key = draftKey(action);
+          const original = key && [...pending].reverse().find((draft) =>
+            (!draft.status || draft.status === "CONFIRMATION_REQUIRED") && draftKey(draft) === key
+          );
+          if (original) {
+            original.status = "SUBMITTED";
+            original.createdRecordId = action.createdRecordId;
+          }
+        }
+        resolved.add(action.createdRecordId);
+      } else if (!action.status || action.status === "CONFIRMATION_REQUIRED") {
+        pending.push(action);
+      }
+    }
+  }
+}
 
 export interface SessionUserMeta {
   userId?: string | null;
@@ -16,6 +55,7 @@ export interface SessionUserMeta {
 export class AiLogService {
   private sessionsMap = new Map<string, AiConversationSession>();
   private readonly activeChats = new Map<string, { userId: string; count: number }>();
+  private readonly activeDrafts = new Set<string>();
   private readonly filePath: string;
 
   constructor(filePath?: string) {
@@ -55,7 +95,8 @@ export class AiLogService {
   recordTurn(
     sessionId: string,
     turnData: Omit<AiSessionTurn, "id" | "turnIndex" | "timestamp">,
-    userMeta?: SessionUserMeta
+    userMeta?: SessionUserMeta,
+    clientTurnId?: string
   ): AiConversationSession {
     const cleanSessionId = sessionId.trim() || "session_guest_default";
     if (userMeta?.userId) this.assertCanChat(cleanSessionId, userMeta.userId);
@@ -65,14 +106,18 @@ export class AiLogService {
       this.sessionsMap.get(cleanSessionId) ??
       this.createEmptySession(cleanSessionId, turnData.modelUsed, now, userMeta);
 
+    if (clientTurnId && session.turns.some((turn) => turn.id === clientTurnId)) return session;
     const newTurn: AiSessionTurn = {
-      id: `turn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: clientTurnId ?? `turn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       turnIndex: session.turns.length + 1,
       timestamp: now,
       ...turnData,
     };
 
     session.turns.push(newTurn);
+    if (newTurn.modelUsed === "bahau-workflow" && newTurn.proposedActions?.length) {
+      reconcileSubmittedDrafts(session);
+    }
     session.turnsCount = session.turns.length;
     session.updatedAt = now;
     session.lastModelUsed = turnData.modelUsed;
@@ -83,6 +128,59 @@ export class AiLogService {
     this.sessionsMap.set(cleanSessionId, session);
     this.persistSessions();
     return session;
+  }
+
+  private getPendingDraft(sessionId: string, userId: string, turnId: string, type: DraftAction["type"], actionIndex?: number) {
+    this.assertCanChat(sessionId, userId);
+    const session = this.sessionsMap.get(sessionId);
+    if (session && session.userId !== userId) {
+      throw new AppError(403, "FORBIDDEN", "Bạn không có quyền thay đổi đơn nháp này.");
+    }
+    const actions = session?.turns.find((turn) => turn.id === turnId)?.proposedActions;
+    const index = actionIndex ?? actions?.findIndex((proposal) => proposal.type === type);
+    const action = index === undefined ? undefined : actions?.[index];
+    if (!session || !action || action.type !== type) {
+      throw new AppError(404, "RESOURCE_NOT_FOUND", "Không tìm thấy thẻ đơn nháp trong cuộc trò chuyện.");
+    }
+    const key = `${sessionId}:${turnId}:${index}`;
+    if (this.activeDrafts.has(key) || (action.status && action.status !== "CONFIRMATION_REQUIRED")) {
+      throw new AppError(409, "CONFLICT", "Đơn nháp này đã được xử lý hoặc đang được gửi.");
+    }
+    return { session, action, key };
+  }
+
+  async submitDraft<T extends { proposedActions?: AgentProposedAction[] }>(
+    sessionId: string,
+    userId: string,
+    turnId: string,
+    type: DraftAction["type"],
+    actionIndex: number | undefined,
+    submit: (action: DraftAction) => Promise<T>
+  ) {
+    const { session, action, key } = this.getPendingDraft(sessionId, userId, turnId, type, actionIndex);
+    this.activeDrafts.add(key);
+    try {
+      const response = await submit(action);
+      const submitted = response.proposedActions?.find(
+        (proposal): proposal is DraftAction => proposal.type === type && proposal.status === "SUBMITTED"
+      );
+      if (submitted?.createdRecordId) {
+        action.status = "SUBMITTED";
+        action.createdRecordId = submitted.createdRecordId;
+        session.updatedAt = new Date().toISOString();
+        this.persistSessions();
+      }
+      return response;
+    } finally {
+      this.activeDrafts.delete(key);
+    }
+  }
+
+  cancelDraft(sessionId: string, userId: string, turnId: string, type: DraftAction["type"], actionIndex?: number) {
+    const { session, action } = this.getPendingDraft(sessionId, userId, turnId, type, actionIndex);
+    action.status = "CANCELLED";
+    session.updatedAt = new Date().toISOString();
+    this.persistSessions();
   }
 
   markEscalated(
@@ -193,7 +291,10 @@ export class AiLogService {
       const parsed = JSON.parse(raw) as AiConversationSession[];
       if (Array.isArray(parsed)) {
         for (const s of parsed) {
-          if (s.sessionId) this.sessionsMap.set(s.sessionId, s);
+          if (s.sessionId && Array.isArray(s.turns)) {
+            reconcileSubmittedDrafts(s);
+            this.sessionsMap.set(s.sessionId, s);
+          }
         }
       }
     } catch {

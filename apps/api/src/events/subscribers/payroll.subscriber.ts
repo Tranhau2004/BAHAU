@@ -194,7 +194,7 @@ export function registerPayrollSubscribers(): void {
     DOMAIN_EVENTS.REWARD_APPROVED,
     (event: DomainEvent<RewardApprovedPayload>) => {
       const payload = event.payload;
-      PayrollService.invalidateDraftPeriod(payload.month, payload.year);
+      return PayrollService.invalidateDraftPeriod(payload.month, payload.year);
     }
   );
 
@@ -203,7 +203,7 @@ export function registerPayrollSubscribers(): void {
     DOMAIN_EVENTS.OVERTIME_APPROVED,
     (event: DomainEvent<OvertimeApprovedPayload>) => {
       const payload = event.payload;
-      PayrollService.invalidateDraftPeriod(payload.month, payload.year);
+      return PayrollService.invalidateDraftPeriod(payload.month, payload.year);
     }
   );
 }

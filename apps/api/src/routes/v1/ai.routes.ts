@@ -30,6 +30,7 @@ router.post(
 
 // Lấy chi tiết phiên hội thoại AI hiện tại (bao gồm phản hồi từ Phòng TCHC / Admin)
 router.get("/ai/session", requireAuth, asyncHandler(AiController.getSession));
+router.post("/ai/session/draft/cancel", requireAuth, requirePermission("ai:chat"), asyncHandler(AiController.cancelDraft));
 
 // Yêu cầu chuyển phiên hội thoại tới Phòng TCHC hỗ trợ trực tiếp
 router.post("/ai/escalate", requireAuth, asyncHandler(AiController.escalate));

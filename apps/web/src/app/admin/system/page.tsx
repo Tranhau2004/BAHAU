@@ -36,6 +36,7 @@ import { AuthGuard } from "../../../components/AuthGuard";
 import { AdminAiControlPanel } from "../../../components/admin/AdminAiControlPanel";
 import { Badge, Button, StatusPill, cx } from "../../../components/ui";
 import { getAuthHeaders } from "../../../lib/security";
+import { useAuth } from "../../../context/AuthContext";
 
 type TabType = "probes" | "metrics" | "outbox" | "jobs" | "ai";
 
@@ -65,6 +66,38 @@ async function sysFetchText(url: string) {
 }
 
 export default function AdminSystemPage() {
+  const { user, hasRole, can } = useAuth();
+  const canConfigureAi = Boolean(user?.roles.includes("ROLE_SYSADMIN"));
+  const canOpenAiInbox = canConfigureAi || Boolean(user?.roles.includes("ROLE_HR_OFFICER"));
+  const canViewSystem = hasRole("SYSTEM_ADMIN");
+  const moduleName = "Trung Tâm Quản Trị & Giám Sát Kỹ Thuật Hệ Thống";
+
+  if (canViewSystem) {
+    return (
+      <AuthGuard allowedRoles={["SYSTEM_ADMIN"]} moduleName={moduleName}>
+        <SystemControlCenter
+          canConfigureAi={canConfigureAi}
+          canOpenAiInbox={canOpenAiInbox}
+          canManageWorkers={can("worker:process_outbox")}
+        />
+      </AuthGuard>
+    );
+  }
+  if (canOpenAiInbox) {
+    return <AdminAiControlPanel inboxOnly />;
+  }
+  return <AuthGuard allowedRoles={["SYSTEM_ADMIN"]} moduleName={moduleName}>{null}</AuthGuard>;
+}
+
+function SystemControlCenter({
+  canConfigureAi,
+  canOpenAiInbox,
+  canManageWorkers,
+}: {
+  canConfigureAi: boolean;
+  canOpenAiInbox: boolean;
+  canManageWorkers: boolean;
+}) {
   const [activeTab, setActiveTab] = useState<TabType>("probes");
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -135,19 +168,17 @@ export default function AdminSystemPage() {
     try {
       const [healthRes, liveRes, readyRes] = await Promise.allSettled([
         sysFetchJson("/api/v1/health"),
-        sysFetchJson("/api/v1/health/live"),
-        sysFetchJson("/api/v1/health/ready"),
+        sysFetchJson("/api/v1/health/liveness"),
+        sysFetchJson("/api/v1/health/readiness"),
       ]);
 
-      if (healthRes.status === "fulfilled" && healthRes.value.ok) {
-        setHealthData(healthRes.value.data);
-      }
-      if (liveRes.status === "fulfilled" && liveRes.value.ok) {
-        setLivenessData(liveRes.value.data);
-      }
-      if (readyRes.status === "fulfilled") {
-        setReadinessData(readyRes.value.data || null);
-      }
+      setHealthData(healthRes.status === "fulfilled" && healthRes.value.ok ? healthRes.value.data : null);
+      setLivenessData(liveRes.status === "fulfilled" && liveRes.value.ok ? liveRes.value.data : null);
+      setReadinessData(
+        readyRes.status === "fulfilled" && (readyRes.value.ok || readyRes.value.status === 503)
+          ? readyRes.value.data
+          : null
+      );
     } catch (e) {
       console.warn("[AdminSystem] Failed to fetch probes", e);
     }
@@ -215,12 +246,16 @@ export default function AdminSystemPage() {
   const refreshAll = useCallback(async () => {
     setLoading(true);
     try {
-      await Promise.all([fetchProbes(), fetchMetrics(), fetchOutbox(), fetchJobs()]);
+      await Promise.all([
+        fetchProbes(),
+        fetchMetrics(),
+        ...(canManageWorkers ? [fetchOutbox(), fetchJobs()] : []),
+      ]);
       setLastRefreshed(new Date().toLocaleTimeString("vi-VN"));
     } finally {
       setLoading(false);
     }
-  }, [fetchProbes, fetchMetrics, fetchOutbox, fetchJobs]);
+  }, [canManageWorkers, fetchProbes, fetchMetrics, fetchOutbox, fetchJobs]);
 
   // Initial load
   useEffect(() => {
@@ -233,29 +268,28 @@ export default function AdminSystemPage() {
       const searchParams = new URLSearchParams(window.location.search);
       const tabParam = searchParams.get("tab");
       if (
-        tabParam === "ai" ||
+        (canOpenAiInbox && tabParam === "ai") ||
         tabParam === "probes" ||
         tabParam === "metrics" ||
-        tabParam === "outbox" ||
-        tabParam === "jobs"
+        (canManageWorkers && (tabParam === "outbox" || tabParam === "jobs"))
       ) {
         setActiveTab(tabParam as TabType);
       }
     }
-  }, []);
+  }, [canManageWorkers, canOpenAiInbox]);
 
   // Auto-refresh interval
   useEffect(() => {
-    if (!autoRefresh) return;
+    if (!autoRefresh || activeTab === "ai") return;
     const interval = setInterval(() => {
       if (activeTab === "probes") fetchProbes();
       else if (activeTab === "metrics") fetchMetrics();
-      else if (activeTab === "outbox") fetchOutbox();
-      else if (activeTab === "jobs") fetchJobs();
+      else if (canManageWorkers && activeTab === "outbox") fetchOutbox();
+      else if (canManageWorkers && activeTab === "jobs") fetchJobs();
       setLastRefreshed(new Date().toLocaleTimeString("vi-VN"));
     }, 5000);
     return () => clearInterval(interval);
-  }, [autoRefresh, activeTab, fetchProbes, fetchMetrics, fetchOutbox, fetchJobs]);
+  }, [autoRefresh, activeTab, canManageWorkers, fetchProbes, fetchMetrics, fetchOutbox, fetchJobs]);
 
   // ==========================================================================
   // ACTIONS
@@ -405,10 +439,6 @@ export default function AdminSystemPage() {
   const workerQueueCheck = checks.workerQueue;
 
   return (
-    <AuthGuard
-      allowedRoles={["SYSTEM_ADMIN"]}
-      moduleName="Trung Tâm Quản Trị & Giám Sát Kỹ Thuật Hệ Thống"
-    >
       <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
         {/* Toast Notification */}
         {toast && (
@@ -475,7 +505,7 @@ export default function AdminSystemPage() {
                   livenessData?.status === "UP" ? "bg-emerald-500" : "bg-rose-500"
                 )}
               />
-              Liveness: {livenessData?.status || "UNKNOWN"}
+              Liveness: {livenessData?.status || (loading ? "CHECKING" : "UNKNOWN")}
             </span>
 
             {/* Readiness badge */}
@@ -499,7 +529,7 @@ export default function AdminSystemPage() {
                     : "bg-amber-500"
                 )}
               />
-              Readiness: {readinessData?.status || "CHECKING"}
+              Readiness: {readinessData?.status || (loading ? "CHECKING" : "UNKNOWN")}
             </span>
 
             {/* Auto-refresh Switch */}
@@ -560,54 +590,60 @@ export default function AdminSystemPage() {
             <span>Prometheus Observability</span>
           </button>
 
-          <button
-            onClick={() => setActiveTab("outbox")}
-            className={cx(
-              "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-colors cursor-pointer",
-              activeTab === "outbox"
-                ? "border-brand-500 text-brand-600 bg-brand-50/40 rounded-t-lg"
-                : "border-transparent text-muted hover:text-ink hover:border-slate-300"
-            )}
-          >
-            <Layers size={16} />
-            <span>Transactional Outbox & Audit</span>
-            {outboxTotal > 0 && (
-              <span className="rounded-full bg-slate-200 px-1.5 py-0.2 text-[10px] font-bold text-slate-700">
-                {outboxTotal}
-              </span>
-            )}
-          </button>
+          {canManageWorkers && (
+            <button
+              onClick={() => setActiveTab("outbox")}
+              className={cx(
+                "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-colors cursor-pointer",
+                activeTab === "outbox"
+                  ? "border-brand-500 text-brand-600 bg-brand-50/40 rounded-t-lg"
+                  : "border-transparent text-muted hover:text-ink hover:border-slate-300"
+              )}
+            >
+              <Layers size={16} />
+              <span>Transactional Outbox & Audit</span>
+              {outboxTotal > 0 && (
+                <span className="rounded-full bg-slate-200 px-1.5 py-0.2 text-[10px] font-bold text-slate-700">
+                  {outboxTotal}
+                </span>
+              )}
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveTab("jobs")}
-            className={cx(
-              "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-colors cursor-pointer",
-              activeTab === "jobs"
-                ? "border-brand-500 text-brand-600 bg-brand-50/40 rounded-t-lg"
-                : "border-transparent text-muted hover:text-ink hover:border-slate-300"
-            )}
-          >
-            <Clock size={16} />
-            <span>Worker Queue & Tác Vụ Nền</span>
-            {jobStats?.active > 0 && (
-              <span className="rounded-full bg-blue-100 text-blue-700 px-1.5 py-0.2 text-[10px] font-bold">
-                {jobStats.active} Đang chạy
-              </span>
-            )}
-          </button>
+          {canManageWorkers && (
+            <button
+              onClick={() => setActiveTab("jobs")}
+              className={cx(
+                "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-colors cursor-pointer",
+                activeTab === "jobs"
+                  ? "border-brand-500 text-brand-600 bg-brand-50/40 rounded-t-lg"
+                  : "border-transparent text-muted hover:text-ink hover:border-slate-300"
+              )}
+            >
+              <Clock size={16} />
+              <span>Worker Queue & Tác Vụ Nền</span>
+              {jobStats?.active > 0 && (
+                <span className="rounded-full bg-blue-100 text-blue-700 px-1.5 py-0.2 text-[10px] font-bold">
+                  {jobStats.active} Đang chạy
+                </span>
+              )}
+            </button>
+          )}
 
-          <button
-            onClick={() => setActiveTab("ai")}
-            className={cx(
-              "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap",
-              activeTab === "ai"
-                ? "border-brand-500 text-brand-600 bg-brand-50/40 rounded-t-lg"
-                : "border-transparent text-muted hover:text-ink hover:border-slate-300"
-            )}
-          >
-            <Bot size={16} />
-            <span>AI Agent &amp; API</span>
-          </button>
+          {canOpenAiInbox && (
+            <button
+              onClick={() => setActiveTab("ai")}
+              className={cx(
+                "flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap",
+                activeTab === "ai"
+                  ? "border-brand-500 text-brand-600 bg-brand-50/40 rounded-t-lg"
+                  : "border-transparent text-muted hover:text-ink hover:border-slate-300"
+              )}
+            >
+              <Bot size={16} />
+              <span>AI Agent &amp; API</span>
+            </button>
+          )}
         </div>
 
         {/* ================================================================== */}
@@ -633,7 +669,7 @@ export default function AdminSystemPage() {
                         : "bg-rose-50 text-rose-800 border-rose-300"
                     )}
                   >
-                    {dbCheck?.status || "HEALTHY"}
+                    {dbCheck?.status || "UNKNOWN"}
                   </span>
                 </div>
                 <h3 className="mt-3 text-sm font-bold text-ink">PostgreSQL / Prisma</h3>
@@ -643,7 +679,7 @@ export default function AdminSystemPage() {
                 <div className="mt-4 pt-3 border-t border-line text-[11px] text-muted flex items-center justify-between">
                   <span>Loại kết nối:</span>
                   <span className="font-mono font-semibold text-ink">
-                    {dbCheck?.type || "PRISMA_POSTGRESQL"}
+                    {dbCheck?.type || "—"}
                   </span>
                 </div>
               </div>
@@ -655,7 +691,7 @@ export default function AdminSystemPage() {
                     <Radio size={20} />
                   </div>
                   <span className="rounded-md bg-emerald-50 text-emerald-800 border border-emerald-300 px-2 py-0.5 text-[10px] font-bold">
-                    {eventBusCheck?.status || "HEALTHY"}
+                    {eventBusCheck?.status || "UNKNOWN"}
                   </span>
                 </div>
                 <h3 className="mt-3 text-sm font-bold text-ink">Domain Event Bus</h3>
@@ -665,7 +701,7 @@ export default function AdminSystemPage() {
                 <div className="mt-4 pt-3 border-t border-line text-[11px] text-muted flex items-center justify-between">
                   <span>Subscribers:</span>
                   <span className="font-mono font-bold text-brand-600">
-                    {eventBusCheck?.details?.subscriberCount ?? 4} đăng ký
+                    {eventBusCheck?.details?.subscriberCount ?? "—"} đăng ký
                   </span>
                 </div>
               </div>
@@ -684,7 +720,7 @@ export default function AdminSystemPage() {
                         : "bg-amber-50 text-amber-800 border-amber-300"
                     )}
                   >
-                    {outboxCheck?.status || "HEALTHY"}
+                    {outboxCheck?.status || "UNKNOWN"}
                   </span>
                 </div>
                 <h3 className="mt-3 text-sm font-bold text-ink">Transactional Outbox</h3>
@@ -694,7 +730,7 @@ export default function AdminSystemPage() {
                 <div className="mt-4 pt-3 border-t border-line text-[11px] text-muted flex items-center justify-between">
                   <span>Pending Lag:</span>
                   <span className="font-mono font-bold text-amber-700">
-                    {metricsJson?.outboxPendingLag ?? 0} sự kiện
+                    {outboxCheck?.details?.pendingLag ?? "—"} sự kiện
                   </span>
                 </div>
               </div>
@@ -706,7 +742,7 @@ export default function AdminSystemPage() {
                     <Clock size={20} />
                   </div>
                   <span className="rounded-md bg-emerald-50 text-emerald-800 border border-emerald-300 px-2 py-0.5 text-[10px] font-bold">
-                    {workerQueueCheck?.status || "HEALTHY"}
+                    {workerQueueCheck?.status || "UNKNOWN"}
                   </span>
                 </div>
                 <h3 className="mt-3 text-sm font-bold text-ink">Worker Queue</h3>
@@ -716,7 +752,7 @@ export default function AdminSystemPage() {
                 <div className="mt-4 pt-3 border-t border-line text-[11px] text-muted flex items-center justify-between">
                   <span>Hàng đợi chờ:</span>
                   <span className="font-mono font-bold text-emerald-700">
-                    {jobStats?.pending ?? 0} pending / {jobStats?.active ?? 0} active
+                    {workerQueueCheck?.details?.pending ?? "—"} pending / {workerQueueCheck?.details?.active ?? "—"} active
                   </span>
                 </div>
               </div>
@@ -737,7 +773,9 @@ export default function AdminSystemPage() {
                 <div className="rounded-xl border border-line bg-slate-50/70 p-4 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-ink">K8s Liveness Probe</span>
-                    <Badge tone="success">HTTP 200</Badge>
+                    <Badge tone={livenessData?.status === "UP" ? "success" : "warning"}>
+                      {livenessData?.status === "UP" ? "HTTP 200" : "Chưa xác định"}
+                    </Badge>
                   </div>
                   <code className="block rounded bg-slate-900 p-2 text-[11px] text-emerald-400 font-mono select-all">
                     GET /api/v1/health/liveness
@@ -752,7 +790,7 @@ export default function AdminSystemPage() {
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-ink">K8s Readiness Probe</span>
                     <Badge tone={readinessData?.status === "READY" ? "success" : "warning"}>
-                      {readinessData?.status === "READY" ? "HTTP 200" : "HTTP 503"}
+                      {readinessData?.status === "READY" ? "HTTP 200" : readinessData?.status === "NOT_READY" ? "HTTP 503" : "Chưa xác định"}
                     </Badge>
                   </div>
                   <code className="block rounded bg-slate-900 p-2 text-[11px] text-emerald-400 font-mono select-all">
@@ -767,7 +805,7 @@ export default function AdminSystemPage() {
                 <div className="rounded-xl border border-line bg-slate-50/70 p-4 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-ink">Load Balancer Health</span>
-                    <Badge tone="info">HTTP 200</Badge>
+                    <Badge tone={healthData ? "info" : "warning"}>{healthData ? "HTTP 200" : "Chưa xác định"}</Badge>
                   </div>
                   <code className="block rounded bg-slate-900 p-2 text-[11px] text-emerald-400 font-mono select-all">
                     GET /api/v1/health
@@ -944,7 +982,7 @@ export default function AdminSystemPage() {
         {/* ================================================================== */}
         {/* TAB 3: TRANSACTIONAL OUTBOX AUDIT TRAIL                           */}
         {/* ================================================================== */}
-        {activeTab === "outbox" && (
+        {canManageWorkers && activeTab === "outbox" && (
           <div className="space-y-4">
             {/* Filter Bar & Batch Dispatch Action */}
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl border border-line bg-surface p-4 shadow-2xs">
@@ -1093,7 +1131,7 @@ export default function AdminSystemPage() {
         {/* ================================================================== */}
         {/* TAB 4: ASYNCHRONOUS WORKER QUEUE MONITOR                          */}
         {/* ================================================================== */}
-        {activeTab === "jobs" && (
+        {canManageWorkers && activeTab === "jobs" && (
           <div className="space-y-4">
             {/* Worker Queue KPI Badges */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -1303,7 +1341,7 @@ export default function AdminSystemPage() {
         {/* ================================================================== */}
         {/* TAB 5: AI AGENT & API CONTROL PANEL                                */}
         {/* ================================================================== */}
-        {activeTab === "ai" && <AdminAiControlPanel />}
+        {canOpenAiInbox && activeTab === "ai" && <AdminAiControlPanel inboxOnly={!canConfigureAi} />}
 
         {/* ================================================================== */}
         {/* MODAL: OUTBOX PAYLOAD INSPECTOR                                    */}
@@ -1579,6 +1617,5 @@ export default function AdminSystemPage() {
           </div>
         )}
       </div>
-    </AuthGuard>
   );
 }

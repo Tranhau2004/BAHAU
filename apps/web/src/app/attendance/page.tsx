@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
   AlertCircle,
@@ -105,62 +105,62 @@ function formatSourceAndSite(r: AttendanceRecordDto): { label: string; sublabel?
 }
 
 export default function AttendancePersonalPage() {
-  const initialPeriod = getVnMonthYear()
-  const [month, setMonth] = useState(initialPeriod.month)
-  const [year, setYear] = useState(initialPeriod.year)
-  const [period, setPeriod] = useState<PeriodInfo>({
-    id: '',
-    month: initialPeriod.month,
-    year: initialPeriod.year,
-    startDate: '',
-    endDate: '',
-    standardWorkingDays: 22,
-    isLocked: false,
-  })
-  const [summary, setSummary] = useState<MonthlySummary>({
-    id: '',
-    standardDays: 22,
-    actualWorkingDays: 0,
-    paidLeaveDays: 0,
-    unpaidLeaveDays: 0,
-    businessTripDays: 0,
-    lateCount: 0,
-    earlyLeaveCount: 0,
-    totalPayableDays: 0,
-    isFinalized: false,
-  })
+  const [selectedPeriod, setSelectedPeriod] = useState(getVnMonthYear)
+  const { month, year } = selectedPeriod
+  const requestVersion = useRef(0)
+  const [period, setPeriod] = useState<PeriodInfo | null>(null)
+  const selectedPeriodRef = useRef(selectedPeriod)
+  const [summary, setSummary] = useState<MonthlySummary | null>(null)
   const [records, setRecords] = useState<AttendanceRecordDto[]>([])
   const [adjustments, setAdjustments] = useState<AdjustmentRequest[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [fetchError, setFetchError] = useState<string | null>(null)
-  const { user, can, hasRole } = useAuth()
+  const { user, can } = useAuth()
 
   const canPunchOwn = can('attendance:punch_own')
-  const canOpenManage =
-    hasRole(['HR_SPECIALIST', 'SYSTEM_ADMIN', 'DEAN', 'RECTOR']) ||
-    can(['attendance:view_unit', 'attendance:view_all', 'attendance:manage_policy', 'attendance:view_evidence'])
+  const canOpenManage = can(['attendance:view_unit', 'attendance:manage_policy'])
 
   const fetchAttendance = useCallback(async () => {
+    const version = ++requestVersion.current
     setIsLoading(true)
     setFetchError(null)
-    const res = await apiClient.attendance.getMyAttendance(month, year)
+    const target = selectedPeriodRef.current
+    const res = await apiClient.attendance.getMyAttendance(target.month, target.year)
+    if (version !== requestVersion.current) return
     setIsLoading(false)
 
     if (!res.ok || !res.data) {
+      setPeriod(null)
+      setSummary(null)
       setRecords([])
       setAdjustments([])
       setFetchError(res.error || `Không thể tải bảng chấm công (HTTP ${res.status}).`)
       return
     }
-    if (res.data.period) setPeriod(res.data.period)
-    if (res.data.summary) setSummary(res.data.summary)
+    setPeriod(res.data.period ?? null)
+    setSummary(res.data.summary ?? null)
     setRecords(Array.isArray(res.data.records) ? res.data.records : [])
     setAdjustments(Array.isArray(res.data.adjustments) ? res.data.adjustments : [])
-  }, [month, year])
+  }, [])
 
   useEffect(() => {
-    fetchAttendance()
-  }, [fetchAttendance])
+    void fetchAttendance()
+    return () => { requestVersion.current += 1 }
+  }, [fetchAttendance, selectedPeriod])
+
+  const movePeriod = (months: number) => {
+    requestVersion.current += 1
+    const next = new Date(Date.UTC(year, month - 1 + months, 1))
+    const target = { month: next.getUTCMonth() + 1, year: next.getUTCFullYear() }
+    selectedPeriodRef.current = target
+    setSelectedPeriod(target)
+    setPeriod(null)
+    setSummary(null)
+    setRecords([])
+    setAdjustments([])
+    setIsLoading(true)
+    setFetchError(null)
+  }
 
   const punch = useAttendancePunch({
     onPunchCommitted: async () => {
@@ -181,7 +181,9 @@ export default function AttendancePersonalPage() {
   const [submittingAdjustment, setSubmittingAdjustment] = useState(false)
 
   const handleOpenAdjustment = (workDate?: string) => {
-    if (period.isLocked && (!workDate || workDate === serverWorkDate)) {
+    const targetDate = workDate || formWorkDate || serverWorkDate
+    const [targetYear, targetMonth] = targetDate.split('-').map(Number)
+    if (period?.isLocked && period.month === targetMonth && period.year === targetYear) {
       setFetchError(
         'Kỳ công tháng này đã bị khóa bởi Phòng TCHC, không thể tạo thêm đơn giải trình.'
       )
@@ -329,14 +331,8 @@ export default function AttendancePersonalPage() {
             <div className="flex items-center rounded-lg border border-slate-300 bg-white p-1 shadow-sm">
               <button
                 type="button"
-                onClick={() => {
-                  if (month === 1) {
-                    setMonth(12)
-                    setYear(year - 1)
-                  } else {
-                    setMonth(month - 1)
-                  }
-                }}
+                onClick={() => movePeriod(-1)}
+                aria-label="Tháng trước"
                 className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
               >
                 ◀
@@ -346,14 +342,8 @@ export default function AttendancePersonalPage() {
               </span>
               <button
                 type="button"
-                onClick={() => {
-                  if (month === 12) {
-                    setMonth(1)
-                    setYear(year + 1)
-                  } else {
-                    setMonth(month + 1)
-                  }
-                }}
+                onClick={() => movePeriod(1)}
+                aria-label="Tháng sau"
                 className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
               >
                 ▶
@@ -363,9 +353,9 @@ export default function AttendancePersonalPage() {
             <button
               type="button"
               onClick={() => handleOpenAdjustment()}
-              disabled={period.isLocked}
+              disabled={isLoading || !period || period.isLocked}
               className={`rounded-lg px-4 py-2 text-sm font-semibold shadow transition ${
-                period.isLocked
+                isLoading || !period || period.isLocked
                   ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
                   : 'bg-blue-900 text-white hover:bg-blue-800'
               }`}
@@ -420,7 +410,9 @@ export default function AttendancePersonalPage() {
         />
 
         {/* Lock Status Alert */}
-        {period.isLocked ? (
+        {!period ? (
+          isLoading && <p role="status" className="text-sm text-slate-600">Đang tải kỳ công…</p>
+        ) : period.isLocked ? (
           <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-4 text-rose-900 flex items-center justify-between">
             <div className="flex items-center space-x-3">
               <Lock size={20} className="text-rose-700 shrink-0" />
@@ -459,7 +451,7 @@ export default function AttendancePersonalPage() {
         )}
 
         {/* Layer 3: Summary KPI Cards */}
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+        {summary && <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
             <span className="text-xs font-medium text-slate-500">Công chuẩn DAU</span>
             <div className="mt-2 flex items-baseline gap-1">
@@ -532,7 +524,7 @@ export default function AttendancePersonalPage() {
               )}
             </span>
           </div>
-        </div>
+        </div>}
 
         {/* Layer 1: Daily Attendance Table */}
         <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
@@ -621,7 +613,7 @@ export default function AttendancePersonalPage() {
                           )}
                         </td>
                         <td className="px-6 py-3.5 text-right whitespace-nowrap">
-                          {needsAdjustment && !period.isLocked && (
+                          {needsAdjustment && period && !period.isLocked && (
                             <button
                               type="button"
                               onClick={() => handleOpenAdjustment(r.workDate)}

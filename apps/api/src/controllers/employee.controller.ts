@@ -1,6 +1,17 @@
 import { Request, Response } from "express";
 import { EmployeeService } from "../services/employee.service.js";
 
+export async function getActivePositions(req: Request, res: Response): Promise<void> {
+  res.status(200).json({
+    success: true,
+    data: await EmployeeService.getActivePositions(),
+    meta: {
+      timestamp: new Date().toISOString(),
+      requestId: req.id || "00000000-0000-0000-0000-000000000000",
+    },
+  });
+}
+
 export async function getEmployees(req: Request, res: Response): Promise<void> {
   const result = await EmployeeService.getEmployees(req.query as any, req.user);
   const requestId = req.id || "00000000-0000-0000-0000-000000000000";

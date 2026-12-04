@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
@@ -19,8 +19,12 @@ import {
   X,
 } from 'lucide-react'
 import { Badge, Button, Card, StatCard, StatusPill, Tabs } from './ui'
+import { RecordDialog } from './RecordDialog'
+import { RECORDS_PER_PAGE, RecordPagination } from './RecordPagination'
 import { useAuth } from '../context/AuthContext'
-import { getAuthHeaders } from '../lib/security'
+import { fetchRecordPages } from '../lib/fetch-record-pages'
+import { authFetch, getAuthHeaders } from '../lib/security'
+import type { ContractDetailDto } from '@bahau/contracts'
 
 type ContractType =
   | 'PROBATION'
@@ -62,15 +66,6 @@ interface ContractAlertSummary {
   totalExpiring90: number
 }
 
-interface PaginationMeta {
-  page: number
-  pageSize: number
-  totalItems: number
-  totalPages: number
-  hasNextPage?: boolean
-  hasPreviousPage?: boolean
-}
-
 interface EmployeeOption {
   id: string
   employeeCode: string
@@ -93,6 +88,12 @@ const CONTRACT_STATUS_LABEL: Record<ContractStatus, string> = {
   RENEWED: 'Đã tái ký',
 }
 
+function canRenewContract(contract: ContractDto): boolean {
+  return contract.contractType !== 'INDEFINITE_TERM' && (contract.status === 'ACTIVE' || contract.status === 'EXPIRED')
+}
+
+const MODAL_CLASS = 'fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto overscroll-contain rounded-2xl bg-white p-0 shadow-2xl backdrop:bg-ink/40'
+
 function getVnTodayStr(): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Ho_Chi_Minh',
@@ -105,9 +106,9 @@ function getVnTodayStr(): string {
 async function authFetchJson<T>(
   url: string,
   init?: RequestInit,
-): Promise<{ ok: boolean; status: number; data?: T; pagination?: PaginationMeta; error?: string }> {
+): Promise<{ ok: boolean; status: number; data?: T; error?: string }> {
   try {
-    const res = await fetch(url, {
+    const res = await authFetch(url, {
       ...init,
       credentials: 'include',
       headers: {
@@ -116,8 +117,7 @@ async function authFetchJson<T>(
       },
     })
     const json = await res.json().catch(() => null)
-    const pagination: PaginationMeta | undefined = json?.pagination ?? json?.meta?.pagination
-    if (!res.ok || json?.success === false) {
+    if (!res.ok || json?.success !== true) {
       return {
         ok: false,
         status: res.status,
@@ -127,8 +127,7 @@ async function authFetchJson<T>(
     return {
       ok: true,
       status: res.status,
-      data: (json?.data ?? json) as T,
-      pagination,
+      data: json.data as T,
     }
   } catch (err) {
     return {
@@ -140,22 +139,29 @@ async function authFetchJson<T>(
 }
 
 export function Contracts() {
-  const { user, hasRole } = useAuth()
-  const role = user?.role || 'LECTURER'
-  const canManageContracts = hasRole(['HR_SPECIALIST', 'RECTOR', 'SYSTEM_ADMIN'])
-  const canReadAlerts = hasRole(['DEAN', 'HR_SPECIALIST', 'RECTOR', 'SYSTEM_ADMIN'])
+  const { user, can } = useAuth()
+  const userId = user?.id
+  const isHr = user?.roles.includes('ROLE_HR_OFFICER') ?? false
+  const isRector = user?.roles.includes('ROLE_RECTOR') ?? false
+  const isUnitHead = user?.roles.includes('ROLE_UNIT_HEAD') ?? false
+  const role = isHr ? 'HR_SPECIALIST' : isRector ? 'RECTOR' : isUnitHead ? 'DEAN' : user?.role || 'LECTURER'
+  const canManageContracts = (isHr || isRector) && can('contract:create_amend')
+  const canReadAlerts = can('contract:read_unit')
 
   const [contracts, setContracts] = useState<ContractDto[]>([])
-  const [pagination, setPagination] = useState<PaginationMeta | null>(null)
   const [alerts, setAlerts] = useState<ContractAlertSummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [page, setPage] = useState(1)
+  const [reloadKey, setReloadKey] = useState(0)
 
   const [activeTab, setActiveTab] = useState<'all' | 'expiring' | 'indefinite' | 'term36' | 'probation'>('all')
   const [expiringBucket, setExpiringBucket] = useState<'ALL' | '30' | '60' | '90'>('ALL')
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedUnit, setSelectedUnit] = useState('Tất cả đơn vị')
-  const [selectedContract, setSelectedContract] = useState<ContractDto | null>(null)
+  const [selectedContractId, setSelectedContractId] = useState<string | null>(null)
+  const [contractDetail, setContractDetail] = useState<ContractDetailDto | null>(null)
+  const [detailError, setDetailError] = useState<string | null>(null)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
 
   // Renew modal state
@@ -175,6 +181,9 @@ export function Contracts() {
   // Create contract modal state
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [employees, setEmployees] = useState<EmployeeOption[]>([])
+  const [employeeSearch, setEmployeeSearch] = useState('')
+  const [employeesLoading, setEmployeesLoading] = useState(false)
+  const [employeesError, setEmployeesError] = useState<string | null>(null)
   const [createForm, setCreateForm] = useState({
     employeeId: '',
     contractNumber: '',
@@ -185,42 +194,57 @@ export function Contracts() {
     salaryCoefficient: '3.00',
   })
 
-  const fetchData = useCallback(async () => {
-    setLoading(true)
-    setErrorMsg(null)
-
-    const listPromise = authFetchJson<ContractDto[]>('/api/v1/contracts?page=1&pageSize=100')
-    const alertPromise = canReadAlerts
-      ? authFetchJson<ContractAlertSummary>('/api/v1/contracts/summary/alerts')
-      : Promise.resolve(null)
-
-    const [listRes, alertRes] = await Promise.all([listPromise, alertPromise])
-
-    if (listRes.ok && Array.isArray(listRes.data)) {
-      setContracts(listRes.data)
-      setPagination(listRes.pagination ?? null)
-    } else {
-      setContracts([])
-      setPagination(null)
-      setErrorMsg(listRes.error || 'Không thể tải danh sách hợp đồng lao động.')
-    }
-
-    if (alertRes) {
-      if (alertRes.ok && alertRes.data) {
-        setAlerts(alertRes.data)
-      } else if (!alertRes.ok && alertRes.status !== 403) {
-        setErrorMsg((prev) => prev || alertRes.error || 'Không thể tải cảnh báo hết hạn hợp đồng.')
+  useEffect(() => {
+    if (!userId) return
+    const controller = new AbortController()
+    async function load() {
+      setLoading(true)
+      setErrorMsg(null)
+      const [listResult, alertResult] = await Promise.allSettled([
+        fetchRecordPages<ContractDto>('/api/v1/contracts', controller.signal),
+        canReadAlerts ? authFetchJson<ContractAlertSummary>('/api/v1/contracts/summary/alerts', { signal: controller.signal }) : null,
+      ])
+      if (controller.signal.aborted) return
+      const summary = alertResult.status === 'fulfilled' ? alertResult.value : null
+      setAlerts(summary?.ok ? summary.data ?? null : null)
+      if (listResult.status === 'fulfilled') {
+        setContracts(listResult.value)
+        if (summary && !summary.ok) setErrorMsg(summary.error || 'Không thể tải cảnh báo hết hạn hợp đồng.')
+      } else {
+        setContracts([])
+        setErrorMsg(listResult.reason?.message || 'Không thể tải danh sách hợp đồng lao động.')
       }
-    } else {
-      setAlerts(null)
+      setLoading(false)
     }
+    void load()
+    return () => controller.abort()
+  }, [userId, canReadAlerts, reloadKey])
 
-    setLoading(false)
-  }, [role, canReadAlerts])
+  const fetchData = () => setReloadKey((key) => key + 1)
 
   useEffect(() => {
-    fetchData()
-  }, [fetchData])
+    if (!selectedContractId || !userId) return
+    const controller = new AbortController()
+    authFetchJson<ContractDetailDto>(`/api/v1/contracts/${selectedContractId}`, { signal: controller.signal }).then((response) => {
+      if (controller.signal.aborted) return
+      if (response.ok && response.data) setContractDetail(response.data)
+      else setDetailError(response.error || 'Không thể tải hồ sơ hợp đồng.')
+    })
+    return () => controller.abort()
+  }, [selectedContractId, userId])
+
+  const openContractDetail = (id: string) => {
+    if (id === selectedContractId) return
+    setContractDetail(null)
+    setDetailError(null)
+    setSelectedContractId(id)
+  }
+
+  const closeContractDetail = () => {
+    setSelectedContractId(null)
+    setContractDetail(null)
+    setDetailError(null)
+  }
 
   const unitOptions = useMemo(() => {
     const names = Array.from(new Set(contracts.map((c) => c.unitName).filter((u): u is string => Boolean(u))))
@@ -228,20 +252,20 @@ export function Contracts() {
   }, [contracts])
 
   const computedStats = useMemo(() => {
-    const total = alerts?.totalActive ?? pagination?.totalItems ?? contracts.length
+    const total = alerts?.totalActive ?? contracts.filter((c) => c.status === 'ACTIVE').length
     const indefinite =
       alerts?.totalIndefinite ?? contracts.filter((c) => c.contractType === 'INDEFINITE_TERM' && c.status === 'ACTIVE').length
     const definite =
-      alerts?.totalDefinite ?? contracts.filter((c) => c.contractType !== 'INDEFINITE_TERM' && c.status === 'ACTIVE').length
+      alerts?.totalDefinite ?? contracts.filter((c) => (c.contractType === 'DEFINITE_TERM_12M' || c.contractType === 'DEFINITE_TERM_36M') && c.status === 'ACTIVE').length
     const exp30 =
       alerts?.totalExpiring30 ??
-      contracts.filter((c) => c.daysRemaining != null && c.daysRemaining >= 0 && c.daysRemaining <= 30).length
+      contracts.filter((c) => c.status === 'ACTIVE' && c.daysRemaining != null && c.daysRemaining >= 0 && c.daysRemaining <= 30).length
     const exp60 =
       alerts?.totalExpiring60 ??
-      contracts.filter((c) => c.daysRemaining != null && c.daysRemaining >= 31 && c.daysRemaining <= 60).length
+      contracts.filter((c) => c.status === 'ACTIVE' && c.daysRemaining != null && c.daysRemaining >= 31 && c.daysRemaining <= 60).length
     const exp90 =
       alerts?.totalExpiring90 ??
-      contracts.filter((c) => c.daysRemaining != null && c.daysRemaining >= 61 && c.daysRemaining <= 90).length
+      contracts.filter((c) => c.status === 'ACTIVE' && c.daysRemaining != null && c.daysRemaining >= 61 && c.daysRemaining <= 90).length
     return {
       total,
       indefinite,
@@ -251,12 +275,12 @@ export function Contracts() {
       exp90,
       expiringTotal: exp30 + exp60 + exp90,
     }
-  }, [alerts, pagination, contracts])
+  }, [alerts, contracts])
 
   const filteredContracts = useMemo(() => {
     return contracts.filter((item) => {
       if (activeTab === 'expiring') {
-        if (item.daysRemaining == null || item.daysRemaining < 0 || item.daysRemaining > 90) return false
+        if (item.status !== 'ACTIVE' || item.daysRemaining == null || item.daysRemaining < 0 || item.daysRemaining > 90) return false
         if (expiringBucket === '30' && item.daysRemaining > 30) return false
         if (expiringBucket === '60' && (item.daysRemaining < 31 || item.daysRemaining > 60)) return false
         if (expiringBucket === '90' && (item.daysRemaining < 61 || item.daysRemaining > 90)) return false
@@ -265,12 +289,12 @@ export function Contracts() {
       if (activeTab === 'term36' && item.contractType !== 'DEFINITE_TERM_36M') return false
       if (activeTab === 'probation' && item.contractType !== 'PROBATION') return false
 
-      if (role !== 'DEAN' && selectedUnit !== 'Tất cả đơn vị' && item.unitName !== selectedUnit) {
+      if (selectedUnit !== 'Tất cả đơn vị' && item.unitName !== selectedUnit) {
         return false
       }
 
       if (searchQuery.trim() !== '') {
-        const q = searchQuery.toLowerCase()
+        const q = searchQuery.trim().toLowerCase()
         return (
           item.employeeName.toLowerCase().includes(q) ||
           item.employeeCode.toLowerCase().includes(q) ||
@@ -280,11 +304,15 @@ export function Contracts() {
 
       return true
     })
-  }, [contracts, activeTab, expiringBucket, selectedUnit, searchQuery, role])
+  }, [contracts, activeTab, expiringBucket, selectedUnit, searchQuery])
+
+  const totalPages = Math.max(1, Math.ceil(filteredContracts.length / RECORDS_PER_PAGE))
+  const visiblePage = Math.min(page, totalPages)
+  const visibleContracts = filteredContracts.slice((visiblePage - 1) * RECORDS_PER_PAGE, visiblePage * RECORDS_PER_PAGE)
 
   const openRenewModal = (item: ContractDto) => {
     const today = getVnTodayStr()
-    setSelectedContract(null)
+    closeContractDetail()
     setModalError(null)
     setRenewTarget(item)
     setRenewForm({
@@ -330,19 +358,36 @@ export function Contracts() {
     fetchData()
   }
 
-  const openCreateModal = async () => {
+  const openCreateModal = () => {
     setModalError(null)
+    setEmployeeSearch('')
+    setCreateForm((prev) => ({ ...prev, employeeId: '' }))
     setShowCreateModal(true)
-    if (employees.length === 0) {
-      const empRes = await authFetchJson<EmployeeOption[]>('/api/v1/employees?page=1&pageSize=100')
-      if (empRes.ok && Array.isArray(empRes.data)) {
-        setEmployees(empRes.data)
-        if (empRes.data[0]) {
-          setCreateForm((prev) => ({ ...prev, employeeId: prev.employeeId || empRes.data![0].id }))
-        }
-      }
-    }
   }
+
+  useEffect(() => {
+    if (!showCreateModal || !canManageContracts || !userId) return
+    const controller = new AbortController()
+    setEmployees([])
+    setEmployeesError(null)
+    setEmployeesLoading(true)
+    fetchRecordPages<EmployeeOption>('/api/v1/employees?sortBy=fullName&sortOrder=asc', controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) setEmployees(items)
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) setEmployeesError(err instanceof Error ? err.message : 'Không thể tải danh sách nhân sự.')
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setEmployeesLoading(false)
+      })
+    return () => controller.abort()
+  }, [showCreateModal, canManageContracts, userId])
+
+  const employeeTerm = employeeSearch.trim().toLowerCase()
+  const employeeOptions = employees.filter((employee) =>
+    employee.id === createForm.employeeId || employee.fullName.toLowerCase().includes(employeeTerm) || employee.employeeCode.toLowerCase().includes(employeeTerm)
+  )
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -371,6 +416,15 @@ export function Contracts() {
     }
 
     setShowCreateModal(false)
+    setCreateForm({
+      employeeId: '',
+      contractNumber: '',
+      contractType: 'DEFINITE_TERM_36M',
+      signedDate: getVnTodayStr(),
+      effectiveDate: getVnTodayStr(),
+      expiryDate: '',
+      salaryCoefficient: '4.98',
+    })
     setToastMessage(`Đã tạo mới hợp đồng ${payload.contractNumber}.`)
     fetchData()
   }
@@ -406,9 +460,128 @@ export function Contracts() {
     URL.revokeObjectURL(url)
   }
 
+  const previousContract = contractDetail?.parentContract
+  const detailDialog = selectedContractId && (
+    <RecordDialog labelledBy="contract-detail-title" onClose={closeContractDetail} className={MODAL_CLASS + ' max-w-xl'}>
+      <div>
+        <div className="flex items-center justify-between border-b border-line px-6 py-4 bg-slate-50">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-50 text-brand-600 border border-brand-200">
+              <FileText size={18} />
+            </div>
+            <div>
+              <h3 id="contract-detail-title" className="text-sm font-bold text-ink">Hồ Sơ Hợp Đồng Lao Động</h3>
+              <p className="text-[11px] font-mono text-muted">{contractDetail?.contractNumber}</p>
+            </div>
+          </div>
+          <button
+            type="button" aria-label="Đóng hồ sơ hợp đồng lao động" onClick={closeContractDetail}
+            className="p-1 rounded-lg text-slate-400 hover:bg-slate-200 hover:text-ink"
+          >
+            <X size={17} />
+          </button>
+        </div>
+        {contractDetail ? (
+          <div className="p-6 space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-line">
+              <div>
+                <span className="text-muted block">Họ và tên</span>
+                <strong className="text-ink text-[13px]">{contractDetail.employeeName}</strong>
+              </div>
+              <div>
+                <span className="text-muted block">Mã CBGV</span>
+                <strong className="font-mono text-slate-700 text-[13px]">{contractDetail.employeeCode}</strong>
+              </div>
+              <div>
+                <span className="text-muted block">Đơn vị</span>
+                <strong className="text-ink">{contractDetail.unitName || '—'}</strong>
+              </div>
+              <div>
+                <span className="text-muted block">Chức vụ</span>
+                <strong className="text-ink">{contractDetail.positionName || '—'}</strong>
+              </div>
+            </div>
+
+            <div className="space-y-2 border-t border-line pt-3">
+              <div className="flex justify-between py-1 border-b border-line">
+                <span className="text-muted">Hình thức hợp đồng</span>
+                <span className="font-semibold text-ink">
+                  {CONTRACT_TYPE_LABEL[contractDetail.contractType] || contractDetail.contractType}
+                </span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-line">
+                <span className="text-muted">Hệ số lương hiện hưởng</span>
+                <span className="font-mono font-bold text-brand-700">
+                  {Number(contractDetail.salaryCoefficient).toFixed(2)}
+                </span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-line">
+                <span className="text-muted">Ngày ký</span>
+                <span className="font-mono text-ink">{contractDetail.signedDate}</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-line">
+                <span className="text-muted">Ngày bắt đầu hiệu lực</span>
+                <span className="font-mono text-ink">{contractDetail.effectiveDate}</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-line">
+                <span className="text-muted">Ngày kết thúc thời hạn</span>
+                <span className="font-mono text-ink">
+                  {contractDetail.expiryDate || 'Vô thời hạn'}
+                </span>
+              </div>
+              {contractDetail.daysRemaining != null && (
+                <div className="flex justify-between py-1 border-b border-line">
+                  <span className="text-muted">Thời gian còn lại</span>
+                  <span className="font-bold text-rose-700 font-mono">
+                    {contractDetail.daysRemaining} ngày
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <section className="space-y-2 border-t border-line pt-3" aria-labelledby="contract-lineage-title">
+              <h4 id="contract-lineage-title" className="font-bold text-ink">Chuỗi hợp đồng</h4>
+              {!contractDetail.parentContract && !contractDetail.renewedContracts?.length && (
+                <p className="text-muted">Chưa có hợp đồng liên kết.</p>
+              )}
+              {previousContract && (
+                <p>Hợp đồng trước: <button type="button" onClick={() => openContractDetail(previousContract.id)} className="font-semibold text-brand-700 underline">{previousContract.contractNumber}</button></p>
+              )}
+              {!!contractDetail.renewedContracts?.length && (
+                <div>
+                  <p className="mb-1">Hợp đồng tái ký</p>
+                  <ul className="list-disc space-y-1 pl-4">
+                    {contractDetail.renewedContracts.map((item) => (
+                      <li key={item.id}><button type="button" onClick={() => openContractDetail(item.id)} className="font-semibold text-brand-700 underline">{item.contractNumber}</button> · {CONTRACT_STATUS_LABEL[item.status]}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </section>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-line">
+              <Button variant="outline" size="sm" onClick={closeContractDetail}>
+                Đóng
+              </Button>
+              {canManageContracts && canRenewContract(contractDetail) && (
+                <Button size="sm" onClick={() => openRenewModal(contractDetail)}>
+                  <FileSignature size={14} /> Tái ký / Gia hạn HĐ
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : detailError ? (
+          <p role="alert" className="p-6 text-sm text-rose-700">{detailError}</p>
+        ) : (
+          <p role="status" className="p-6 text-sm text-muted">Đang tải hồ sơ hợp đồng…</p>
+        )}
+      </div>
+    </RecordDialog>
+  )
+
   // VIEW FOR LECTURER: PERSONAL CONTRACT WORKSPACE
   if (role === 'LECTURER') {
-    const activeContract = contracts.find((c) => c.status === 'ACTIVE') || contracts[0] || null
+    const activeContract = contracts.find((c) => c.status === 'ACTIVE') || null
     const expiringSoon =
       activeContract && activeContract.daysRemaining != null && activeContract.daysRemaining >= 0 && activeContract.daysRemaining <= 90
 
@@ -451,9 +624,9 @@ export function Contracts() {
           <Card className="flex items-center justify-center gap-2 p-10 text-sm text-muted">
             <Loader2 size={18} className="animate-spin text-brand-600" /> Đang tải dữ liệu hợp đồng cá nhân...
           </Card>
-        ) : !activeContract ? (
+        ) : contracts.length === 0 ? (
           <Card className="p-8 text-center text-sm text-muted">
-            Chưa ghi nhận hợp đồng lao động nào trong hồ sơ của bạn.
+            {errorMsg ? 'Danh sách hợp đồng chưa tải được.' : 'Chưa ghi nhận hợp đồng lao động nào trong hồ sơ của bạn.'}
           </Card>
         ) : (
           <>
@@ -474,7 +647,7 @@ export function Contracts() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {activeContract ? <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <Card className="p-4">
                 <span className="text-xs text-muted block">Số hợp đồng hiện hành</span>
                 <span className="text-sm font-mono font-bold text-ink mt-1 block">{activeContract.contractNumber}</span>
@@ -505,7 +678,7 @@ export function Contracts() {
                   {activeContract.daysRemaining != null ? `Còn ${activeContract.daysRemaining} ngày` : 'Biên chế ổn định'}
                 </span>
               </Card>
-            </div>
+            </div> : <Card className="p-4 text-sm text-muted">Chưa có hợp đồng đang hiệu lực.</Card>}
 
             <Card className="p-6 space-y-4">
               <h3 className="text-base font-bold text-ink flex items-center gap-2">
@@ -531,7 +704,7 @@ export function Contracts() {
                         </Badge>
                       </div>
                       <p className="text-xs text-muted">
-                        Số: <span className="font-mono font-semibold">{c.contractNumber}</span> · Hiệu lực:{' '}
+                        Số: <button type="button" onClick={() => openContractDetail(c.id)} className="font-mono font-semibold text-brand-700 underline">{c.contractNumber}</button> · Hiệu lực:{' '}
                         {c.effectiveDate} → {c.expiryDate || 'Không thời hạn'} · Hệ số lương:{' '}
                         <strong>{c.salaryCoefficient.toFixed(2)}</strong>
                       </p>
@@ -542,6 +715,7 @@ export function Contracts() {
             </Card>
           </>
         )}
+        {detailDialog}
       </div>
     )
   }
@@ -612,7 +786,7 @@ export function Contracts() {
           icon={<FileCheck size={18} />}
           subvalue={
             <span className="text-emerald-600 font-semibold">
-              Tổng số bản ghi: {pagination?.totalItems ?? contracts.length}
+              Tổng số bản ghi: {contracts.length}
             </span>
           }
         />
@@ -644,13 +818,13 @@ export function Contracts() {
       {/* Tabs */}
       <Tabs
         activeTab={activeTab}
-        onChange={setActiveTab}
+        onChange={(tab) => { setActiveTab(tab); setPage(1) }}
         tabs={[
           { id: 'all', label: 'Tất cả hợp đồng', count: contracts.length },
           {
             id: 'expiring',
             label: 'Sắp hết hạn (≤90 ngày)',
-            count: contracts.filter((c) => c.daysRemaining != null && c.daysRemaining >= 0 && c.daysRemaining <= 90).length,
+            count: computedStats.expiringTotal,
           },
           {
             id: 'indefinite',
@@ -678,7 +852,7 @@ export function Contracts() {
             <input
               aria-label="Tìm hợp đồng theo tên, mã cán bộ hoặc số hợp đồng"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => { setSearchQuery(e.target.value); setPage(1) }}
               placeholder="Tìm theo họ tên, mã CBGV hoặc số hợp đồng…"
               className="w-full rounded-lg border border-line bg-canvas py-2 pl-9 pr-3 text-xs sm:text-sm text-ink outline-none transition-colors focus:border-brand-500 focus:bg-white focus:ring-2 focus:ring-brand-200"
             />
@@ -689,7 +863,7 @@ export function Contracts() {
               <select
                 aria-label="Lọc theo thời hạn hợp đồng"
                 value={expiringBucket}
-                onChange={(e) => setExpiringBucket(e.target.value as 'ALL' | '30' | '60' | '90')}
+                onChange={(e) => { setExpiringBucket(e.target.value as 'ALL' | '30' | '60' | '90'); setPage(1) }}
                 className="rounded-lg border border-line bg-white px-3 py-2 text-xs sm:text-sm text-ink outline-none focus:border-brand-500"
               >
                 <option value="ALL">Tất cả mốc ≤90 ngày</option>
@@ -699,13 +873,13 @@ export function Contracts() {
               </select>
             )}
 
-            {role !== 'DEAN' && unitOptions.length > 1 && (
+            {unitOptions.length > 1 && (
               <div className="flex items-center gap-2">
                 <Filter size={15} className="text-slate-400 shrink-0 hidden sm:block" />
                 <select
                   aria-label="Lọc theo đơn vị"
                   value={selectedUnit}
-                  onChange={(e) => setSelectedUnit(e.target.value)}
+                  onChange={(e) => { setSelectedUnit(e.target.value); setPage(1) }}
                   className="rounded-lg border border-line bg-white px-3 py-2 text-xs sm:text-sm text-ink outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
                 >
                   {unitOptions.map((u) => (
@@ -753,7 +927,7 @@ export function Contracts() {
                   </td>
                 </tr>
               ) : (
-                filteredContracts.map((c) => (
+                visibleContracts.map((c) => (
                   <tr key={c.id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="p-3.5 font-mono font-semibold text-slate-700">{c.employeeCode}</td>
                     <td className="p-3.5 font-bold text-ink">{c.employeeName}</td>
@@ -789,13 +963,13 @@ export function Contracts() {
                     <td className="p-3.5 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
-                          onClick={() => setSelectedContract(c)}
+                          onClick={() => openContractDetail(c.id)}
                           className="rounded px-2 py-1 text-[11px] font-semibold text-brand-600 hover:bg-brand-50 transition-colors"
                         >
                           Chi tiết
                         </button>
 
-                        {canManageContracts && c.status === 'ACTIVE' && c.contractType !== 'INDEFINITE_TERM' && (
+                        {canManageContracts && canRenewContract(c) && (
                           <button
                             onClick={() => openRenewModal(c)}
                             className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 transition-colors shadow-2xs"
@@ -811,123 +985,29 @@ export function Contracts() {
             </tbody>
           </table>
         </div>
+        {!loading && <RecordPagination label="Trang hợp đồng" page={visiblePage} totalPages={totalPages} onChange={setPage} />}
       </Card>
 
-      {/* Contract Detail Modal */}
-      {selectedContract && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4" onClick={() => setSelectedContract(null)}>
-          <div
-            className="w-full max-w-xl rounded-2xl bg-white shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-line px-6 py-4 bg-slate-50">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-50 text-brand-600 border border-brand-200">
-                  <FileText size={18} />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-ink">Hồ Sơ Hợp Đồng Lao Động</h3>
-                  <p className="text-[11px] font-mono text-muted">{selectedContract.contractNumber}</p>
-                </div>
-              </div>
-              <button
-                type="button" aria-label="Đóng hồ sơ hợp đồng lao động" onClick={() => setSelectedContract(null)}
-                className="p-1 rounded-lg text-slate-400 hover:bg-slate-200 hover:text-ink"
-              >
-                <X size={17} />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-line">
-                <div>
-                  <span className="text-muted block">Họ và tên</span>
-                  <strong className="text-ink text-[13px]">{selectedContract.employeeName}</strong>
-                </div>
-                <div>
-                  <span className="text-muted block">Mã CBGV</span>
-                  <strong className="font-mono text-slate-700 text-[13px]">{selectedContract.employeeCode}</strong>
-                </div>
-                <div>
-                  <span className="text-muted block">Đơn vị</span>
-                  <strong className="text-ink">{selectedContract.unitName || '—'}</strong>
-                </div>
-                <div>
-                  <span className="text-muted block">Chức vụ</span>
-                  <strong className="text-ink">{selectedContract.positionName || '—'}</strong>
-                </div>
-              </div>
-
-              <div className="space-y-2 border-t border-line pt-3">
-                <div className="flex justify-between py-1 border-b border-line">
-                  <span className="text-muted">Hình thức hợp đồng</span>
-                  <span className="font-semibold text-ink">
-                    {CONTRACT_TYPE_LABEL[selectedContract.contractType] || selectedContract.contractType}
-                  </span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-line">
-                  <span className="text-muted">Hệ số lương hiện hưởng</span>
-                  <span className="font-mono font-bold text-brand-700">
-                    {Number(selectedContract.salaryCoefficient).toFixed(2)}
-                  </span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-line">
-                  <span className="text-muted">Ngày ký</span>
-                  <span className="font-mono text-ink">{selectedContract.signedDate}</span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-line">
-                  <span className="text-muted">Ngày bắt đầu hiệu lực</span>
-                  <span className="font-mono text-ink">{selectedContract.effectiveDate}</span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-line">
-                  <span className="text-muted">Ngày kết thúc thời hạn</span>
-                  <span className="font-mono text-ink">
-                    {selectedContract.expiryDate || 'Vô thời hạn'}
-                  </span>
-                </div>
-                {selectedContract.daysRemaining != null && (
-                  <div className="flex justify-between py-1 border-b border-line">
-                    <span className="text-muted">Thời gian còn lại</span>
-                    <span className="font-bold text-rose-700 font-mono">
-                      {selectedContract.daysRemaining} ngày
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-line">
-                <Button variant="outline" size="sm" onClick={() => setSelectedContract(null)}>
-                  Đóng
-                </Button>
-                {canManageContracts && selectedContract.status === 'ACTIVE' && selectedContract.contractType !== 'INDEFINITE_TERM' && (
-                  <Button size="sm" onClick={() => openRenewModal(selectedContract)}>
-                    <FileSignature size={14} /> Tái ký / Gia hạn HĐ
-                  </Button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {detailDialog}
 
       {/* Renew Contract Modal (HR_SPECIALIST / RECTOR) */}
       {renewTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4" onClick={() => setRenewTarget(null)}>
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
+        <RecordDialog labelledBy="contract-renew-title" onClose={() => { if (!submitting) setRenewTarget(null) }} className={MODAL_CLASS + ' max-w-lg'}>
+          <div className="space-y-4 p-6">
             <div className="flex items-center justify-between border-b border-line pb-3">
               <div>
-                <h3 className="text-base font-bold text-ink">Tái Ký / Gia Hạn Hợp Đồng Lao Động</h3>
+                <h3 id="contract-renew-title" className="text-base font-bold text-ink">Tái Ký / Gia Hạn Hợp Đồng Lao Động</h3>
                 <p className="text-xs text-muted">
                   {renewTarget.employeeName} ({renewTarget.employeeCode}) · HĐ cũ: {renewTarget.contractNumber}
                 </p>
               </div>
-              <button aria-label="Đóng tái ký hợp đồng" onClick={() => setRenewTarget(null)} className="p-1 text-slate-400 hover:text-ink">
+              <button type="button" disabled={submitting} aria-label="Đóng tái ký hợp đồng" onClick={() => setRenewTarget(null)} className="p-1 text-slate-400 hover:text-ink">
                 <X size={18} />
               </button>
             </div>
 
             {modalError && (
-              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+              <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
                 {modalError}
               </div>
             )}
@@ -1011,7 +1091,7 @@ export function Contracts() {
                 )}
               </div>
               <div className="flex justify-end gap-2 pt-3 border-t border-line">
-                <Button type="button" variant="outline" size="sm" onClick={() => setRenewTarget(null)}>
+                <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={() => setRenewTarget(null)}>
                   Hủy
                 </Button>
                 <Button type="submit" size="sm" disabled={submitting}>
@@ -1020,38 +1100,51 @@ export function Contracts() {
               </div>
             </form>
           </div>
-        </div>
+        </RecordDialog>
       )}
 
       {/* Create Contract Modal (HR_SPECIALIST / RECTOR) */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4" onClick={() => setShowCreateModal(false)}>
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
+        <RecordDialog labelledBy="contract-create-title" onClose={() => { if (!submitting) setShowCreateModal(false) }} className={MODAL_CLASS + ' max-w-lg'}>
+          <div className="space-y-4 p-6">
             <div className="flex items-center justify-between border-b border-line pb-3">
-              <h3 className="text-base font-bold text-ink">Ký Mới Hợp Đồng Lao Động</h3>
-              <button aria-label="Đóng tạo hợp đồng" onClick={() => setShowCreateModal(false)} className="p-1 text-slate-400 hover:text-ink">
+              <h3 id="contract-create-title" className="text-base font-bold text-ink">Ký Mới Hợp Đồng Lao Động</h3>
+              <button type="button" disabled={submitting} aria-label="Đóng tạo hợp đồng" onClick={() => setShowCreateModal(false)} className="p-1 text-slate-400 hover:text-ink">
                 <X size={18} />
               </button>
             </div>
 
             {modalError && (
-              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+              <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
                 {modalError}
               </div>
             )}
 
             <form onSubmit={handleCreateSubmit} className="space-y-3 text-xs">
               <div>
-                <label className="block font-semibold text-slate-700">Cán bộ giảng viên *</label>
+                <label htmlFor="contract-employee-search" className="block font-semibold text-slate-700">Tìm theo tên hoặc mã cán bộ</label>
+                <input
+                  id="contract-employee-search"
+                  type="search"
+                  value={employeeSearch}
+                  onChange={(event) => setEmployeeSearch(event.target.value)}
+                  disabled={employeesLoading || !!employeesError}
+                  className="mt-1 w-full rounded-lg border border-line px-3 py-2"
+                />
+              </div>
+              <div>
+                <label htmlFor="contract-employee" className="block font-semibold text-slate-700">Cán bộ giảng viên *</label>
+                {employeesError && <p role="alert" className="mt-1 text-rose-700">Không thể tải danh sách nhân sự. {employeesError}</p>}
                 <select
+                  id="contract-employee"
                   required
-                  aria-label="Cán bộ giảng viên"
-                    value={createForm.employeeId}
+                  disabled={employeesLoading || !!employeesError}
+                  value={createForm.employeeId}
                   onChange={(e) => setCreateForm({ ...createForm, employeeId: e.target.value })}
                   className="mt-1 w-full rounded-lg border border-line px-3 py-2 bg-white"
                 >
-                  <option value="">-- Chọn nhân sự --</option>
-                  {employees.map((emp) => (
+                  <option value="">{employeesLoading ? 'Đang tải nhân sự…' : employeeOptions.length ? 'Chọn nhân sự' : 'Không có nhân sự phù hợp'}</option>
+                  {employeeOptions.map((emp) => (
                     <option key={emp.id} value={emp.id}>
                       {emp.employeeCode} — {emp.fullName}
                     </option>
@@ -1138,16 +1231,16 @@ export function Contracts() {
                 )}
               </div>
               <div className="flex justify-end gap-2 pt-3 border-t border-line">
-                <Button type="button" variant="outline" size="sm" onClick={() => setShowCreateModal(false)}>
+                <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={() => setShowCreateModal(false)}>
                   Hủy
                 </Button>
-                <Button type="submit" size="sm" disabled={submitting}>
+                <Button type="submit" size="sm" disabled={submitting || employeesLoading || !!employeesError}>
                   {submitting ? 'Đang lưu...' : 'Tạo Hợp Đồng'}
                 </Button>
               </div>
             </form>
           </div>
-        </div>
+        </RecordDialog>
       )}
     </div>
   )

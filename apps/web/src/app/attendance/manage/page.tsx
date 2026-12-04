@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
   AlertTriangle,
@@ -105,26 +105,22 @@ function formatRecordSource(rec: AttendanceRecordDto): {
 }
 
 export default function AttendanceManagePage() {
-  const { hasRole, can } = useAuth()
-  const canImport = hasRole(['HR_SPECIALIST', 'SYSTEM_ADMIN'])
-  const canLock = hasRole(['HR_SPECIALIST', 'RECTOR', 'SYSTEM_ADMIN'])
+  const { can } = useAuth()
+  const canViewTimesheet = can('attendance:view_unit')
+  const canImport = can('attendance:import_raw')
+  const canLock = can('attendance:lock_period')
   const canManagePolicy = can('attendance:manage_policy')
   const canViewEvidence = can('attendance:view_evidence')
 
-  const [activeTab, setActiveTab] = useState<'timesheet' | 'sites'>('timesheet')
+  const [selectedTab, setActiveTab] = useState<'timesheet' | 'sites'>('timesheet')
+  const activeTab = !canViewTimesheet && canManagePolicy ? 'sites' : selectedTab
 
-  const initialPeriod = getVnMonthYear()
-  const [month, setMonth] = useState(initialPeriod.month)
-  const [year, setYear] = useState(initialPeriod.year)
+  const [selectedPeriod, setSelectedPeriod] = useState(getVnMonthYear)
+  const { month, year } = selectedPeriod
+  const requestVersion = useRef(0)
+  const [period, setPeriod] = useState<PeriodInfo | null>(null)
   const [items, setItems] = useState<MonthlySummaryItem[]>([])
   const [dailyRecords, setDailyRecords] = useState<AttendanceRecordDto[]>([])
-  const [period, setPeriod] = useState<PeriodInfo>({
-    id: '',
-    month: initialPeriod.month,
-    year: initialPeriod.year,
-    standardWorkingDays: 22,
-    isLocked: false,
-  })
   const [searchTerm, setSearchTerm] = useState('')
   const [selectedUnit, setSelectedUnit] = useState('ALL')
   const [dateFilter, setDateFilter] = useState('')
@@ -142,6 +138,7 @@ export default function AttendanceManagePage() {
   const [showImportModal, setShowImportModal] = useState(false)
   const [importJson, setImportJson] = useState('')
   const [importStatus, setImportStatus] = useState<string | null>(null)
+  const [importSubmitting, setImportSubmitting] = useState(false)
 
   const [showLockModal, setShowLockModal] = useState(false)
   const [lockNote, setLockNote] = useState(
@@ -151,27 +148,50 @@ export default function AttendanceManagePage() {
   const [lockSubmitting, setLockSubmitting] = useState(false)
 
   const fetchManageAttendance = useCallback(async () => {
+    if (!canViewTimesheet) return
+    const version = ++requestVersion.current
     setIsLoading(true)
     setErrorMsg(null)
     const res = await apiClient.attendance.getUnitAttendance({ month, year })
+    if (version !== requestVersion.current) return
     setIsLoading(false)
 
     if (!res.ok || !res.data) {
+      setPeriod(null)
       setItems([])
       setDailyRecords([])
       setErrorMsg(res.error || `Không thể tải bảng công đơn vị (HTTP ${res.status}).`)
       return
     }
-    if (res.data.period) setPeriod(res.data.period)
+    setPeriod(res.data.period ?? null)
     setItems(Array.isArray(res.data.items) ? res.data.items : [])
     setDailyRecords(Array.isArray(res.data.records) ? res.data.records : [])
-  }, [month, year])
+  }, [canViewTimesheet, month, year])
 
   useEffect(() => {
-    fetchManageAttendance()
+    void fetchManageAttendance()
+    return () => { requestVersion.current += 1 }
   }, [fetchManageAttendance])
 
+  const movePeriod = (months: number) => {
+    if (lockSubmitting || importSubmitting) return
+    requestVersion.current += 1
+    const next = new Date(Date.UTC(year, month - 1 + months, 1))
+    const target = { month: next.getUTCMonth() + 1, year: next.getUTCFullYear() }
+    setSelectedPeriod(target)
+    setPeriod(null)
+    setItems([])
+    setDailyRecords([])
+    setIsLoading(true)
+    setErrorMsg(null)
+    setShowLockModal(false)
+    setShowImportModal(false)
+  }
+
+  const canUseSelectedPeriod = canViewTimesheet && !isLoading && period?.month === month && period?.year === year
+
   const handleToggleLock = async () => {
+    if (!canLock || !canUseSelectedPeriod || !period || lockSubmitting || importSubmitting) return
     setLockSubmitting(true)
     setLockError(null)
     const nextLockedState = !period.isLocked
@@ -216,6 +236,8 @@ export default function AttendanceManagePage() {
   }
 
   const handleImportSubmit = async () => {
+    if (!canImport || !canUseSelectedPeriod || period?.isLocked || importSubmitting || lockSubmitting) return
+    setImportSubmitting(true)
     setImportStatus(null)
     try {
       const parsedRecords = JSON.parse(importJson)
@@ -229,7 +251,6 @@ export default function AttendanceManagePage() {
           `SUCCESS: Import thành công ${res.data?.importedCount ?? 0} bản ghi chấm công (đã ghi AuditEvent)!`
         )
         fetchManageAttendance()
-        setTimeout(() => setShowImportModal(false), 1200)
       } else {
         setImportStatus(
           `ERROR: ${res.error || `Không thể import dữ liệu (HTTP ${res.status})`}`
@@ -239,6 +260,8 @@ export default function AttendanceManagePage() {
       setImportStatus(
         `ERROR: Lỗi cú pháp JSON hoặc kết nối: ${e instanceof Error ? e.message : 'Không xác định'}`
       )
+    } finally {
+      setImportSubmitting(false)
     }
   }
 
@@ -345,7 +368,7 @@ export default function AttendanceManagePage() {
 
   return (
     <AuthGuard
-      allowedRoles={['DEAN', 'HR_SPECIALIST', 'RECTOR', 'SYSTEM_ADMIN']}
+      requiredPermissions={['attendance:view_unit', 'attendance:manage_policy']}
       moduleName="Quản lý & Khóa Kỳ Chấm Công"
     >
       <div className="space-y-8">
@@ -376,14 +399,9 @@ export default function AttendanceManagePage() {
                 <div className="flex items-center rounded-lg border border-slate-300 bg-white p-1 shadow-sm">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (month === 1) {
-                        setMonth(12)
-                        setYear(year - 1)
-                      } else {
-                        setMonth(month - 1)
-                      }
-                    }}
+                    onClick={() => movePeriod(-1)}
+                    disabled={lockSubmitting || importSubmitting}
+                    aria-label="Tháng trước"
                     className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
                   >
                     ◀
@@ -393,14 +411,9 @@ export default function AttendanceManagePage() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (month === 12) {
-                        setMonth(1)
-                        setYear(year + 1)
-                      } else {
-                        setMonth(month + 1)
-                      }
-                    }}
+                    onClick={() => movePeriod(1)}
+                    disabled={lockSubmitting || importSubmitting}
+                    aria-label="Tháng sau"
                     className="rounded px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
                   >
                     ▶
@@ -414,9 +427,9 @@ export default function AttendanceManagePage() {
                       setImportStatus(null)
                       setShowImportModal(true)
                     }}
-                    disabled={period.isLocked}
+                    disabled={!canUseSelectedPeriod || period?.isLocked || lockSubmitting || importSubmitting}
                     className={`rounded-lg px-3.5 py-2 text-sm font-semibold shadow transition ${
-                      period.isLocked
+                      period?.isLocked
                         ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
                         : 'bg-white border border-slate-300 text-slate-800 hover:bg-slate-50'
                     }`}
@@ -433,13 +446,16 @@ export default function AttendanceManagePage() {
                       setLockError(null)
                       setShowLockModal(true)
                     }}
+                    disabled={!canUseSelectedPeriod || lockSubmitting || importSubmitting}
                     className={`rounded-lg px-4 py-2 text-sm font-semibold shadow transition inline-flex items-center gap-1.5 ${
-                      period.isLocked
+                      period?.isLocked
                         ? 'bg-amber-600 text-white hover:bg-amber-700'
                         : 'bg-rose-700 text-white hover:bg-rose-800'
                     }`}
                   >
-                    {period.isLocked ? (
+                    {!canUseSelectedPeriod ? (
+                      <span>{isLoading ? 'Đang tải kỳ công…' : 'Chưa có trạng thái kỳ công'}</span>
+                    ) : period?.isLocked ? (
                       <>
                         <Unlock size={15} />
                         <span>Mở Khóa Kỳ Công</span>
@@ -459,18 +475,20 @@ export default function AttendanceManagePage() {
 
         {/* Section Tabs */}
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
-          <button
-            type="button"
-            onClick={() => setActiveTab('timesheet')}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition ${
-              activeTab === 'timesheet'
-                ? 'bg-blue-900 text-white shadow-sm'
-                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <Table2 size={15} />
-            <span>Bảng Công &amp; Đối Soát Nguồn</span>
-          </button>
+          {canViewTimesheet && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('timesheet')}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition ${
+                activeTab === 'timesheet'
+                  ? 'bg-blue-900 text-white shadow-sm'
+                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Table2 size={15} />
+              <span>Bảng Công &amp; Đối Soát Nguồn</span>
+            </button>
+          )}
 
           {canManagePolicy && (
             <button
@@ -501,7 +519,7 @@ export default function AttendanceManagePage() {
             )}
 
             {/* Lock Notice */}
-            {period.isLocked && (
+            {period?.isLocked && (
               <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-4 text-rose-900 flex items-center justify-between">
                 <div className="flex items-center space-x-3">
                   <Lock size={20} className="text-rose-700 shrink-0" />
@@ -522,7 +540,7 @@ export default function AttendanceManagePage() {
             )}
 
             {/* Aggregate KPI */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            {canUseSelectedPeriod && <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                 <span className="text-xs font-medium text-slate-500">Tổng số CBGV theo dõi</span>
                 <div className="mt-2 flex items-baseline gap-1">
@@ -550,7 +568,7 @@ export default function AttendanceManagePage() {
                   <span className="text-xs text-slate-500">lượt vi phạm</span>
                 </div>
               </div>
-            </div>
+            </div>}
 
             {/* Filters */}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
@@ -652,7 +670,7 @@ export default function AttendanceManagePage() {
                           {row.totalPayableDays}
                         </td>
                         <td className="px-6 py-3.5 text-center">
-                          {period.isLocked || row.isFinalized ? (
+                          {period?.isLocked || row.isFinalized ? (
                             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/20">
                               <CheckCircle2 size={12} />
                               <span>Đã chốt sổ</span>
@@ -828,7 +846,7 @@ export default function AttendanceManagePage() {
         )}
 
         {/* Import Modal */}
-        {showImportModal && (
+        {canImport && showImportModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
             <div className="w-full max-w-xl rounded-2xl bg-white p-6 shadow-2xl space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -899,6 +917,7 @@ export default function AttendanceManagePage() {
                 <button
                   type="button"
                   onClick={handleImportSubmit}
+                  disabled={importSubmitting || !canUseSelectedPeriod || importStatus?.startsWith('SUCCESS:')}
                   className="rounded-lg bg-blue-900 px-4 py-2 font-semibold text-white hover:bg-blue-800 transition"
                 >
                   Tiến Hành Nạp Dữ Liệu
@@ -909,17 +928,17 @@ export default function AttendanceManagePage() {
         )}
 
         {/* Lock Confirmation Modal */}
-        {showLockModal && (
+        {canLock && showLockModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
             <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4">
               <h3 className="text-base font-bold text-slate-900">
-                {period.isLocked
+                {period?.isLocked
                   ? 'Xác nhận Mở Khóa Kỳ Công'
                   : 'Xác nhận Khóa & Chốt Kỳ Công (Lớp 3)'}
               </h3>
 
               <p className="text-xs text-slate-600 leading-relaxed">
-                {period.isLocked
+                {period?.isLocked
                   ? 'Mở khóa kỳ công sẽ cho phép CBGV tiếp tục nộp giải trình và chấm công bổ sung.'
                   : 'Khi kỳ công được KHÓA SỔ, toàn bộ dữ liệu bảng công Tháng ' +
                     month +
@@ -957,17 +976,17 @@ export default function AttendanceManagePage() {
                 </button>
                 <button
                   type="button"
-                  disabled={lockSubmitting}
+                  disabled={lockSubmitting || !canUseSelectedPeriod}
                   onClick={handleToggleLock}
                   className={`rounded-lg px-4 py-2 font-semibold text-white transition disabled:opacity-50 ${
-                    period.isLocked
+                    period?.isLocked
                       ? 'bg-amber-600 hover:bg-amber-700'
                       : 'bg-rose-700 hover:bg-rose-800'
                   }`}
                 >
                   {lockSubmitting
                     ? 'Đang xử lý...'
-                    : period.isLocked
+                    : period?.isLocked
                       ? 'Thực Hiện Mở Khóa'
                       : 'Xác Nhận Khóa Bất Biến'}
                 </button>

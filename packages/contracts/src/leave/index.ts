@@ -129,6 +129,17 @@ export const CreateLeaveRequestSchema = z
 
 export type CreateLeaveRequestInput = z.infer<typeof CreateLeaveRequestSchema>;
 
+export const LeaveDayCountQuerySchema = z.object({
+  leaveType: LeaveTypeEnum,
+  startDate: CalendarDateSchema,
+  endDate: CalendarDateSchema,
+}).refine(({ startDate, endDate }) => endDate >= startDate, {
+  message: "Ngày kết thúc không được nhỏ hơn ngày bắt đầu",
+  path: ["endDate"],
+});
+
+export type LeaveDayCountQuery = z.infer<typeof LeaveDayCountQuerySchema>;
+
 export const LeaveRequestDtoSchema = z.object({
   id: z.string().uuid(),
   employeeId: z.string().uuid(),
@@ -139,7 +150,9 @@ export const LeaveRequestDtoSchema = z.object({
   endDate: z.string(),
   totalDays: z.number(),
   reason: z.string(),
+  substituteEmployeeId: z.string().uuid().nullable().optional(),
   substituteEmployeeName: z.string().nullable().optional(),
+  evidenceFilename: z.string().nullable().optional(),
   workflowInstanceId: z.string().uuid().nullable().optional(),
   status: WorkflowStatusEnum,
   createdAt: z.string(),

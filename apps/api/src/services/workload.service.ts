@@ -352,7 +352,8 @@ export class WorkloadService {
    */
   public static async getEmployeeQuota(
     employeeId: string,
-    academicYear = "2025-2026"
+    academicYear = "2025-2026",
+    { allowOfflineFallback = true }: { allowOfflineFallback?: boolean } = {},
   ): Promise<AcademicYearQuotaDto> {
     const { yearStart, yearEnd, endDateStr } = this.parseAcademicYearRange(academicYear);
     const todayVn = this.getVnTodayDateStr();
@@ -389,7 +390,7 @@ export class WorkloadService {
         },
       });
     } catch (err) {
-      if (!this.isDbConnectionError(err)) {
+      if (!allowOfflineFallback || !this.isDbConnectionError(err)) {
         throw err;
       }
       const fallbackRd = Math.min(MAX_ANNUAL_RESEARCH_HOURS, this.accumulatedRdHours.get(employeeId) ?? 0);

@@ -212,6 +212,8 @@ async function main() {
       "system:manage_users",
       "system:view_audit_logs",
       "system:backup_restore",
+      "attendance:view_own",
+      "attendance:punch_own",
       "attendance:manage_policy",
       "attendance:view_evidence",
       "kpi:manage_periods",
