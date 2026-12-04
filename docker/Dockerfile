@@ -37,26 +37,35 @@ RUN --mount=type=cache,target=/root/.npm \
     npm ci --prefer-offline --no-audit --no-fund
 
 # -----------------------------------------------------------------------------
-# Stage 3: Build all workspaces in dependency order
+# Stage 3a: Build backend workspaces (contracts -> database -> api)
+#           Kept separate from Next.js so api & migrator builds stay fast
 # -----------------------------------------------------------------------------
-FROM deps AS builder
-ARG NEXT_PUBLIC_API_URL=""
-ENV NODE_ENV=production \
-    NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
+FROM deps AS backend-builder
+ENV NODE_ENV=production
 
 COPY tsconfig.base.json ./
 COPY packages ./packages
-COPY apps ./apps
+COPY apps/api ./apps/api
 
 RUN npm run db:generate \
     && npm run build --workspace=@bahau/contracts \
     && npm run build --workspace=@bahau/database \
-    && npm run build --workspace=@bahau/api \
-    && npm run build --workspace=@bahau/web \
+    && npm run build --workspace=@bahau/api
+
+# -----------------------------------------------------------------------------
+# Stage 3b: Build Next.js standalone web app
+# -----------------------------------------------------------------------------
+FROM backend-builder AS web-builder
+ARG NEXT_PUBLIC_API_URL=""
+ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
+
+COPY apps/web ./apps/web
+
+RUN npm run build --workspace=@bahau/web \
     && mkdir -p /app/apps/web/public
 
 # -----------------------------------------------------------------------------
-# Stage 4: Production-only dependencies for API runtime
+# Stage 4a: Production-only dependencies for API runtime
 # -----------------------------------------------------------------------------
 FROM base AS api-deps
 
@@ -73,6 +82,23 @@ RUN --mount=type=cache,target=/root/.npm \
       --workspace=@bahau/api
 
 # -----------------------------------------------------------------------------
+# Stage 4b: Lean dependencies for Migrator (Prisma CLI + tsx, excludes web/api)
+# -----------------------------------------------------------------------------
+FROM base AS migrator-deps
+ENV NODE_ENV=development
+
+COPY package.json package-lock.json ./
+COPY packages/contracts/package.json ./packages/contracts/package.json
+COPY packages/database/package.json ./packages/database/package.json
+COPY apps/api/package.json ./apps/api/package.json
+COPY apps/web/package.json ./apps/web/package.json
+
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --prefer-offline --no-audit --no-fund \
+      --workspace=@bahau/contracts \
+      --workspace=@bahau/database
+
+# -----------------------------------------------------------------------------
 # Target 1: API Runtime (Express + Prisma + Vietnamese Unicode PDF fonts)
 # -----------------------------------------------------------------------------
 FROM base AS api
@@ -85,14 +111,14 @@ RUN apt-get update \
     && chown -R node:node /app
 
 COPY --from=api-deps --chown=node:node /app/node_modules ./node_modules
-COPY --from=builder --chown=node:node /app/node_modules/.prisma ./node_modules/.prisma
-COPY --from=builder --chown=node:node /app/package.json ./package.json
-COPY --from=builder --chown=node:node /app/packages/contracts/package.json ./packages/contracts/package.json
-COPY --from=builder --chown=node:node /app/packages/contracts/dist ./packages/contracts/dist
-COPY --from=builder --chown=node:node /app/packages/database/package.json ./packages/database/package.json
-COPY --from=builder --chown=node:node /app/packages/database/dist ./packages/database/dist
-COPY --from=builder --chown=node:node /app/apps/api/package.json ./apps/api/package.json
-COPY --from=builder --chown=node:node /app/apps/api/dist ./apps/api/dist
+COPY --from=backend-builder --chown=node:node /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=backend-builder --chown=node:node /app/package.json ./package.json
+COPY --from=backend-builder --chown=node:node /app/packages/contracts/package.json ./packages/contracts/package.json
+COPY --from=backend-builder --chown=node:node /app/packages/contracts/dist ./packages/contracts/dist
+COPY --from=backend-builder --chown=node:node /app/packages/database/package.json ./packages/database/package.json
+COPY --from=backend-builder --chown=node:node /app/packages/database/dist ./packages/database/dist
+COPY --from=backend-builder --chown=node:node /app/apps/api/package.json ./apps/api/package.json
+COPY --from=backend-builder --chown=node:node /app/apps/api/dist ./apps/api/dist
 
 USER node
 
@@ -114,9 +140,9 @@ FROM base AS web
 
 RUN chown -R node:node /app
 
-COPY --from=builder --chown=node:node /app/apps/web/.next/standalone ./
-COPY --from=builder --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
-COPY --from=builder --chown=node:node /app/apps/web/public ./apps/web/public
+COPY --from=web-builder --chown=node:node /app/apps/web/.next/standalone ./
+COPY --from=web-builder --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
+COPY --from=web-builder --chown=node:node /app/apps/web/public ./apps/web/public
 
 USER node
 
@@ -137,11 +163,12 @@ FROM base AS migrator
 
 RUN chown -R node:node /app
 
-COPY --from=builder --chown=node:node /app/package.json ./package.json
-COPY --from=builder --chown=node:node /app/tsconfig.base.json ./tsconfig.base.json
-COPY --from=builder --chown=node:node /app/node_modules ./node_modules
-COPY --from=builder --chown=node:node /app/packages/contracts ./packages/contracts
-COPY --from=builder --chown=node:node /app/packages/database ./packages/database
+COPY --from=migrator-deps --chown=node:node /app/node_modules ./node_modules
+COPY --from=backend-builder --chown=node:node /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=backend-builder --chown=node:node /app/package.json ./package.json
+COPY --from=backend-builder --chown=node:node /app/tsconfig.base.json ./tsconfig.base.json
+COPY --from=backend-builder --chown=node:node /app/packages/contracts ./packages/contracts
+COPY --from=backend-builder --chown=node:node /app/packages/database ./packages/database
 
 USER node
 

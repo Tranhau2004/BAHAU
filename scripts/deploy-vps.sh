@@ -260,8 +260,9 @@ if [ ! -s "${BACKUP_FILE}" ]; then
 fi
 log "Backup saved ($(du -h "${BACKUP_FILE}" | awk '{print $1}'))."
 
-# Retain only the 7 newest pre-deploy backups
-ls -1t "${BACKUP_DIR}"/pre-deploy-*.sql.gz 2>/dev/null | tail -n +8 | xargs -r rm -f || true
+# Retain only the newest pre-deploy backups (default: 5 to conserve VPS disk)
+BACKUP_RETENTION_COUNT="${BACKUP_RETENTION_COUNT:-5}"
+ls -1t "${BACKUP_DIR}"/pre-deploy-*.sql.gz 2>/dev/null | tail -n +"$((BACKUP_RETENTION_COUNT + 1))" | xargs -r rm -f || true
 
 # -----------------------------------------------------------------------------
 # Step 6: Fail-fast Prisma migration (NEVER run prisma db push on production)
@@ -410,21 +411,41 @@ LAST_DEPLOYED_AT=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
 EOF
 chmod 600 "${STATE_FILE}"
 
-log "Pruning dangling images and retaining 3 most recent tags per service (volumes untouched)..."
-docker image prune -f >/dev/null 2>&1 || true
+IMAGE_RETENTION_COUNT="${IMAGE_RETENTION_COUNT:-2}"
+MIGRATOR_RETENTION_COUNT="${MIGRATOR_RETENTION_COUNT:-1}"
 
-for svc in api web migrator; do
+log "Disk usage before cleanup:"
+df -h / | tail -n 1 || true
+
+log "Cleaning stopped containers, dangling images, and old release tags (volumes untouched)..."
+docker container prune -f >/dev/null 2>&1 || true
+docker image prune -f >/dev/null 2>&1 || true
+docker builder prune -f --keep-storage=256MB >/dev/null 2>&1 || true
+
+# Keep 2 newest tags for api/web (active + 1 rollback tag) and 1 for one-shot migrator
+for svc in api web; do
   repo="ghcr.io/${EFFECTIVE_IMAGE_PREFIX}/${svc}"
   docker images "${repo}" --format '{{.ID}} {{.CreatedAt}}' \
     | awk '!seen[$1]++' \
     | sort -k2,3 -r \
-    | tail -n +4 \
+    | tail -n +"$((IMAGE_RETENTION_COUNT + 1))" \
     | awk '{print $1}' \
     | xargs -r docker rmi -f >/dev/null 2>&1 || true
 done
 
+migrator_repo="ghcr.io/${EFFECTIVE_IMAGE_PREFIX}/migrator"
+docker images "${migrator_repo}" --format '{{.ID}} {{.CreatedAt}}' \
+  | awk '!seen[$1]++' \
+  | sort -k2,3 -r \
+  | tail -n +"$((MIGRATOR_RETENTION_COUNT + 1))" \
+  | awk '{print $1}' \
+  | xargs -r docker rmi -f >/dev/null 2>&1 || true
+
+# Final dangling sweep after tag removals
+docker image prune -f >/dev/null 2>&1 || true
+
 # NEVER run 'docker volume prune' — protects postgres_data, bahau_storage (PKI keys), caddy_data!
-log "Disk usage summary:"
+log "Disk usage after cleanup:"
 df -h / | tail -n 1 || true
 docker system df || true
 

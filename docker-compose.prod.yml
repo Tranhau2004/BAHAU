@@ -16,14 +16,26 @@ name: bahau
 x-logging: &default-logging
   driver: json-file
   options:
-    max-size: "20m"
-    max-file: "5"
+    max-size: "10m"
+    max-file: "3"
 
 services:
   postgres:
     image: pgvector/pgvector:pg17
     container_name: bahau-postgres
     restart: unless-stopped
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=384MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - max_connections=40
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
@@ -43,7 +55,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1536M
+          memory: ${POSTGRES_MEM_LIMIT:-512M}
 
   migrator:
     image: ghcr.io/${IMAGE_PREFIX:?IMAGE_PREFIX is required}/migrator:${IMAGE_TAG:-latest}
@@ -68,6 +80,7 @@ services:
     stop_grace_period: 20s
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: ${API_NODE_OPTIONS:---max-old-space-size=320}
       PORT: 4000
       TZ: Asia/Ho_Chi_Minh
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
@@ -121,7 +134,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1024M
+          memory: ${API_MEM_LIMIT:-512M}
 
   web:
     image: ghcr.io/${IMAGE_PREFIX:?IMAGE_PREFIX is required}/web:${IMAGE_TAG:-latest}
@@ -131,6 +144,7 @@ services:
     stop_grace_period: 15s
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: ${WEB_NODE_OPTIONS:---max-old-space-size=256}
       PORT: 3000
       HOSTNAME: 0.0.0.0
       TZ: Asia/Ho_Chi_Minh
@@ -158,7 +172,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 768M
+          memory: ${WEB_MEM_LIMIT:-384M}
 
   proxy:
     image: caddy:2.9-alpine
@@ -185,7 +199,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 256M
+          memory: ${PROXY_MEM_LIMIT:-128M}
 
 networks:
   bahau_edge:
