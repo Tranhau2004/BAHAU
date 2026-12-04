@@ -418,7 +418,11 @@ export class AttendanceService {
     if (!isRealTransactionClient(db)) return;
     const workDateStr = formatWorkDateStr(workDate);
     const [k1, k2] = computeAdvisoryLockKeys(`attendance:emp-day:${employeeId}:${workDateStr}`);
-    await db.$queryRaw`SELECT pg_advisory_xact_lock(${k1}::int4, ${k2}::int4)`;
+    if (typeof (db as any).$executeRaw === "function") {
+      await db.$executeRaw`SELECT pg_advisory_xact_lock(${k1}::int4, ${k2}::int4)`;
+    } else {
+      await db.$queryRaw`SELECT pg_advisory_xact_lock(${k1}::int4, ${k2}::int4)::text`;
+    }
   }
 
   /**
