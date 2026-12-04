@@ -4,6 +4,7 @@ import { AttendanceService, type AttendanceAuditMeta } from "../services/attenda
 import {
   AttendancePolicyService,
   extractTrustedClientIp,
+  inspectTrustedClientIp,
 } from "../services/attendance-policy.service.js";
 import { AppError } from "../middlewares/error.middleware.js";
 
@@ -150,6 +151,19 @@ export async function punchAttendance(req: Request, res: Response): Promise<void
 
 export async function listAttendanceSites(req: Request, res: Response): Promise<void> {
   const data = await AttendancePolicyService.listSites();
+
+  res.status(200).json({
+    success: true,
+    data,
+    meta: {
+      timestamp: new Date().toISOString(),
+      requestId: getRequestId(req),
+    },
+  });
+}
+
+export async function getAttendanceCurrentIp(req: Request, res: Response): Promise<void> {
+  const data = inspectTrustedClientIp(req);
 
   res.status(200).json({
     success: true,

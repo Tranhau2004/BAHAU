@@ -349,10 +349,30 @@ async function runAttendanceTests() {
     const empHeaders = { Authorization: `Bearer ${empLogin.bodyJson.data.sessionId}` };
     const hrHeaders = { Authorization: `Bearer ${hrLogin.bodyJson.data.sessionId}` };
 
-    // Employee MUST be blocked from HR site policy & evidence routes (403 FORBIDDEN)
+    // Employee MUST be blocked from HR site policy, current-ip & evidence routes (403 FORBIDDEN)
     const empSitesRes = await httpRequest(`http://127.0.0.1:${testPort}/api/v1/attendance/sites`, "GET", empHeaders);
     assert.strictEqual(empSitesRes.status, 403);
     assert.strictEqual(empSitesRes.bodyJson?.error?.code, "FORBIDDEN");
+
+    const empCurrentIpRes = await httpRequest(
+      `http://127.0.0.1:${testPort}/api/v1/attendance/sites/current-ip`,
+      "GET",
+      empHeaders
+    );
+    assert.strictEqual(empCurrentIpRes.status, 403);
+    assert.strictEqual(empCurrentIpRes.bodyJson?.error?.code, "FORBIDDEN");
+
+    // HR with attendance:manage_policy CAN inspect current trusted client IP (200)
+    const hrCurrentIpRes = await httpRequest(
+      `http://127.0.0.1:${testPort}/api/v1/attendance/sites/current-ip`,
+      "GET",
+      hrHeaders
+    );
+    assert.strictEqual(hrCurrentIpRes.status, 200);
+    assert.strictEqual(hrCurrentIpRes.bodyJson?.success, true);
+    assert.strictEqual(hrCurrentIpRes.bodyJson?.data?.ip, "127.0.0.1");
+    assert.strictEqual(hrCurrentIpRes.bodyJson?.data?.cidr, "127.0.0.1/32");
+    assert.strictEqual(hrCurrentIpRes.bodyJson?.data?.isPrivateOrLoopback, true);
 
     const empEvidenceRes = await httpRequest(
       `http://127.0.0.1:${testPort}/api/v1/attendance/records/11111111-1111-4111-8111-111111111111/evidence`,

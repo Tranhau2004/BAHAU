@@ -642,3 +642,15 @@ export const AttendanceRecordEvidenceDtoSchema = z.object({
 });
 
 export type AttendanceRecordEvidenceDto = z.infer<typeof AttendanceRecordEvidenceDtoSchema>;
+
+// --- GET /attendance/sites/current-ip ---
+export const AttendanceCurrentNetworkDtoSchema = z.object({
+  ip: z.string(),
+  family: z.enum(["ipv4", "ipv6"]),
+  cidr: z.string(),
+  suggestedSubnetCidr: z.string(),
+  source: z.enum(["socket", "x-forwarded-for"]),
+  isPrivateOrLoopback: z.boolean(),
+});
+
+export type AttendanceCurrentNetworkDto = z.infer<typeof AttendanceCurrentNetworkDtoSchema>;

@@ -20,6 +20,7 @@ export type {
   AttendancePolicyVersionDto,
   AttendanceSiteDto,
   AttendanceSitesResponseDto,
+  AttendanceCurrentNetworkDto,
   CreateAttendanceSiteInput,
   UpdateAttendanceSitePolicyInput,
   AttendancePunchEvidenceDetailDto,

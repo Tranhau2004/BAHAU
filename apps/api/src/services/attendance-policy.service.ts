@@ -3,6 +3,7 @@ import type { Request } from "express";
 import { prisma, Prisma } from "@bahau/database";
 import type {
   AuthUser,
+  AttendanceCurrentNetworkDto,
   AttendancePolicyVersionDto,
   AttendanceSiteDto,
   AttendanceSitesResponseDto,
@@ -693,6 +694,63 @@ export function extractTrustedClientIp(
     ip: selected.normalized,
     parsed: selected,
     source: targetIndex === chain.length - 1 ? "socket" : "x-forwarded-for",
+  };
+}
+
+const PRIVATE_OR_LOOPBACK_CIDRS: ParsedCidr[] = [
+  "0.0.0.0/8",
+  "10.0.0.0/8",
+  "100.64.0.0/10",
+  "127.0.0.0/8",
+  "169.254.0.0/16",
+  "172.16.0.0/12",
+  "192.168.0.0/16",
+  "::/128",
+  "::1/128",
+  "fc00::/7",
+  "fe80::/10",
+]
+  .map((c) => parseCidr(c))
+  .filter((c): c is ParsedCidr => c !== null);
+
+/**
+ * Inspect the authoritative client IP of the current admin request using the exact
+ * same TRUST_PROXY policy enforced by POST /api/v1/attendance/punch.
+ */
+export function inspectTrustedClientIp(
+  reqInput: Request | RequestIpInput,
+  trustProxySpec?: string | null
+): AttendanceCurrentNetworkDto {
+  const result = extractTrustedClientIp(reqInput, trustProxySpec);
+  if (!result.ok) {
+    const httpStatus = result.errorCode === "ATTENDANCE_POLICY_UNAVAILABLE" ? 503 : 403;
+    throw new AppError(httpStatus, result.errorCode, result.message);
+  }
+
+  const isPrivateOrLoopback = PRIVATE_OR_LOOPBACK_CIDRS.some((cidr) =>
+    isIpInCidr(result.parsed, cidr)
+  );
+
+  if (result.parsed.family === 4) {
+    const subnetNetwork = (result.parsed.value & 0xffffff00) >>> 0;
+    return {
+      ip: result.ip,
+      family: "ipv4",
+      cidr: `${result.ip}/32`,
+      suggestedSubnetCidr: `${uint32ToIpv4(subnetNetwork)}/24`,
+      source: result.source,
+      isPrivateOrLoopback,
+    };
+  }
+
+  const subnetNetwork = (result.parsed.value >> 64n) << 64n;
+  return {
+    ip: result.ip,
+    family: "ipv6",
+    cidr: `${result.ip}/128`,
+    suggestedSubnetCidr: `${bigIntToCanonicalIpv6(subnetNetwork)}/64`,
+    source: result.source,
+    isPrivateOrLoopback,
   };
 }
 

@@ -4,6 +4,7 @@
  */
 
 import type {
+  AttendanceCurrentNetworkDto,
   AttendancePunchRequestInput,
   AttendancePunchResponseDto,
   AttendancePunchStatusDto,
@@ -1156,6 +1157,13 @@ class ApiClient {
 
     listSites: async () => {
       return await this.request<AttendanceSitesResponseDto>('/api/v1/attendance/sites', {
+        method: 'GET',
+        cache: 'no-store',
+      })
+    },
+
+    getCurrentIp: async () => {
+      return await this.request<AttendanceCurrentNetworkDto>('/api/v1/attendance/sites/current-ip', {
         method: 'GET',
         cache: 'no-store',
       })

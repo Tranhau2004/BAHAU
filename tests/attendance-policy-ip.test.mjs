@@ -30,6 +30,7 @@ async function runTests() {
     parseTrustProxyPolicy,
     resolveExpressTrustProxySetting,
     extractTrustedClientIp,
+    inspectTrustedClientIp,
     calculateHaversineDistanceMeters,
     evaluatePunchAgainstSites,
     computeCanonicalPunchPayloadHash,
@@ -480,8 +481,48 @@ async function runTests() {
     "   ⚠ Verified AC #13 known limitation: spoofed client GPS + valid campus IP passes server validation (documented in verification report & runbook)"
   );
 
+  // --------------------------------------------------------------------------
+  // TC-POL-08: Admin Current Network IP Inspection (GET /attendance/sites/current-ip helper)
+  // --------------------------------------------------------------------------
+  console.log("\n-> TC-POL-08: inspectTrustedClientIp (IPv4/IPv6, subnet suggestion, private warning, fail-closed)...");
+
+  const pubV4 = inspectTrustedClientIp(
+    { remoteAddress: "127.0.0.1", headers: { "x-forwarded-for": "203.162.10.25" } },
+    "loopback"
+  );
+  assert.strictEqual(pubV4.ip, "203.162.10.25");
+  assert.strictEqual(pubV4.family, "ipv4");
+  assert.strictEqual(pubV4.cidr, "203.162.10.25/32");
+  assert.strictEqual(pubV4.suggestedSubnetCidr, "203.162.10.0/24");
+  assert.strictEqual(pubV4.source, "x-forwarded-for");
+  assert.strictEqual(pubV4.isPrivateOrLoopback, false);
+
+  const pubV6 = inspectTrustedClientIp(
+    { remoteAddress: "::1", headers: { "x-forwarded-for": "2001:db8:100:1::42" } },
+    "loopback"
+  );
+  assert.strictEqual(pubV6.ip, "2001:db8:100:1::42");
+  assert.strictEqual(pubV6.family, "ipv6");
+  assert.strictEqual(pubV6.cidr, "2001:db8:100:1::42/128");
+  assert.strictEqual(pubV6.suggestedSubnetCidr, "2001:db8:100:1::/64");
+  assert.strictEqual(pubV6.isPrivateOrLoopback, false);
+
+  const localLoopback = inspectTrustedClientIp(
+    { remoteAddress: "::ffff:127.0.0.1", headers: {} },
+    "loopback"
+  );
+  assert.strictEqual(localLoopback.ip, "127.0.0.1");
+  assert.strictEqual(localLoopback.cidr, "127.0.0.1/32");
+  assert.strictEqual(localLoopback.isPrivateOrLoopback, true);
+
+  assert.throws(
+    () => inspectTrustedClientIp({ remoteAddress: "127.0.0.1", headers: {} }, "true"),
+    (err) => err?.statusCode === 503 && err?.code === "ATTENDANCE_POLICY_UNAVAILABLE"
+  );
+  console.log("   ✓ inspectTrustedClientIp IPv4/IPv6, subnet hint, private detection & fail-closed verified");
+
   console.log("\n================================================================================");
-  console.log("  ALL 7 POLICY, IP/CIDR, PROXY & GEOLOCATION UNIT TESTS PASSED!");
+  console.log("  ALL 8 POLICY, IP/CIDR, PROXY & GEOLOCATION UNIT TESTS PASSED!");
   console.log("================================================================================");
 }
 

@@ -8,6 +8,7 @@ import {
   getPunchStatus,
   punchAttendance,
   listAttendanceSites,
+  getAttendanceCurrentIp,
   createAttendanceSite,
   updateAttendanceSitePolicy,
   getAttendanceRecordEvidence,
@@ -59,6 +60,13 @@ router.get(
   requireAuth,
   requirePermission("attendance:manage_policy"),
   asyncHandler(listAttendanceSites)
+);
+
+router.get(
+  "/attendance/sites/current-ip",
+  requireAuth,
+  requirePermission("attendance:manage_policy"),
+  asyncHandler(getAttendanceCurrentIp)
 );
 
 router.post(

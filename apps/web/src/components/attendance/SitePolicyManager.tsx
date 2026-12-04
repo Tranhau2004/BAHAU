@@ -7,8 +7,10 @@ import {
   CheckCircle2,
   Clock,
   Edit3,
+  ExternalLink,
   Eye,
   History,
+  Loader2,
   MapPin,
   Plus,
   RefreshCw,
@@ -18,7 +20,9 @@ import {
   X,
 } from 'lucide-react'
 import apiClient from '../../services/api-client'
+import { SiteLocationMapPicker } from './SiteLocationMapPicker'
 import type {
+  AttendanceCurrentNetworkDto,
   AttendancePolicyVersionDto,
   AttendanceSiteDto,
   CreateAttendanceSiteInput,
@@ -137,6 +141,9 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
     latestServerVersion?: number
   } | null>(null)
   const [successBanner, setSuccessBanner] = useState<string | null>(null)
+  const [detectingIp, setDetectingIp] = useState<boolean>(false)
+  const [detectedNetwork, setDetectedNetwork] = useState<AttendanceCurrentNetworkDto | null>(null)
+  const [detectIpError, setDetectIpError] = useState<string | null>(null)
 
   const fetchSites = useCallback(async (): Promise<AttendanceSiteDto[]> => {
     if (!canManagePolicy) {
@@ -192,6 +199,8 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
     setForm(DEFAULT_CREATE_FORM)
     setFormError(null)
     setVersionConflict(null)
+    setDetectedNetwork(null)
+    setDetectIpError(null)
   }
 
   const openEditModal = (site: AttendanceSiteDto) => {
@@ -202,6 +211,43 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
     setForm(formFromSite(site))
     setFormError(null)
     setVersionConflict(null)
+    setDetectedNetwork(null)
+    setDetectIpError(null)
+  }
+
+  const appendCidrToForm = useCallback((cidrToAdd: string) => {
+    setForm((prev) => {
+      const existing = parseCidrInput(prev.allowedCidrsText)
+      const normalizedLower = cidrToAdd.trim().toLowerCase()
+      if (existing.some((item) => item.toLowerCase() === normalizedLower)) {
+        return prev
+      }
+      return {
+        ...prev,
+        allowedCidrsText: [...existing, cidrToAdd.trim()].join('\n'),
+      }
+    })
+  }, [])
+
+  const handleDetectCurrentIp = async () => {
+    setDetectIpError(null)
+    setDetectingIp(true)
+    try {
+      const res = await apiClient.attendance.getCurrentIp()
+      if (!res.ok || !res.data) {
+        setDetectIpError(
+          res.error ||
+            (res.status === 503
+              ? 'Cấu hình TRUST_PROXY của máy chủ chưa hợp lệ, không thể xác định IP tin cậy.'
+              : `Không thể lấy địa chỉ IP mạng hiện tại (HTTP ${res.status}).`)
+        )
+        return
+      }
+      setDetectedNetwork(res.data)
+      appendCidrToForm(res.data.cidr)
+    } finally {
+      setDetectingIp(false)
+    }
   }
 
   const handleReloadLatestForConflict = async () => {
@@ -560,9 +606,20 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
 
                 <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                   <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-1.5">
-                    <div className="font-semibold text-slate-700 flex items-center gap-1.5">
-                      <MapPin size={14} className="text-emerald-600" />
-                      <span>Tọa độ &amp; Bán kính khuôn viên</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-semibold text-slate-700 flex items-center gap-1.5">
+                        <MapPin size={14} className="text-emerald-600" />
+                        <span>Tọa độ &amp; Bán kính khuôn viên</span>
+                      </div>
+                      <a
+                        href={`https://www.google.com/maps?q=${selectedActivePolicy.latitude},${selectedActivePolicy.longitude}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-800 hover:underline"
+                      >
+                        <span>Bản đồ</span>
+                        <ExternalLink size={11} />
+                      </a>
                     </div>
                     <div className="font-mono text-slate-900">
                       Lat: <strong>{selectedActivePolicy.latitude}</strong> · Lng:{' '}
@@ -705,7 +762,7 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
       {/* Create / Edit Site Policy Modal */}
       {modalMode && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl space-y-5">
+          <div className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl space-y-5">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
@@ -811,6 +868,15 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
                 </label>
               </div>
 
+              <SiteLocationMapPicker
+                latitude={form.latitude}
+                longitude={form.longitude}
+                radiusMeters={form.radiusMeters}
+                onCoordinatesChange={(lat, lng) =>
+                  setForm((f) => ({ ...f, latitude: lat, longitude: lng }))
+                }
+              />
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
@@ -859,20 +925,86 @@ export function SitePolicyManager({ canManagePolicy }: SitePolicyManagerProps) {
                 </div>
               </div>
 
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Danh sách IP công cộng / CIDR IPv4 hoặc IPv6 (mỗi dòng hoặc phân tách dấu phẩy) *
-                </label>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block font-semibold text-slate-700">
+                    Danh sách IP công cộng / CIDR IPv4 hoặc IPv6 (mỗi dòng hoặc phân tách dấu phẩy) *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleDetectCurrentIp}
+                    disabled={detectingIp}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100 transition disabled:opacity-60"
+                  >
+                    {detectingIp ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <Wifi size={12} />
+                    )}
+                    <span>{detectingIp ? 'Đang kiểm tra IP...' : 'Lấy IP mạng hiện tại'}</span>
+                  </button>
+                </div>
+
+                {detectIpError && (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-800 flex items-start gap-1.5">
+                    <AlertTriangle size={13} className="shrink-0 mt-0.5" />
+                    <span>{detectIpError}</span>
+                  </div>
+                )}
+
+                {detectedNetwork && (
+                  <div
+                    className={`rounded-lg border px-3 py-2 text-[11px] space-y-1.5 ${
+                      detectedNetwork.isPrivateOrLoopback
+                        ? 'border-amber-200 bg-amber-50 text-amber-950'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Đã thêm IP hiện tại:{' '}
+                        <strong className="font-mono">{detectedNetwork.cidr}</strong>{' '}
+                        <span className="text-[10px] opacity-80">
+                          (nguồn: {detectedNetwork.source})
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => appendCidrToForm(detectedNetwork.suggestedSubnetCidr)}
+                        className="inline-flex items-center gap-1 rounded border border-current/25 bg-white/80 px-2 py-0.5 font-mono text-[10px] font-semibold hover:bg-white transition"
+                      >
+                        <Plus size={10} />
+                        <span>Thêm cả dải {detectedNetwork.suggestedSubnetCidr}</span>
+                      </button>
+                    </div>
+                    {detectedNetwork.isPrivateOrLoopback && (
+                      <p className="text-[10px] text-amber-900">
+                        Lưu ý: Đây là địa chỉ nội bộ/loopback — chỉ phù hợp khi thử nghiệm local. Ở môi trường thật, hãy cấu hình đúng{' '}
+                        <code className="font-mono font-semibold">TRUST_PROXY</code> và đứng trên mạng Wi-Fi trường để lấy IP công cộng.
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 <textarea
                   rows={3}
                   aria-label="Danh sách IP công cộng hoặc CIDR"
-                    value={form.allowedCidrsText}
+                  value={form.allowedCidrsText}
                   onChange={(e) => setForm((f) => ({ ...f, allowedCidrsText: e.target.value }))}
                   placeholder={'203.0.113.0/24\n198.51.100.10/32\n2001:db8:1::/48'}
                   className="w-full rounded-lg border border-slate-300 p-3 font-mono text-slate-800 focus:border-blue-500 focus:outline-none"
                   required
                 />
               </div>
+
+              <SiteLocationMapPicker
+                latitude={form.latitude}
+                longitude={form.longitude}
+                radiusMeters={form.radiusMeters}
+                onCoordinatesChange={(lat, lng) =>
+                  setForm((f) => ({ ...f, latitude: lat, longitude: lng }))
+                }
+              />
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
