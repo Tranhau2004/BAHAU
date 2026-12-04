@@ -95,13 +95,22 @@ interface AiLogSession {
 }
 
 const CODEX_MODEL_PRESETS = [
+  "gpt-6.1-sol",
+  "gpt-6.1-terra",
+  "gpt-6.2-sol",
+  "gpt-6.2-astra",
+  "gpt-6-sol",
+  "gpt-6-luna",
+  "gpt-6-astra",
+  "gpt-5.6-sol",
+  "gpt-5.6-terra",
+  "gpt-5.6-luna",
+  "codex-auto-review",
+  "gpt-4o",
   "gpt-4o-mini",
   "gpt-4.1-mini",
-  "gpt-4o",
-  "gpt-5-mini",
-  "gpt-6.1-sol",
   "gemini-2.5-flash",
-  "claude-3-5-sonnet-latest",
+  "claude-sonnet-4",
 ];
 
 const GROQ_MODEL_PRESETS = [
@@ -160,8 +169,8 @@ export function AdminAiControlPanel() {
   const [codexBaseUrl, setCodexBaseUrl] = useState("https://api.modelapi.vn/v1");
   const [codexApiKey, setCodexApiKey] = useState("");
   const [showCodexKey, setShowCodexKey] = useState(false);
-  const [codexPrimaryModel, setCodexPrimaryModel] = useState("gpt-4o-mini");
-  const [codexFallbackModel, setCodexFallbackModel] = useState("gpt-4.1-mini");
+  const [codexPrimaryModel, setCodexPrimaryModel] = useState("gpt-6.1-sol");
+  const [codexFallbackModel, setCodexFallbackModel] = useState("gpt-6.1-terra");
 
   const [groqApiKey, setGroqApiKey] = useState("");
   const [showGroqKey, setShowGroqKey] = useState(false);

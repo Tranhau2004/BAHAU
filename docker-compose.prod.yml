@@ -100,6 +100,7 @@ services:
       ATTENDANCE_EVIDENCE_RETENTION_DAYS: ${ATTENDANCE_EVIDENCE_RETENTION_DAYS:-90}
       UPLOAD_STORAGE_DIR: /app/storage/uploads
       PKI_KEYPAIR_PATH: /app/storage/pki/dau-keypair.json
+      AI_CONFIG_PATH: /app/storage/ai-config.json
       PKI_PRIVATE_KEY_PEM: ${PKI_PRIVATE_KEY_PEM:-}
       PKI_PUBLIC_KEY_PEM: ${PKI_PUBLIC_KEY_PEM:-}
       CODEX_API_KEY: ${CODEX_API_KEY:-}

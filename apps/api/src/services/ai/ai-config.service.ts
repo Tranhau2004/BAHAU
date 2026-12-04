@@ -7,8 +7,18 @@ import type { AiSystemConfig, MaskedAiConfig } from "./ai-types.js";
 export const AVAILABLE_CODEX_MODELS = [
   "gpt-6.1-sol",
   "gpt-6.1-terra",
+  "gpt-6.2-sol",
+  "gpt-6.2-astra",
+  "gpt-6-sol",
+  "gpt-6-luna",
+  "gpt-6-astra",
+  "gpt-5.6-sol",
+  "gpt-5.6-terra",
+  "gpt-5.6-luna",
+  "codex-auto-review",
   "gpt-4o",
   "gpt-4o-mini",
+  "gpt-4.1-mini",
   "gemini-2.5-flash",
   "claude-sonnet-4",
 ];
@@ -112,7 +122,9 @@ export class AiConfigService {
   private readonly configPath: string;
 
   constructor(configPath?: string) {
-    this.configPath = configPath ?? join(process.cwd(), ".data", "ai-config.json");
+    this.configPath =
+      configPath ??
+      (process.env.AI_CONFIG_PATH?.trim() || join(process.cwd(), ".data", "ai-config.json"));
     this.config = this.loadConfig();
   }
 
