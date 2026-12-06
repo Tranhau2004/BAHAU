@@ -1105,6 +1105,7 @@ class ApiClient {
           accuracyMeters: payload.location.accuracyMeters,
           sampledAt: payload.location.sampledAt,
         },
+        ...(payload.photoDataUrl ? { photoDataUrl: payload.photoDataUrl } : {}),
       }
       return await this.request<AttendancePunchResponseDto>('/api/v1/attendance/punch', {
         method: 'POST',
@@ -1194,6 +1195,22 @@ class ApiClient {
           cache: 'no-store',
         }
       )
+    },
+
+    /**
+     * Fetches the protected face-photo image for an attendance event.
+     * Uses the same cookie + Bearer auth as all other attendance endpoints.
+     * Returns the raw Blob on success, or null on error/404/403.
+     * @param photoUrl - relative path like `/api/v1/attendance/events/:eventId/photo`
+     */
+    getEventPhotoBlob: async (photoUrl: string): Promise<Blob | null> => {
+      try {
+        const res = await this.rawFetch(photoUrl, { method: 'GET' })
+        return res.ok ? await res.blob() : null
+      } catch (e) {
+        console.error('[ApiClient] Failed to fetch event photo:', e)
+        return null
+      }
     },
   }
 }

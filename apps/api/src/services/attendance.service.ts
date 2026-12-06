@@ -122,7 +122,7 @@ type RecordWithPunchEvents = {
     action: string;
     siteId: string;
     site?: { id: string; name: string } | null;
-    evidence?: { id: string; purgedAt: Date | null } | null;
+    evidence?: { id: string; purgedAt: Date | null; photoSizeBytes?: number | null } | null;
   }>;
 };
 
@@ -145,6 +145,10 @@ function mapRecordWithEventsDto(
     siteName = checkOutSiteName ?? checkInSiteName ?? null;
   }
 
+  const hasPhoto = events.some(
+    (e) =>
+      Boolean(e.evidence && !e.evidence.purgedAt && (e.evidence.photoSizeBytes ?? 0) > 0)
+  );
   const hasEvidence = events.some((e) => Boolean(e.evidence && !e.evidence.purgedAt));
   const isLegacySource = Boolean((r.checkInTime || r.checkOutTime) && events.length === 0);
 
@@ -168,6 +172,7 @@ function mapRecordWithEventsDto(
     checkInSiteName,
     checkOutSiteId,
     checkOutSiteName,
+    hasPhoto,
     hasEvidence,
     isLegacySource,
     createdAt: r.createdAt.toISOString(),
@@ -175,6 +180,68 @@ function mapRecordWithEventsDto(
 }
 
 export class AttendanceService {
+  /**
+   * Parse, validate, and decode a face photo data URL for punch evidence.
+   * Returns null when no photo was provided, throws 422 for invalid/corrupt data.
+   */
+  private static parsePunchPhotoDataUrl(
+    photoDataUrl?: string
+  ): { bytes: Uint8Array<ArrayBuffer>; mimeType: "image/jpeg" | "image/webp"; sizeBytes: number } | null {
+    if (!photoDataUrl) return null;
+
+    const match = /^data:(image\/(?:jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(photoDataUrl);
+    if (!match) {
+      throw new AppError(
+        422,
+        "VALIDATION_FAILED",
+        "Định dạng ảnh khuôn mặt chấm công không hợp lệ (chỉ hỗ trợ JPEG/WebP)."
+      );
+    }
+
+    const mimeType = match[1] as "image/jpeg" | "image/webp";
+    const buf = Buffer.from(match[2]!, "base64");
+
+    if (buf.length < 1 || buf.length > 1_048_576) {
+      throw new AppError(
+        422,
+        "VALIDATION_FAILED",
+        "Kích thước ảnh khuôn mặt vượt quá giới hạn cho phép (tối đa 1 MB)."
+      );
+    }
+
+    // Validate magic bytes
+    if (mimeType === "image/jpeg") {
+      if (!(buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff)) {
+        throw new AppError(
+          422,
+          "VALIDATION_FAILED",
+          "Dữ liệu ảnh khuôn mặt bị hỏng hoặc không phải tệp ảnh hợp lệ."
+        );
+      }
+    } else {
+      // image/webp
+      if (
+        !(
+          buf.length >= 12 &&
+          buf.toString("ascii", 0, 4) === "RIFF" &&
+          buf.toString("ascii", 8, 12) === "WEBP"
+        )
+      ) {
+        throw new AppError(
+          422,
+          "VALIDATION_FAILED",
+          "Dữ liệu ảnh khuôn mặt bị hỏng hoặc không phải tệp ảnh hợp lệ."
+        );
+      }
+    }
+
+    // Copy into clean Uint8Array so Prisma Bytes type is happy with strict TS
+    const bytes = new Uint8Array(new ArrayBuffer(buf.length));
+    bytes.set(buf);
+
+    return { bytes, mimeType, sizeBytes: buf.length };
+  }
+
   private static getVnDateParts(date: Date = new Date()): {
     year: number;
     month: number;
@@ -705,7 +772,7 @@ export class AttendanceService {
                 action: true,
                 siteId: true,
                 site: { select: { id: true, name: true } },
-                evidence: { select: { id: true, purgedAt: true } },
+                evidence: { select: { id: true, purgedAt: true, photoSizeBytes: true } },
               },
             },
           },
@@ -928,7 +995,7 @@ export class AttendanceService {
                       action: true,
                       siteId: true,
                       site: { select: { id: true, name: true } },
-                      evidence: { select: { id: true, purgedAt: true } },
+                      evidence: { select: { id: true, purgedAt: true, photoSizeBytes: true } },
                     },
                   },
                 },
@@ -1491,6 +1558,59 @@ export class AttendanceService {
   }
 
   /**
+   * Đồng bộ MonthlyTimesheetSummary và invalidate DRAFT/CALCULATED Payroll cho tất cả kỳ công bị ảnh hưởng bởi [startDate, endDate].
+   * Kỳ công nào chưa tồn tại trong DB thì bỏ qua (không tự khởi tạo). Kỳ bị khóa sẽ ném 409 nếu `rejectIfLocked = true`.
+   */
+  public static async syncPeriodsForDateRange(
+    employeeId: string,
+    startDate: Date,
+    endDate: Date,
+    tx: AttendanceDbClient,
+    options?: { rejectIfLocked?: boolean }
+  ): Promise<void> {
+    // Enumerate all distinct (year, month) pairs spanned by [startDate, endDate] using VN date parts,
+    // sorted chronologically (year ASC, month ASC) to keep lock ordering deterministic.
+    const { year: startYear, month: startMonth } = this.getVnDateParts(startDate);
+    const { year: endYear, month: endMonth } = this.getVnDateParts(endDate);
+
+    const pairs: Array<{ year: number; month: number }> = [];
+    let y = startYear;
+    let m = startMonth;
+    while (y < endYear || (y === endYear && m <= endMonth)) {
+      pairs.push({ year: y, month: m });
+      m++;
+      if (m > 12) {
+        m = 1;
+        y++;
+      }
+    }
+
+    for (const { year, month } of pairs) {
+      const period = await tx.attendancePeriod.findUnique({
+        where: { year_month: { year, month } },
+      });
+
+      if (options?.rejectIfLocked && period?.isLocked) {
+        throw new AppError(
+          409,
+          "PERIOD_LOCKED",
+          `Kỳ công tháng ${month}/${year} đã bị khóa, không thể thay đổi đơn ảnh hưởng đến kỳ công này.`
+        );
+      }
+
+      if (period && !period.isLocked) {
+        await this.recalculateMonthlySummary(employeeId, period.id, month, year, tx);
+        // Invalidate DRAFT/CALCULATED payroll snapshot; cast to any because payrollPeriod
+        // may not be in generated types when schema is ahead of client generation.
+        await (tx as any).payrollPeriod?.updateMany?.({
+          where: { month, year, status: { in: ["DRAFT", "CALCULATED"] } },
+          data: { snapshot: Prisma.DbNull, revision: { increment: 1 } },
+        });
+      }
+    }
+  }
+
+  /**
    * GET /attendance/punch-status — Chỉ đọc, TUYỆT ĐỐI không tạo AttendancePeriod hoặc AttendanceRecord.
    */
   public static async getPunchStatus(
@@ -1681,6 +1801,9 @@ export class AttendanceService {
     }
 
     const canonicalPayloadHash = computeCanonicalPunchPayloadHash(input);
+
+    // Validate & decode photo early so invalid images fail fast without touching DB
+    const parsedPhoto = this.parsePunchPhotoDataUrl(input.photoDataUrl);
 
     try {
       // 1. Pre-policy idempotency lookup (replays even if IP, day, policy, feature flag, or period lock changed)
@@ -1972,6 +2095,13 @@ export class AttendanceService {
                   accuracyMeters: input.location.accuracyMeters,
                   sampledAtClient: effectiveEval.sampledAt,
                   distanceMeters: effectiveEval.distanceMeters,
+                  ...(parsedPhoto
+                    ? {
+                        photoBytes: parsedPhoto.bytes,
+                        photoMimeType: parsedPhoto.mimeType,
+                        photoSizeBytes: parsedPhoto.sizeBytes,
+                      }
+                    : {}),
                 },
               });
 
@@ -2097,6 +2227,13 @@ export class AttendanceService {
                 accuracyMeters: input.location.accuracyMeters,
                 sampledAtClient: effectiveEval.sampledAt,
                 distanceMeters: effectiveEval.distanceMeters,
+                ...(parsedPhoto
+                  ? {
+                      photoBytes: parsedPhoto.bytes,
+                      photoMimeType: parsedPhoto.mimeType,
+                      photoSizeBytes: parsedPhoto.sizeBytes,
+                    }
+                  : {}),
               },
             });
 
@@ -2178,7 +2315,21 @@ export class AttendanceService {
             include: {
               site: { select: { id: true, code: true, name: true } },
               policyVersion: { select: { id: true, version: true } },
-              evidence: true,
+              evidence: {
+                select: {
+                  id: true,
+                  normalizedClientIp: true,
+                  latitude: true,
+                  longitude: true,
+                  accuracyMeters: true,
+                  sampledAtClient: true,
+                  distanceMeters: true,
+                  photoMimeType: true,
+                  photoSizeBytes: true,
+                  createdAt: true,
+                  purgedAt: true,
+                },
+              },
             },
             orderBy: { occurredAt: "asc" },
           },
@@ -2278,6 +2429,13 @@ export class AttendanceService {
                     sampledAtClient: ev.evidence.sampledAtClient.toISOString(),
                     distanceMeters: ev.evidence.distanceMeters,
                     capturedAt: ev.evidence.createdAt.toISOString(),
+                    hasPhoto: Boolean(
+                      ev.evidence.photoSizeBytes && ev.evidence.photoSizeBytes > 0
+                    ),
+                    photoUrl:
+                      ev.evidence.photoSizeBytes && ev.evidence.photoSizeBytes > 0
+                        ? `/api/v1/attendance/events/${ev.id}/photo`
+                        : null,
                   }
                 : null,
           };
@@ -2290,6 +2448,93 @@ export class AttendanceService {
       }
       throw err;
     }
+  }
+
+  /**
+   * GET /attendance/events/:eventId/photo — Trả về ảnh khuôn mặt chấm công dưới dạng binary image.
+   * Kiểm tra phạm vi RBAC tương tự getRecordEvidence.
+   */
+  public static async getEventPhoto(
+    eventId: string,
+    currentUser: AuthUser
+  ): Promise<{ bytes: Buffer; mimeType: string; filename: string }> {
+    const event = await prisma.attendancePunchEvent.findUnique({
+      where: { id: eventId },
+      include: {
+        employee: {
+          select: {
+            id: true,
+            employeeCode: true,
+            assignments: {
+              where: { status: "ACTIVE" },
+              select: { unitId: true },
+            },
+          },
+        },
+        evidence: {
+          select: {
+            photoBytes: true,
+            photoMimeType: true,
+            purgedAt: true,
+          },
+        },
+      },
+    });
+
+    if (!event) {
+      throw new AppError(404, "RECORD_NOT_FOUND", "Không tìm thấy sự kiện chấm công yêu cầu.");
+    }
+
+    // RBAC scope check (same logic as getRecordEvidence)
+    const isGlobalScope = currentUser.roles.some((r) =>
+      ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
+    );
+
+    const isOwner = currentUser.employeeId === event.employeeId;
+
+    if (!isGlobalScope && !isOwner) {
+      if (!currentUser.unitsManaged || currentUser.unitsManaged.length === 0) {
+        throw new AppError(
+          403,
+          "FORBIDDEN",
+          "Bạn không có phạm vi quản lý đơn vị để xem ảnh chấm công."
+        );
+      }
+
+      const allowedUnitIds = new Set<string>();
+      for (const managedId of currentUser.unitsManaged) {
+        allowedUnitIds.add(managedId);
+        const descendants = await UnitService.getDescendantUnitIds(managedId);
+        descendants.forEach((d) => allowedUnitIds.add(d));
+      }
+
+      const inScope = event.employee.assignments.some((a) => allowedUnitIds.has(a.unitId));
+      if (!inScope) {
+        throw new AppError(
+          403,
+          "FORBIDDEN",
+          "Bạn chỉ được phép xem ảnh chấm công của nhân sự thuộc đơn vị mình quản lý."
+        );
+      }
+    }
+
+    if (!event.evidence || event.evidence.purgedAt || !event.evidence.photoBytes) {
+      throw new AppError(
+        404,
+        "RECORD_NOT_FOUND",
+        "Sự kiện chấm công này không có ảnh khuôn mặt hoặc ảnh đã hết thời hạn lưu trữ."
+      );
+    }
+
+    const mimeType = event.evidence.photoMimeType || "image/jpeg";
+    const ext = mimeType === "image/webp" ? "webp" : "jpg";
+    const filename = `punch-photo-${eventId}.${ext}`;
+
+    return {
+      bytes: Buffer.from(event.evidence.photoBytes),
+      mimeType,
+      filename,
+    };
   }
 
   /**

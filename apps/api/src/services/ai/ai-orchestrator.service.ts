@@ -50,7 +50,7 @@ export class AiOrchestratorService {
   constructor(
     private readonly loopService: Pick<AgentLoopService, "run"> = agentLoopService,
     private readonly logService: Pick<AiLogService, "withChatSession" | "recordTurn" | "markEscalated" | "submitDraft"> = aiLogService,
-    private readonly quotaService: Pick<AiQuotaService, "reserve"> = aiQuotaService
+    private readonly quotaService: Pick<AiQuotaService, "reserve" | "release"> = aiQuotaService
   ) {}
 
   private async submitLeaveDraft(authUser: AuthUser, draft: AiLeaveDraftPayload) {
@@ -400,10 +400,18 @@ export class AiOrchestratorService {
     }
 
     // 3. Kiểm tra hạn mức lượt hỏi AI hàng ngày
+    // reserve() throws 429 if the limit is already reached; quota is incremented here.
     this.quotaService.reserve(authUser.id);
 
     // 4. Thực thi Agent ReAct Loop
-    const response = await this.loopService.run(authUser, input, emit);
+    // If the loop throws without producing any real response, refund the quota unit.
+    let response: AiChatResponse;
+    try {
+      response = await this.loopService.run(authUser, input, emit);
+    } catch (loopErr) {
+      this.quotaService.release(authUser.id);
+      throw loopErr;
+    }
 
     this.logService.recordTurn(
       effectiveSessionId,

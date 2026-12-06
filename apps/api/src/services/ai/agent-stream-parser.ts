@@ -48,11 +48,23 @@ export async function parseOpenAiSseStream(
     }
   };
 
+  // Both plain and backtick-wrapped variants: `[FOLLOWUPS: ... ]`
+  const FOLLOWUP_TARGETS = ["[FOLLOWUPS:", "`[FOLLOWUPS:"] as const;
+
+  const findFollowupIdx = (upper: string): number => {
+    let earliest = -1;
+    for (const t of FOLLOWUP_TARGETS) {
+      const idx = upper.indexOf(t);
+      if (idx !== -1 && (earliest === -1 || idx < earliest)) earliest = idx;
+    }
+    return earliest;
+  };
+
   const pushTextDelta = (chunk: string) => {
     textDeltaBuffer += chunk;
     const upperBuffer = textDeltaBuffer.toUpperCase();
 
-    const followupIdx = upperBuffer.indexOf("[FOLLOWUPS:");
+    const followupIdx = findFollowupIdx(upperBuffer);
     if (followupIdx !== -1) {
       if (followupIdx > 0) {
         onTextDelta?.(textDeltaBuffer.slice(0, followupIdx));
@@ -61,14 +73,16 @@ export async function parseOpenAiSseStream(
       return;
     }
 
-    const TARGET = "[FOLLOWUPS:";
+    // Check if the buffer tail is a prefix of any FOLLOWUP_TARGETS
     let matchedPrefixLen = 0;
-    const maxLen = Math.min(TARGET.length - 1, upperBuffer.length);
-    for (let len = maxLen; len >= 1; len--) {
-      const prefix = TARGET.slice(0, len);
-      if (upperBuffer.endsWith(prefix)) {
-        matchedPrefixLen = len;
-        break;
+    for (const TARGET of FOLLOWUP_TARGETS) {
+      const maxLen = Math.min(TARGET.length - 1, upperBuffer.length);
+      for (let len = maxLen; len >= 1; len--) {
+        const prefix = TARGET.slice(0, len);
+        if (upperBuffer.endsWith(prefix)) {
+          if (len > matchedPrefixLen) matchedPrefixLen = len;
+          break;
+        }
       }
     }
 
@@ -148,7 +162,8 @@ export async function parseOpenAiSseStream(
     const upperRemaining = textDeltaBuffer.toUpperCase();
     const isFollowup =
       upperRemaining.startsWith("[FOLLOWUPS:") ||
-      upperRemaining.startsWith("[FOLLOWUPS");
+      upperRemaining.startsWith("[FOLLOWUPS") ||
+      upperRemaining.startsWith("`[FOLLOWUPS:");
     if (!isFollowup) {
       onTextDelta(textDeltaBuffer);
       textDeltaBuffer = "";

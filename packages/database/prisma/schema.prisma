@@ -1413,6 +1413,9 @@ model AttendancePunchEvidence {
   accuracyMeters     Float
   sampledAtClient    DateTime  @db.Timestamptz
   distanceMeters     Float
+  photoBytes         Bytes?
+  photoMimeType      String?   @db.VarChar(32)
+  photoSizeBytes     Int?
   createdAt          DateTime  @default(now()) @db.Timestamptz
   purgedAt           DateTime? @db.Timestamptz
 

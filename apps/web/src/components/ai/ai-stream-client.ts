@@ -234,6 +234,7 @@ export async function streamAiChat(
     let completedData: AiChatResponsePayload | null = null;
     let quotaError: string | null = null;
     let streamError = false;
+    let streamErrorMsg: string | null = null;
 
     const processEventBlock = (block: string) => {
       const lines = block.split(/\r?\n/);
@@ -279,7 +280,7 @@ export async function streamAiChat(
           break;
         }
         case "delta": {
-          const chunk = String(parsed?.chunk ?? parsed?.delta ?? parsed?.content ?? "");
+          const chunk = String(parsed?.text ?? parsed?.chunk ?? parsed?.delta ?? parsed?.content ?? "");
           if (chunk) callbacks.onDelta(chunk);
           break;
         }
@@ -295,7 +296,17 @@ export async function streamAiChat(
           ) {
             quotaError =
               parsed?.message ||
-              "Bạn đã đạt giới hạn lượt sử dụng Trợ lý AI trong ngày.";
+              "Bạn đã đạt giới hạn lượt hỏi AI hôm nay.";
+          } else if (
+            parsed?.status &&
+            parsed.status >= 400 &&
+            parsed.status < 500
+          ) {
+            // 4xx client errors — do NOT retry with a duplicate POST
+            streamError = true;
+            streamErrorMsg =
+              parsed?.message ||
+              `Yêu cầu không hợp lệ hoặc không có quyền truy cập (HTTP ${parsed.status}).`;
           } else {
             streamError = true;
           }
@@ -346,6 +357,11 @@ export async function streamAiChat(
 
     if (completedData && !streamError) {
       return { kind: "ok", data: completedData };
+    }
+
+    // 4xx errors from SSE — return directly, no duplicate POST fallback
+    if (streamError && streamErrorMsg) {
+      return { kind: "error", error: streamErrorMsg };
     }
 
     return fallbackNonStreamingChat(params);

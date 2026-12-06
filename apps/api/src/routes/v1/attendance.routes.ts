@@ -12,6 +12,7 @@ import {
   createAttendanceSite,
   updateAttendanceSitePolicy,
   getAttendanceRecordEvidence,
+  getAttendanceEventPhoto,
   retireLegacyAttendanceEndpoint,
 } from "../../controllers/attendance.controller.js";
 import {
@@ -32,6 +33,7 @@ import {
   UpdateAttendanceSitePolicySchema,
   AttendanceSiteIdParamSchema,
   AttendanceRecordIdParamSchema,
+  AttendancePunchEventIdParamSchema,
 } from "@bahau/contracts";
 
 const router = Router();
@@ -93,6 +95,15 @@ router.get(
   requirePermission("attendance:view_evidence"),
   validateParams(AttendanceRecordIdParamSchema),
   asyncHandler(getAttendanceRecordEvidence)
+);
+
+// Xem ảnh khuôn mặt chấm công của một sự kiện (kiểm tra phạm vi RBAC)
+router.get(
+  "/attendance/events/:eventId/photo",
+  requireAuth,
+  requirePermission("attendance:view_evidence"),
+  validateParams(AttendancePunchEventIdParamSchema),
+  asyncHandler(getAttendanceEventPhoto)
 );
 
 // Lấy dữ liệu chấm công cá nhân theo tháng (Lớp 1, 2, 3)

@@ -180,7 +180,14 @@ function scorePolicies(
     }
 
     // 3. Khớp số hiệu văn bản (documentNo)
-    if (docNoNorm && (qNorm.includes(docNoNorm) || docNoNorm.includes(qNorm))) {
+    // Only award +5 for docNo.includes(query) when query is specific enough:
+    // at least 4 chars and not a bare integer like "1" or "2024"
+    const docNoMatchesQuery =
+      docNoNorm &&
+      qNorm.length >= 4 &&
+      !/^\d+$/.test(qNorm) &&
+      docNoNorm.includes(qNorm);
+    if (docNoNorm && (qNorm.includes(docNoNorm) || docNoMatchesQuery)) {
       score += 5;
     }
 
@@ -491,14 +498,9 @@ export async function runAgentDeterministicFallback(
     });
   }
 
-  // 4. Trả lời mặc định
+  // 4. Trả lời mặc định — no sources attached for a generic greeting
   return finalize({
     reply: `Tôi là **Trợ lý ảo AI Quản trị Nhân sự DAU** của Trường Đại học Kiến trúc Đà Nẵng.\n\nTôi có thể hỗ trợ Thầy/Cô các tác vụ sau:\n1. **Tra cứu Quy chế & Định mức**: Định mức giờ chuẩn giảng viên KTS (QĐ 128), chế độ nghỉ hè và nghỉ phép thường niên (QĐ 45), quy định nâng lương (QyĐ 89), quy chế KPI (QĐ 210), tỷ lệ BHXH (10.5% / 21.5%).\n2. **Tra cứu Số dư Cá nhân**: Kiểm tra số dư phép thường niên năm hiện tại, bảng công, phiếu lương và hồ sơ nhân sự.\n3. **Hỗ trợ Soạn đơn Thông minh**: Soạn thảo đơn xin nghỉ phép kèm bước xác nhận trước khi gửi.\n\nThầy/Cô vui lòng đặt câu hỏi chi tiết hơn để tôi có thể hỗ trợ tốt nhất!`,
-    sources: POLICY_KNOWLEDGE_DEFAULTS.slice(0, 2).map((p) => ({
-      documentNo: p.documentNo,
-      title: p.title,
-      category: p.category,
-      excerpt: p.chunkText.slice(0, 150) + "...",
-    })),
+    sources: [],
   });
 }

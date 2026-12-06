@@ -87,7 +87,11 @@ export class AiController {
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Đã xảy ra lỗi khi xử lý yêu cầu AI.";
-      writeEvent({ type: "error", message });
+      if (error instanceof AppError) {
+        writeEvent({ type: "error", message, status: error.statusCode, code: error.code });
+      } else {
+        writeEvent({ type: "error", message });
+      }
     } finally {
       if (!res.writableEnded) {
         res.end();

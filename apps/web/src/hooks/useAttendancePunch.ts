@@ -27,6 +27,7 @@ export interface PendingPunchAttempt {
   idempotencyKey: string
   location: AttendancePunchLocation
   createdAtIso: string
+  photoDataUrl?: string
 }
 
 export interface NormalizedPunchAvailability {
@@ -272,6 +273,7 @@ export function useAttendancePunch(options: UseAttendancePunchOptions = {}) {
         action: attempt.action,
         idempotencyKey: attempt.idempotencyKey,
         location: attempt.location,
+        ...(attempt.photoDataUrl ? { photoDataUrl: attempt.photoDataUrl } : {}),
       }
 
       const res = await apiClient.attendance.punch(payload)
@@ -373,7 +375,7 @@ export function useAttendancePunch(options: UseAttendancePunchOptions = {}) {
    * 3. Sends strict POST /api/v1/attendance/punch payload
    */
   const startFreshPunch = useCallback(
-    async (action: AttendancePunchAction) => {
+    async (action: AttendancePunchAction, photoDataUrl?: string) => {
       if (inFlightRef.current) return
       inFlightRef.current = true
       setPendingAttempt(null)
@@ -406,6 +408,7 @@ export function useAttendancePunch(options: UseAttendancePunchOptions = {}) {
         idempotencyKey: generateIdempotencyKey(),
         location: geo.location,
         createdAtIso: new Date().toISOString(),
+        ...(photoDataUrl ? { photoDataUrl } : {}),
       }
 
       // Release guard briefly so executePunchRequest acquires it cleanly

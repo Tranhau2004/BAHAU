@@ -16,7 +16,7 @@ import type {
 } from "@bahau/contracts";
 
 export class ContractService {
-  private static readonly MANAGE_ROLES = ["ROLE_HR_OFFICER", "ROLE_RECTOR"];
+  private static readonly MANAGE_ROLES = ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"];
 
   private static assertAuthenticated(currentUser?: AuthUser): AuthUser {
     if (!currentUser) {

@@ -29,7 +29,6 @@ export interface AgentToolExecutionResult {
 const ALLOWED_NAVIGATION_PATHS = new Set<string>([
   "/dashboard",
   "/attendance",
-  "/checkin",
   "/leave",
   "/payroll",
   "/employees",
@@ -362,11 +361,12 @@ export class AgentToolExecutorService {
       }
 
       case "get_pending_approvals": {
-        if (!isHrOrAdminUser(authUser)) {
+        const isUnitHead = (authUser.roles || []).includes("ROLE_UNIT_HEAD");
+        if (!isHrOrAdminUser(authUser) && !isUnitHead) {
           return {
             summary: "Không có quyền truy cập",
             output: {
-              error: "FORBIDDEN: Chỉ Phòng TCHC, Ban Giám hiệu hoặc Quản trị hệ thống mới có quyền xem hàng đợi phê duyệt.",
+              error: "FORBIDDEN: Chỉ Trưởng đơn vị, Phòng TCHC, Ban Giám hiệu hoặc Quản trị hệ thống mới có quyền xem hàng đợi phê duyệt.",
             },
           };
         }
@@ -647,7 +647,14 @@ export class AgentToolExecutorService {
             },
           };
         } catch {
-          // Fallback khi DB offline hoặc lỗi kết nối: tìm trong danh bạ DEFAULT_FACULTY_MEMBERS (hỗ trợ không dấu)
+          // In production, never expose mock data — return a clean DB error.
+          if (process.env.NODE_ENV === "production") {
+            return {
+              summary: "Lỗi truy vấn cơ sở dữ liệu",
+              output: { error: "Không thể truy vấn cơ sở dữ liệu nhân sự lúc này." },
+            };
+          }
+          // Dev/test only: fallback to DEFAULT_FACULTY_MEMBERS when DB is offline
           const qNorm = normalizeVietnamese(query);
           const fallbackMatches = DEFAULT_FACULTY_MEMBERS.filter((m) => {
             const code = normalizeVietnamese(m.employeeCode || "");
@@ -706,6 +713,7 @@ export class AgentToolExecutorService {
           unitName?: string;
           positionName?: string;
         } | null = null;
+        let dbConnectionFailed = false;
 
         // 1. Tìm qua Prisma DB trước
         try {
@@ -737,12 +745,30 @@ export class AgentToolExecutorService {
               positionName: dbEmp.assignments[0]?.position?.name,
             };
           }
+          // DB responded but returned null → employee does not exist; do NOT fall back to mock data
         } catch {
-          // DB offline
+          // DB offline or connection error
+          dbConnectionFailed = true;
         }
 
-        // 2. Nếu chưa thấy, fallback sang DEFAULT_FACULTY_MEMBERS (hỗ trợ tên không dấu)
-        if (!targetEmployee) {
+        // 2. If DB succeeded but returned null → record not found (no mock fallback)
+        if (!dbConnectionFailed && !targetEmployee) {
+          return {
+            summary: "Không tìm thấy nhân sự",
+            output: {
+              error: "Không tìm thấy hồ sơ nhân sự khớp với mã/họ tên yêu cầu.",
+            },
+          };
+        }
+
+        // 3. DB connection failed → in production return error; in dev use DEFAULT_FACULTY_MEMBERS
+        if (dbConnectionFailed && !targetEmployee) {
+          if (process.env.NODE_ENV === "production") {
+            return {
+              summary: "Lỗi truy vấn cơ sở dữ liệu",
+              output: { error: "Không thể truy vấn cơ sở dữ liệu nhân sự lúc này." },
+            };
+          }
           const codeNorm = normalizeVietnamese(employeeCode);
           const nameNorm = normalizeVietnamese(employeeName);
           const targetFaculty = DEFAULT_FACULTY_MEMBERS.find((m) => {

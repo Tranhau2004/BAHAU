@@ -1,10 +1,12 @@
 'use client'
 
+import { useState } from 'react'
 import Link from 'next/link'
 import {
   AlertCircle,
   AlertTriangle,
   Building2,
+  Camera,
   CheckCircle2,
   Clock,
   FileEdit,
@@ -18,6 +20,7 @@ import {
   ShieldCheck,
   Wifi,
 } from 'lucide-react'
+import { PunchCameraModal } from './PunchCameraModal'
 import type { AuthUser } from '../../context/AuthContext'
 import type {
   AttendancePunchAction,
@@ -125,7 +128,7 @@ export interface PersonalPunchCardProps {
   retryCountdown: number
   serverNowMs: number
   onRefreshStatus: () => void
-  onPunch: (action: AttendancePunchAction) => void
+  onPunch: (action: AttendancePunchAction, photoDataUrl?: string) => void
   onRetryPreserved: () => void
   onVerifyPending: () => void
   onDiscardPending: () => void
@@ -155,6 +158,8 @@ export function PersonalPunchCard({
   onDiscardPending,
   onOpenAdjustment,
 }: PersonalPunchCardProps) {
+  const [cameraAction, setCameraAction] = useState<AttendancePunchAction | null>(null)
+
   const employeeName = punchStatus?.employee?.fullName || user?.fullName || 'Cán bộ DAU'
   const employeeCode = punchStatus?.employee?.employeeCode || user?.employeeCode || user?.code || '—'
   const employeeUnit = user?.unitName || user?.title || 'Trường ĐH Kiến trúc Đà Nẵng'
@@ -322,6 +327,9 @@ export function PersonalPunchCard({
             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-emerald-800 border border-emerald-200">
               <MapPin size={12} /> GPS trong khuôn viên
             </span>
+            <span className="inline-flex items-center gap-1 rounded-md bg-violet-50 px-2 py-0.5 text-violet-800 border border-violet-200">
+              <Camera size={12} /> Ảnh khuôn mặt
+            </span>
           </div>
           <div className="mt-1.5 text-[11px] text-slate-500">
             Chấm công cho chính tài khoản đang đăng nhập
@@ -334,7 +342,7 @@ export function PersonalPunchCard({
         {!hasCheckedIn && (
           <button
             type="button"
-            onClick={() => onPunch('IN')}
+            onClick={() => setCameraAction('IN')}
             disabled={!canClickCheckIn}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 active:bg-emerald-800 transition disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed"
           >
@@ -361,7 +369,7 @@ export function PersonalPunchCard({
         {hasCheckedIn && !hasCheckedOut && (
           <button
             type="button"
-            onClick={() => onPunch('OUT')}
+            onClick={() => setCameraAction('OUT')}
             disabled={!canClickCheckOut}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-blue-800 active:bg-blue-900 transition disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed"
           >
@@ -549,7 +557,7 @@ export function PersonalPunchCard({
               onClick={() => {
                 const action = pendingAttempt.action
                 onDiscardPending()
-                onPunch(action)
+                setCameraAction(action)
               }}
               disabled={isBusy}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 transition disabled:opacity-50"
@@ -627,7 +635,7 @@ export function PersonalPunchCard({
             {errorGuide.canRetryFreshLocation && availability.nextAction && !isPeriodLocked && (
               <button
                 type="button"
-                onClick={() => onPunch(availability.nextAction!)}
+                onClick={() => setCameraAction(availability.nextAction!)}
                 disabled={isBusy || retryCountdown > 0}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 font-semibold text-white hover:bg-slate-800 transition disabled:opacity-50"
               >
@@ -654,17 +662,31 @@ export function PersonalPunchCard({
         </div>
       )}
 
-      {/* Privacy Notice (§2 & §8 — no background tracking, no camera/biometrics) */}
+      {/* Privacy Notice (§2 & §8 — no background tracking, camera only on punch) */}
       <div className="rounded-xl border border-slate-200/80 bg-slate-50/90 px-3.5 py-2.5 text-[11px] text-slate-600 flex items-start gap-2 leading-relaxed">
         <ShieldCheck size={15} className="text-emerald-600 shrink-0 mt-0.5" />
         <span>
-          <strong>Thông báo quyền riêng tư:</strong> Trình duyệt chỉ lấy vị trí GPS khi bạn bấm nút{' '}
+          <strong>Thông báo quyền riêng tư:</strong> Trình duyệt chỉ lấy vị trí GPS và ảnh khuôn mặt khi bạn bấm nút{' '}
           <strong>Vào ca</strong> hoặc <strong>Tan ca</strong> để xác minh khuôn viên cơ sở cùng địa
-          chỉ IP mạng trường. Hệ thống không theo dõi vị trí nền, không sử dụng camera hay xác thực
-          sinh trắc học. Lỗi xác minh vị trí/mạng không tự tạo ngày vắng và không trực tiếp trừ
-          lương.
+          chỉ IP mạng trường. Ảnh chỉ được chụp một lần tại thời điểm chấm công, không lưu tại thiết bị và không
+          sử dụng nhận diện sinh trắc học tự động. Hệ thống không theo dõi vị trí hoặc camera nền.
+          Lỗi xác minh không tự tạo ngày vắng và không trực tiếp trừ lương.
         </span>
       </div>
+
+      {/* Camera Modal — only mounts when cameraAction is set */}
+      <PunchCameraModal
+        action={cameraAction}
+        employeeName={employeeName}
+        employeeCode={employeeCode}
+        isSubmitting={isBusy}
+        onConfirm={(photoDataUrl) => {
+          const action = cameraAction!
+          setCameraAction(null)
+          onPunch(action, photoDataUrl)
+        }}
+        onClose={() => setCameraAction(null)}
+      />
     </section>
   )
 }

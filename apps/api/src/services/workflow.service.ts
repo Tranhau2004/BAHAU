@@ -855,14 +855,37 @@ export class WorkflowService {
                 tx
               );
             }
+
+            // Đồng bộ bảng công tổng hợp cho tất cả kỳ công bị ảnh hưởng; ném 409 nếu kỳ đã khóa
+            await AttendanceService.syncPeriodsForDateRange(
+              leave.employeeId,
+              leave.startDate,
+              leave.endDate,
+              tx,
+              { rejectIfLocked: true }
+            );
           }
         } else if (step.instance.module === "BUSINESS_TRIP") {
+          const trip = await tx.businessTripRequest.findUnique({
+            where: { id: step.instance.recordId },
+            select: { id: true, employeeId: true, startDate: true, endDate: true },
+          });
           const tripUpdate = await tx.businessTripRequest.updateMany({
             where: { id: step.instance.recordId, status: "PENDING" },
             data: { status: "APPROVED" },
           });
           if (tripUpdate.count === 0) {
             throw new AppError(409, "CONFLICT_STATE", "Đơn công tác đã được xử lý trước đó.");
+          }
+          // Đồng bộ bảng công tổng hợp cho tất cả kỳ công bị ảnh hưởng; ném 409 nếu kỳ đã khóa
+          if (trip) {
+            await AttendanceService.syncPeriodsForDateRange(
+              trip.employeeId,
+              trip.startDate,
+              trip.endDate,
+              tx,
+              { rejectIfLocked: true }
+            );
           }
         } else if (step.instance.module === "ATTENDANCE_ADJUSTMENT") {
           const adj = await tx.attendanceAdjustmentRequest.findUnique({
@@ -940,6 +963,13 @@ export class WorkflowService {
               year,
               tx
             );
+
+            // Invalidate DRAFT/CALCULATED payroll snapshot cho kỳ lương tương ứng
+            // Cast to any because payrollPeriod may not be in generated types when schema is ahead.
+            await (tx as any).payrollPeriod?.updateMany?.({
+              where: { month, year, status: { in: ["DRAFT", "CALCULATED"] } },
+              data: { snapshot: Prisma.DbNull, revision: { increment: 1 } },
+            });
           }
         }
       });

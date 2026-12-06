@@ -35,7 +35,16 @@ import {
   type AiSessionMessage,
 } from "./ai-session-history";
 
-function getPathSuggestions(pathname: string): { title: string; prompts: string[] } {
+function getPathSuggestions(
+  pathname: string,
+  userRoles?: string[]
+): { title: string; prompts: string[] } {
+  const roles = userRoles ?? [];
+  const isHrOrAdmin = roles.some(
+    (r) => r === "ROLE_HR_OFFICER" || r === "ROLE_RECTOR" || r === "ROLE_SYSADMIN"
+  );
+  const isAdmin = roles.includes("ROLE_SYSADMIN");
+
   if (pathname.startsWith("/payroll")) {
     return {
       title: "Gợi ý nghiệp vụ Tiền lương & BHXH",
@@ -46,13 +55,13 @@ function getPathSuggestions(pathname: string): { title: string; prompts: string[
       ],
     };
   }
-  if (pathname.startsWith("/attendance") || pathname.startsWith("/checkin")) {
+  if (pathname.startsWith("/attendance")) {
     return {
       title: "Gợi ý nghiệp vụ Chấm công & Giờ làm",
       prompts: [
         "Soạn giải trình chấm công quên check-in hôm nay",
         "Xem tổng số giờ công & đi muộn tháng này",
-        "Quy định phạt vi phạm chấm công (QĐ 128)",
+        "Quy định chấm công & xử lý vi phạm (CC-DAU-2026)",
       ],
     };
   }
@@ -67,6 +76,16 @@ function getPathSuggestions(pathname: string): { title: string; prompts: string[
     };
   }
   if (pathname.startsWith("/contracts") || pathname.startsWith("/employees")) {
+    if (!isHrOrAdmin) {
+      return {
+        title: "Gợi ý câu hỏi nhanh",
+        prompts: [
+          "Tôi còn bao nhiêu ngày phép trong năm nay?",
+          "Xem bảng công và phiếu lương kỳ gần nhất",
+          "Định mức giờ chuẩn giảng viên KTS (QĐ 128)?",
+        ],
+      };
+    }
     return {
       title: "Gợi ý nghiệp vụ Hồ sơ & Hợp đồng",
       prompts: [
@@ -77,12 +96,22 @@ function getPathSuggestions(pathname: string): { title: string; prompts: string[
     };
   }
   if (pathname.startsWith("/admin")) {
+    if (!isAdmin) {
+      return {
+        title: "Gợi ý câu hỏi nhanh",
+        prompts: [
+          "Tôi còn bao nhiêu ngày phép trong năm nay?",
+          "Xem bảng công và phiếu lương kỳ gần nhất",
+          "Định mức giờ chuẩn giảng viên KTS (QĐ 128)?",
+        ],
+      };
+    }
     return {
-      title: "Gợi ý Quản trị & Hệ thống",
+      title: "Gợi ý Quản trị Nhân sự",
       prompts: [
-        "Tổng quan hệ thống, outbox và hàng đợi job",
-        "Tình trạng cấu hình AI Gateway & API Key",
-        "Quy chế đánh giá KPI tối đa 20% Loại A (QĐ 210)",
+        "Danh sách đơn đang chờ phê duyệt",
+        "Cảnh báo hợp đồng lao động sắp hết hạn",
+        "Tổng hợp biến động nhân sự toàn trường",
       ],
     };
   }
@@ -141,7 +170,17 @@ function FloatingAiConversation({ userId }: { userId: string }) {
     }
   }, [isOpen, messages, streamingContent, liveTraces, isStreaming]);
 
-  const pathSuggestions = useMemo(() => getPathSuggestions(pathname || "/"), [pathname]);
+  const pathSuggestions = useMemo(
+    () => getPathSuggestions(pathname || "/", user?.roles),
+    [pathname, user?.roles]
+  );
+
+  const latestAssistantIndex = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "assistant") return i;
+    }
+    return -1;
+  }, [messages]);
 
   // Only show when authenticated and not on full /ai-assistant page
   if (pathname === "/ai-assistant") {
@@ -225,8 +264,10 @@ function FloatingAiConversation({ userId }: { userId: string }) {
         role: "assistant",
         content: result.data.reply,
         timestamp: formatAiTime(),
+        sources: result.data.sources,
         toolTraces: result.data.toolTraces,
         proposedActions: result.data.proposedActions,
+        quickFollowUps: result.data.quickFollowUps,
         excludeFromHistory: refused,
       };
 
@@ -314,7 +355,7 @@ function FloatingAiConversation({ userId }: { userId: string }) {
 
           {/* Messages Scroll Area */}
           <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-3.5 bg-slate-50/50">
-            {messages.map((m) => {
+            {messages.map((m, msgIdx) => {
               const isUser = m.role === "user";
               const isAdmin = m.role === "admin";
               return (
@@ -343,6 +384,21 @@ function FloatingAiConversation({ userId }: { userId: string }) {
                       <AiMarkdown content={m.content} />
                     )}
 
+                    {/* Compact policy citation badges */}
+                    {!isUser && m.sources && m.sources.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {m.sources.map((src, i) => (
+                          <span
+                            key={i}
+                            title={`${src.title}: ${src.excerpt}`}
+                            className="inline-flex items-center rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 text-[10px] font-bold text-blue-800 cursor-default"
+                          >
+                            {src.documentNo}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
                     {m.proposedActions &&
                       m.proposedActions.length > 0 &&
                       m.proposedActions.map((action, aIdx) => (
@@ -363,6 +419,28 @@ function FloatingAiConversation({ userId }: { userId: string }) {
                         />
                       ))}
                   </div>
+
+                  {/* Quick follow-up pills — only on latest assistant message */}
+                  {!isStreaming &&
+                    !isUser &&
+                    msgIdx === latestAssistantIndex &&
+                    m.quickFollowUps &&
+                    m.quickFollowUps.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1 max-w-[90%]">
+                        {m.quickFollowUps.map((followUp) => (
+                          <button
+                            key={followUp}
+                            type="button"
+                            onClick={() => handleSend(followUp)}
+                            disabled={isStreaming}
+                            className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50/70 px-2.5 py-0.5 text-[10px] font-semibold text-indigo-900 hover:bg-indigo-100 transition cursor-pointer disabled:opacity-50"
+                          >
+                            <Lightbulb size={9} className="text-indigo-500" />
+                            <span>{followUp}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                 </div>
               );
             })}

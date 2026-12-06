@@ -1,8 +1,6 @@
 import { parseOpenAiSseStream } from "./agent-stream-parser.js";
 import type { CandidateSpec, LlmToolCall, LlmToolMessage, LlmToolStepResult } from "./ai-types.js";
 
-const STREAM_IDLE_TIMEOUT_MS = 180_000;
-
 function stripImagesFromMessages(messages: LlmToolMessage[]): LlmToolMessage[] {
   return messages.map((msg) => {
     if (!Array.isArray(msg.content)) return msg;
@@ -72,7 +70,8 @@ async function postChatCompletions(
   onTextDelta?: (text: string) => void
 ): Promise<Omit<LlmToolStepResult, "modelUsed" | "fallbackTier">> {
   const controller = new AbortController();
-  const idleMs = Math.max(candidate.timeoutMs, STREAM_IDLE_TIMEOUT_MS);
+  // Clamp to [5s, 60s] so each tier times out cleanly before Nginx's 60s proxy timeout
+  const idleMs = Math.max(5_000, Math.min(candidate.timeoutMs, 60_000));
   let timer = setTimeout(() => controller.abort(), idleMs);
   const resetWatchdog = () => {
     clearTimeout(timer);

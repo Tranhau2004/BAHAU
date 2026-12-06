@@ -3,6 +3,7 @@ import { AppError } from "../middlewares/error.middleware.js";
 import { LeaveLedgerService } from "./leave-ledger.service.js";
 import { UnitService } from "./unit.service.js";
 import { WorkflowService } from "./workflow.service.js";
+import { AttendanceService } from "./attendance.service.js";
 import type {
   AuthUser,
   CreateLeaveRequestInput,
@@ -644,6 +645,18 @@ export class LeaveService {
               tx
             );
           }
+        }
+
+        // Khi hủy đơn đã duyệt: đồng bộ lại bảng công và invalidate DRAFT payroll bị ảnh hưởng.
+        // Ném 409 nếu kỳ công đã bị khóa (nhân viên không thể hủy đơn trong kỳ đã chốt).
+        if (previousStatus === "APPROVED") {
+          await AttendanceService.syncPeriodsForDateRange(
+            leave.employeeId,
+            leave.startDate,
+            leave.endDate,
+            tx,
+            { rejectIfLocked: true }
+          );
         }
       });
     } catch (err: any) {

@@ -128,6 +128,7 @@ export const AttendanceRecordDtoSchema = z.object({
   checkOutSiteId: z.string().uuid().nullable().optional(),
   checkOutSiteName: z.string().nullable().optional(),
   hasEvidence: z.boolean().optional(),
+  hasPhoto: z.boolean().optional(),
   isLegacySource: z.boolean().optional(),
   createdAt: z.string(),
 });
@@ -416,6 +417,14 @@ export const AttendancePunchRequestSchema = z
       .string()
       .uuid("Khóa chống trùng (idempotencyKey) phải có định dạng UUID hợp lệ"),
     location: AttendancePunchLocationSchema,
+    photoDataUrl: z
+      .string()
+      .regex(
+        /^data:image\/(jpeg|webp);base64,[A-Za-z0-9+/=]+$/,
+        "Ảnh khuôn mặt chấm công phải là định dạng JPEG hoặc WebP hợp lệ"
+      )
+      .max(1_450_000, "Ảnh khuôn mặt chấm công vượt quá dung lượng tối đa (1 MB)")
+      .optional(),
   })
   .strict();
 
@@ -593,12 +602,18 @@ export const UpdateAttendanceSitePolicySchema = z
 
 export type UpdateAttendanceSitePolicyInput = z.infer<typeof UpdateAttendanceSitePolicySchema>;
 
-// --- GET /attendance/records/:recordId/evidence ---
+// --- GET /attendance/records/:recordId/evidence & GET /attendance/events/:eventId/photo ---
 export const AttendanceRecordIdParamSchema = z.object({
   recordId: z.string().uuid("Mã bản ghi chấm công (recordId) không đúng định dạng UUID"),
 });
 
 export type AttendanceRecordIdParam = z.infer<typeof AttendanceRecordIdParamSchema>;
+
+export const AttendancePunchEventIdParamSchema = z.object({
+  eventId: z.string().uuid("Mã sự kiện chấm công (eventId) không đúng định dạng UUID"),
+});
+
+export type AttendancePunchEventIdParam = z.infer<typeof AttendancePunchEventIdParamSchema>;
 
 export const AttendancePunchEvidenceDetailDtoSchema = z.object({
   normalizedClientIp: z.string(),
@@ -608,6 +623,8 @@ export const AttendancePunchEvidenceDetailDtoSchema = z.object({
   sampledAtClient: z.string(),
   distanceMeters: z.number(),
   capturedAt: z.string(),
+  hasPhoto: z.boolean().optional(),
+  photoUrl: z.string().nullable().optional(),
 });
 
 export type AttendancePunchEvidenceDetailDto = z.infer<typeof AttendancePunchEvidenceDetailDtoSchema>;

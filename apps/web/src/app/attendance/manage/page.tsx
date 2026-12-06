@@ -5,6 +5,7 @@ import Link from 'next/link'
 import {
   AlertTriangle,
   Building2,
+  Camera,
   CheckCircle2,
   Eye,
   Lock,
@@ -696,7 +697,7 @@ export default function AttendanceManagePage() {
                     Bảng Đối Soát Lượt Chấm Công — Nguồn &amp; Cơ Sở (Lớp 1)
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Tọa độ GPS và IP không hiển thị mặc định trên bảng. Chỉ người có quyền{' '}
+                    Ảnh khuôn mặt vào/ra, tọa độ GPS và IP không hiển thị mặc định trên bảng. Chỉ người có quyền{' '}
                     <code className="font-mono">attendance:view_evidence</code> mới mở xem chi tiết
                     theo yêu cầu (có ghi AuditEvent).
                   </p>
@@ -789,6 +790,14 @@ export default function AttendanceManagePage() {
                                 >
                                   {src.sourceBadge}
                                 </span>
+                                {rec.hasPhoto && (
+                                  <span
+                                    title="Có ảnh khuôn mặt"
+                                    className="inline-flex items-center rounded-full bg-violet-100 px-1.5 py-0.5 text-violet-700"
+                                  >
+                                    <Camera size={11} />
+                                  </span>
+                                )}
                                 <span className="inline-flex items-center gap-1 text-[11px] text-slate-700 font-medium">
                                   {src.sourceBadge === 'IP + GPS' && (
                                     <Building2 size={11} className="text-blue-700" />
@@ -820,7 +829,11 @@ export default function AttendanceManagePage() {
                                 >
                                   <Eye size={12} />
                                   <span>
-                                    {rec.hasEvidence ? 'Xem bằng chứng' : 'Kiểm tra nguồn'}
+                                    {rec.hasPhoto
+                                      ? 'Xem ảnh & bằng chứng'
+                                      : rec.hasEvidence
+                                        ? 'Xem bằng chứng'
+                                        : 'Kiểm tra nguồn'}
                                   </span>
                                 </button>
                               </td>

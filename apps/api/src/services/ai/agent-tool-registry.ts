@@ -28,10 +28,12 @@ export const BAHAU_AGENT_TOOL_LABELS: Record<string, string> = {
 const HR_ADMIN_ONLY_TOOLS = new Set([
   "get_hr_overview_alerts",
   "get_payroll_period_summary",
-  "get_pending_approvals",
   "search_employee_info",
   "get_employee_payroll_attendance",
 ]);
+
+// get_pending_approvals is also visible to unit heads (WorkflowService scopes results to their units)
+const APPROVALS_ACCESSIBLE_TOOLS = new Set(["get_pending_approvals"]);
 
 const HR_ADMIN_ROLES = new Set(["ROLE_HR_OFFICER", "ROLE_SYSADMIN", "ROLE_RECTOR"]);
 
@@ -162,7 +164,7 @@ export const ALL_AGENT_TOOLS: OpenAiToolDefinition[] = [
     function: {
       name: "get_pending_approvals",
       description:
-        "Chỉ dành cho Phòng TCHC, Ban Giám hiệu, Quản trị hệ thống: Lấy danh sách hồ sơ/đơn từ đang chờ phê duyệt.",
+        "Dành cho Trưởng đơn vị, Phòng TCHC, Ban Giám hiệu, Quản trị hệ thống: Lấy danh sách hồ sơ/đơn từ đang chờ phê duyệt (Trưởng đơn vị chỉ thấy hồ sơ trong đơn vị quản lý).",
       parameters: {
         type: "object",
         properties: {},
@@ -216,7 +218,6 @@ export const ALL_AGENT_TOOLS: OpenAiToolDefinition[] = [
             enum: [
               "/dashboard",
               "/attendance",
-              "/checkin",
               "/leave",
               "/payroll",
               "/employees",
@@ -325,8 +326,15 @@ export function isHrOrAdminUser(authUser: AuthUser): boolean {
 
 export function getToolsForUser(authUser: AuthUser): OpenAiToolDefinition[] {
   const canUseHrAdminTools = isHrOrAdminUser(authUser);
+  const isUnitHead = (authUser.roles || []).includes("ROLE_UNIT_HEAD");
+  const canUseApprovalTools = canUseHrAdminTools || isUnitHead;
+
   if (canUseHrAdminTools) {
     return ALL_AGENT_TOOLS;
   }
-  return ALL_AGENT_TOOLS.filter((tool) => !HR_ADMIN_ONLY_TOOLS.has(tool.function.name));
+  return ALL_AGENT_TOOLS.filter((tool) => {
+    if (HR_ADMIN_ONLY_TOOLS.has(tool.function.name)) return false;
+    if (APPROVALS_ACCESSIBLE_TOOLS.has(tool.function.name)) return canUseApprovalTools;
+    return true;
+  });
 }

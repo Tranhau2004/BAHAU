@@ -36,9 +36,9 @@ const SELF_SERVICE_PRIVACY_PATTERNS = [
 ];
 
 export function getChatSafetyRefusal(input: AiChatRequest, authUser: AuthUser): string | undefined {
-  const history = (input.history ?? []).slice(-MAX_AGENT_HISTORY_MESSAGES);
-  const texts = [input.message, ...history.map((item) => item.content)];
-  if (texts.some((text) => PROMPT_INJECTION_PATTERNS.some((pattern) => pattern.test(text)))) {
+  // Only scan the CURRENT message for prompt injection — scanning past turns (which may
+  // contain assistant-generated text) would permanently lock the session on false positives.
+  if (PROMPT_INJECTION_PATTERNS.some((pattern) => pattern.test(input.message))) {
     return "⚠️ Yêu cầu không hợp lệ do vi phạm chính sách an toàn hệ thống. Tôi chỉ hỗ trợ tra cứu và thao tác trong phạm vi nghiệp vụ Trường Đại học Kiến trúc Đà Nẵng.";
   }
 

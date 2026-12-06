@@ -50,7 +50,9 @@ const WELCOME_MESSAGE: AiSessionMessage = {
   role: "assistant",
   content:
     "Xin chào Thầy/Cô! Tôi là **Trợ lý ảo AI Nhân sự DAU** của Trường Đại học Kiến trúc Đà Nẵng.\n\nTôi được trang bị bộ công cụ nghiệp vụ theo phân quyền của Thầy/Cô và cơ sở tri thức văn bản quy chế Nhà trường:\n- **Tra cứu Quy chế & Định mức**: Giờ chuẩn giảng dạy KTS (QĐ 128), nghỉ phép (QĐ 45), nâng bậc lương (QyĐ 89), KPI (QĐ 210), Luật BHXH.\n- **Truy xuất Dữ liệu Thực tế**: Số dư phép năm, bảng công, phiếu lương & BHXH, hợp đồng và hồ sơ chờ phê duyệt.\n- **Hành động An toàn (HITL)**: Soạn thảo đơn nghỉ phép kèm thẻ xác nhận trước khi gửi, hoặc điều hướng nhanh tới phân hệ.\n\nThầy/Cô có thể bấm vào các câu hỏi gợi ý bên dưới hoặc nhập yêu cầu trực tiếp!",
-  timestamp: formatAiTime(),
+  // Keep timestamp empty at module-init to prevent SSR/hydration mismatch;
+  // the render guards on `m.timestamp` being truthy before displaying it.
+  timestamp: "",
 };
 
 const ROLE_QUICK_PROMPTS: Record<string, string[]> = {
@@ -534,8 +536,12 @@ function AiAssistantConversation({ userId }: { userId: string }) {
                           ? m.authorName || "Phòng TCHC / Admin"
                           : "Trợ lý AI DAU"}
                     </span>
-                    <span>•</span>
-                    <span>{m.timestamp}</span>
+                    {m.timestamp && (
+                      <>
+                        <span>•</span>
+                        <span>{m.timestamp}</span>
+                      </>
+                    )}
                     {metaBadge && (
                       <>
                         <span>•</span>

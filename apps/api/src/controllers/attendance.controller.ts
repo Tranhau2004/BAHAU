@@ -221,6 +221,16 @@ export async function getAttendanceRecordEvidence(req: Request, res: Response): 
   });
 }
 
+export async function getAttendanceEventPhoto(req: Request, res: Response): Promise<void> {
+  const photo = await AttendanceService.getEventPhoto(String(req.params["eventId"]), req.user!);
+
+  res.setHeader("Content-Type", photo.mimeType);
+  res.setHeader("Content-Disposition", `inline; filename="${photo.filename}"`);
+  res.setHeader("Cache-Control", "private, max-age=300");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.status(200).send(photo.bytes);
+}
+
 // =============================================================================
 // RETIRED LEGACY FACE & KIOSK ENDPOINTS (ALWAYS 410 ENDPOINT_RETIRED)
 // =============================================================================

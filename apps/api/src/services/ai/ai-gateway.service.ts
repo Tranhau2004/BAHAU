@@ -36,12 +36,28 @@ export class AiGatewayService {
     }
 
     const errors: string[] = [];
+    // Track whether any candidate already pushed partial text to the client.
+    // If so, we must NOT forward onTextDelta for subsequent fallback candidates —
+    // concatenating two candidates' partial outputs would corrupt the stream.
+    let partialTextEmitted = false;
+
     for (let tier = 0; tier < candidates.length; tier++) {
       const candidate = candidates[tier];
       if (!candidate) continue;
       if (tier > 0) {
         onProgress?.("Đang thử lại bằng mô hình AI dự phòng...");
       }
+
+      // Don't stream text deltas from a fallback candidate if the primary already
+      // emitted partial text; the full content will be chunked out after the loop.
+      let candidateEmittedText = false;
+      const candidateOnTextDelta =
+        partialTextEmitted || !onTextDelta
+          ? undefined
+          : (chunk: string) => {
+              candidateEmittedText = true;
+              onTextDelta(chunk);
+            };
 
       try {
         const ssrfCheck = await AiSsrfValidator.validateTargetUrl(candidate.endpoint);
@@ -55,7 +71,7 @@ export class AiGatewayService {
           tools,
           config.temperature,
           onProgress,
-          onTextDelta
+          candidateOnTextDelta
         );
         return {
           ...res,
@@ -63,6 +79,7 @@ export class AiGatewayService {
           fallbackTier: tier + 1,
         };
       } catch (err) {
+        if (candidateEmittedText) partialTextEmitted = true;
         const msg = err instanceof Error ? err.message : String(err);
         errors.push(`Tier ${tier + 1} (${candidate.id}) failed: ${msg}`);
       }

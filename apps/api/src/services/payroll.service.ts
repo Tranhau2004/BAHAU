@@ -333,28 +333,58 @@ export class PayrollService {
     }
   }
 
-  // Quản lý thu nhập Nhuận bút Tác giả & Thù lao Đề tài NCKH chuyển giao
-  private static allocatedRoyalties = new Map<string, number>();
-
-  public static addRoyaltyPayment(employeeIdOrCode: string, amount: number): void {
-    const current = this.allocatedRoyalties.get(employeeIdOrCode) || 0;
-    this.allocatedRoyalties.set(employeeIdOrCode, current + amount);
+  /** Lấy tháng/năm hiện tại theo múi giờ Việt Nam (UTC+7) */
+  private static getCurrentVnMonthYear(): { month: number; year: number } {
+    const vn = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    return { month: vn.getUTCMonth() + 1, year: vn.getUTCFullYear() };
   }
 
-  public static getRoyaltyPayment(employeeIdOrCode: string): number {
-    return this.allocatedRoyalties.get(employeeIdOrCode) || 0;
+  private static royaltyKey(employeeIdOrCode: string, month: number, year: number): string {
+    return `${employeeIdOrCode}::${year}-${month}`;
+  }
+
+  // Quản lý thu nhập Nhuận bút Tác giả & Thù lao Đề tài NCKH chuyển giao
+  // Key format: "${employeeIdOrCode}::${year}-${month}" để tránh bleeding giữa các kỳ lương
+  private static allocatedRoyalties = new Map<string, number>();
+
+  public static addRoyaltyPayment(employeeIdOrCode: string, amount: number, month?: number, year?: number): void {
+    const { month: curMonth, year: curYear } = this.getCurrentVnMonthYear();
+    const m = month ?? curMonth;
+    const y = year ?? curYear;
+    const key = this.royaltyKey(employeeIdOrCode, m, y);
+    const current = this.allocatedRoyalties.get(key) || 0;
+    this.allocatedRoyalties.set(key, current + amount);
+    // Invalidate cached DRAFT/CALCULATED payroll snapshot cho kỳ này
+    this.invalidateDraftPeriod(m, y).catch(() => {});
+  }
+
+  public static getRoyaltyPayment(employeeIdOrCode: string, month?: number, year?: number): number {
+    const { month: curMonth, year: curYear } = this.getCurrentVnMonthYear();
+    const m = month ?? curMonth;
+    const y = year ?? curYear;
+    return this.allocatedRoyalties.get(this.royaltyKey(employeeIdOrCode, m, y)) || 0;
   }
 
   // Quản lý thù lao Hội đồng chấm bảo vệ Luận văn Thạc sĩ & Luận án Tiến sĩ
+  // Key format: "${employeeIdOrCode}::${year}-${month}" để tránh bleeding giữa các kỳ lương
   private static postgradHonorariums = new Map<string, number>();
 
-  public static addPostgradCouncilHonorarium(employeeIdOrCode: string, amount: number): void {
-    const current = this.postgradHonorariums.get(employeeIdOrCode) || 0;
-    this.postgradHonorariums.set(employeeIdOrCode, current + amount);
+  public static addPostgradCouncilHonorarium(employeeIdOrCode: string, amount: number, month?: number, year?: number): void {
+    const { month: curMonth, year: curYear } = this.getCurrentVnMonthYear();
+    const m = month ?? curMonth;
+    const y = year ?? curYear;
+    const key = this.royaltyKey(employeeIdOrCode, m, y);
+    const current = this.postgradHonorariums.get(key) || 0;
+    this.postgradHonorariums.set(key, current + amount);
+    // Invalidate cached DRAFT/CALCULATED payroll snapshot cho kỳ này
+    this.invalidateDraftPeriod(m, y).catch(() => {});
   }
 
-  public static getPostgradCouncilHonorarium(employeeIdOrCode: string): number {
-    return this.postgradHonorariums.get(employeeIdOrCode) || 0;
+  public static getPostgradCouncilHonorarium(employeeIdOrCode: string, month?: number, year?: number): number {
+    const { month: curMonth, year: curYear } = this.getCurrentVnMonthYear();
+    const m = month ?? curMonth;
+    const y = year ?? curYear;
+    return this.postgradHonorariums.get(this.royaltyKey(employeeIdOrCode, m, y)) || 0;
   }
 
   /**
@@ -519,11 +549,11 @@ export class PayrollService {
     const overtimeTeachingPay = Math.round(safeOvertimeHours * hourlyRate);
 
     const royaltyPayment =
-      this.getRoyaltyPayment(employeeId) ||
-      (employeeCode ? this.getRoyaltyPayment(employeeCode) : 0);
+      this.getRoyaltyPayment(employeeId, month, year) ||
+      (employeeCode ? this.getRoyaltyPayment(employeeCode, month, year) : 0);
     const postgradHonorarium =
-      this.getPostgradCouncilHonorarium(employeeId) ||
-      (employeeCode ? this.getPostgradCouncilHonorarium(employeeCode) : 0);
+      this.getPostgradCouncilHonorarium(employeeId, month, year) ||
+      (employeeCode ? this.getPostgradCouncilHonorarium(employeeCode, month, year) : 0);
 
     // 8. Tổng thu nhập trước thuế & bảo hiểm (Gross Income)
     const effectiveBaseSalary = Math.max(0, baseSalary - workDaysDeduction);

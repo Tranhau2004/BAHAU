@@ -20,7 +20,8 @@ export class AiQuotaService {
     private readonly configService: AiConfigService,
     filePath?: string
   ) {
-    this.filePath = filePath ?? join(process.cwd(), ".data", "ai-quota.json");
+    this.filePath =
+      filePath ?? process.env.AI_QUOTA_PATH?.trim() ?? join(process.cwd(), ".data", "ai-quota.json");
     this.loadFromDisk();
   }
 
@@ -42,6 +43,20 @@ export class AiQuotaService {
     this.dailyCounters.set(bucketKey, next);
     this.saveToDisk();
     return { used: next, limit };
+  }
+
+  /**
+   * Refund one quota unit for the given user (e.g. when the agent loop throws
+   * before producing any real response). No-ops if counter is already 0.
+   */
+  release(userId: string): void {
+    const dayKey = getVietnamDateKey();
+    const bucketKey = `${userId}:${dayKey}`;
+    const current = this.dailyCounters.get(bucketKey) ?? 0;
+    if (current > 0) {
+      this.dailyCounters.set(bucketKey, current - 1);
+      this.saveToDisk();
+    }
   }
 
   getUsage(userId: string): { used: number; limit: number | null } {

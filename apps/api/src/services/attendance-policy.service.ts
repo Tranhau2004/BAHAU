@@ -1066,6 +1066,7 @@ export function computeCanonicalPunchPayloadHash(payload: {
     accuracyMeters: number;
     sampledAt: string | Date;
   };
+  photoDataUrl?: string;
 }): string {
   const sampledDate =
     payload.location.sampledAt instanceof Date
@@ -1075,7 +1076,7 @@ export function computeCanonicalPunchPayloadHash(payload: {
     ? String(payload.location.sampledAt)
     : sampledDate.toISOString();
 
-  const canonicalObj = {
+  const canonicalObj: Record<string, unknown> = {
     action: payload.action,
     location: {
       accuracyMeters: normalizeZero(Number(payload.location.accuracyMeters)),
@@ -1084,6 +1085,10 @@ export function computeCanonicalPunchPayloadHash(payload: {
       sampledAt: canonicalSampledAt,
     },
   };
+
+  if (payload.photoDataUrl !== undefined && payload.photoDataUrl !== null) {
+    canonicalObj["photoSha256"] = createHash("sha256").update(payload.photoDataUrl).digest("hex");
+  }
 
   return createHash("sha256").update(JSON.stringify(canonicalObj)).digest("hex");
 }

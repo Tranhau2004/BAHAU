@@ -86,10 +86,10 @@ const CODEX_MODEL_PRESETS = [
 ];
 
 const GROQ_MODEL_PRESETS = [
+  "openai/gpt-oss-120b",
   "llama-3.3-70b-versatile",
+  "qwen/qwen3-32b",
   "llama-3.1-8b-instant",
-  "mixtral-8x7b-32768",
-  "gemma2-9b-it",
 ];
 
 const BASE_URL_PRESETS = [
