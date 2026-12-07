@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { prisma, Prisma } from "@bahau/database";
+import { UnitService } from "./unit.service.js";
 import {
   DOMAIN_EVENTS,
   type AuthUser,
@@ -48,7 +49,7 @@ function isUuid(val: string): boolean {
 }
 
 function isAdminOrRector(user: AuthUser): boolean {
-  return user.roles.some((r) => r === "ROLE_SYSADMIN" || r === "ROLE_RECTOR");
+  return user.roles.some((r) => r === "ROLE_RECTOR");
 }
 
 function isHrOrManager(user: AuthUser): boolean {
@@ -56,9 +57,30 @@ function isHrOrManager(user: AuthUser): boolean {
     (r) =>
       r === "ROLE_HR_OFFICER" ||
       r === "ROLE_UNIT_HEAD" ||
-      r === "ROLE_RECTOR" ||
-      r === "ROLE_SYSADMIN"
+      r === "ROLE_RECTOR"
   );
+}
+
+/**
+ * Trả về danh sách unitId được phép truy cập.
+ * - null = không giới hạn (HR/Rector)
+ * - string[] = chỉ các unit con của Unit Head
+ */
+async function resolveAllowedUnitIds(currentUser: AuthUser): Promise<string[] | null> {
+  if (
+    currentUser.roles.some(
+      (r) => r === "ROLE_HR_OFFICER" || r === "ROLE_RECTOR"
+    )
+  ) {
+    return null; // Không giới hạn
+  }
+  if (currentUser.roles.includes("ROLE_UNIT_HEAD") && currentUser.unitsManaged?.length) {
+    const expanded = await Promise.all(
+      currentUser.unitsManaged.map((uid) => UnitService.getDescendantUnitIds(uid))
+    );
+    return Array.from(new Set(expanded.flat()));
+  }
+  return [];
 }
 
 function parseDateParts(isoDate?: string): { date: Date; month: number; year: number; ymd: string } {
@@ -527,6 +549,21 @@ export class RewardsOvertimeService {
           if (query.employeeId && isUuid(query.employeeId)) {
             where.employeeId = query.employeeId;
           }
+          // IDOR: ROLE_UNIT_HEAD chỉ được xem nhân sự trong đơn vị quản lý
+          if (
+            user.roles.includes("ROLE_UNIT_HEAD") &&
+            !user.roles.some((r) => r === "ROLE_HR_OFFICER" || r === "ROLE_RECTOR")
+          ) {
+            const allowedUnitIds = await resolveAllowedUnitIds(user);
+            if (allowedUnitIds !== null && allowedUnitIds.length > 0) {
+              where.employee = {
+                assignments: { some: { unitId: { in: allowedUnitIds }, status: "ACTIVE" } },
+              };
+            } else if (allowedUnitIds !== null) {
+              // Unit head không có đơn vị quản lý → không hiển thị gì
+              return [];
+            }
+          }
         }
 
         if (query.search?.trim()) {
@@ -620,7 +657,11 @@ export class RewardsOvertimeService {
     const parsedDate = parseDateParts(input.awardDate);
     const month = input.month ?? parsedDate.month;
     const year = input.year ?? parsedDate.year;
-    const canAutoApprove = Boolean(input.autoApprove && isAdminOrRector(actor));
+    // Anti-self-approval: never auto-approve a reward for the actor themselves
+    const isSelfTarget =
+      Boolean(actor.employeeId && emp.id === actor.employeeId) ||
+      Boolean(actor.employeeCode && emp.employeeCode === actor.employeeCode);
+    const canAutoApprove = Boolean(input.autoApprove && isAdminOrRector(actor) && !isSelfTarget);
     const status = canAutoApprove ? "APPROVED" : "PENDING";
     const now = new Date();
     const decisionNumber =
@@ -749,6 +790,14 @@ export class RewardsOvertimeService {
             409,
             "INVALID_STATE_TRANSITION",
             `Phiếu thưởng đang ở trạng thái ${existing.status}, không thể phê duyệt.`
+          );
+        }
+        // Anti-self-approval: không thể tự phê duyệt phần thưởng của chính mình
+        if (actor.employeeId && existing.employeeId === actor.employeeId) {
+          throw new AppError(
+            403,
+            "FORBIDDEN",
+            "Không thể tự phê duyệt phần thưởng của chính mình."
           );
         }
 
@@ -1053,9 +1102,13 @@ export class RewardsOvertimeService {
     }
 
     const emp = await this.resolveEmployee(targetId);
+    // Dùng múi giờ Việt Nam (UTC+7) để xác định tháng/năm hiện tại
     const now = new Date();
-    const month = input.month ?? 9;
-    const year = input.year ?? now.getUTCFullYear();
+    const vnNow = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+    const currentVnMonth = vnNow.getUTCMonth() + 1;
+    const currentVnYear = vnNow.getUTCFullYear();
+    const month = input.month ?? currentVnMonth;
+    const year = input.year ?? currentVnYear;
     const usedHours = await this.getMonthlyUsedOvertimeHours(emp.id, emp.employeeCode, month, year);
     const calc = computeOvertimeNumbers({
       salaryCoefficient: emp.salaryCoefficient,
@@ -1098,8 +1151,24 @@ export class RewardsOvertimeService {
         if (effectiveScope === "own") {
           if (!user.employeeId || !isUuid(user.employeeId)) return [];
           where.employeeId = user.employeeId;
-        } else if (query.employeeId && isUuid(query.employeeId)) {
-          where.employeeId = query.employeeId;
+        } else {
+          if (query.employeeId && isUuid(query.employeeId)) {
+            where.employeeId = query.employeeId;
+          }
+          // IDOR: ROLE_UNIT_HEAD chỉ được xem nhân sự trong đơn vị quản lý
+          if (
+            user.roles.includes("ROLE_UNIT_HEAD") &&
+            !user.roles.some((r) => r === "ROLE_HR_OFFICER" || r === "ROLE_RECTOR")
+          ) {
+            const allowedUnitIds = await resolveAllowedUnitIds(user);
+            if (allowedUnitIds !== null && allowedUnitIds.length > 0) {
+              where.employee = {
+                assignments: { some: { unitId: { in: allowedUnitIds }, status: "ACTIVE" } },
+              };
+            } else if (allowedUnitIds !== null) {
+              return [];
+            }
+          }
         }
 
         if (query.search?.trim()) {
@@ -1198,6 +1267,101 @@ export class RewardsOvertimeService {
 
     const emp = await this.resolveEmployee(targetEmployeeId);
     const parsedDate = parseDateParts(input.workDate);
+
+    // Validate startTime < endTime
+    if (input.startTime && input.endTime && input.startTime >= input.endTime) {
+      throw new AppError(
+        422,
+        "VALIDATION_FAILED",
+        `Thời gian bắt đầu (${input.startTime}) phải trước thời gian kết thúc (${input.endTime}).`
+      );
+    }
+
+    // Validate hours <= actual duration from startTime to endTime
+    if (input.startTime && input.endTime) {
+      const [sh, sm] = input.startTime.split(":").map(Number);
+      const [eh, em] = input.endTime.split(":").map(Number);
+      const durationHours = (eh * 60 + em - (sh * 60 + sm)) / 60;
+      if (input.hours > durationHours + 0.01) {
+        throw new AppError(
+          422,
+          "VALIDATION_FAILED",
+          `Số giờ tăng ca (${input.hours}h) vượt quá khoảng thời gian thực tế (${durationHours.toFixed(2)}h).`
+        );
+      }
+    }
+
+    // Kiểm tra kỳ lương đã LOCKED hoặc PAID
+    if (emp.isFromDb) {
+      try {
+        const payrollPeriod = await prisma.payrollPeriod.findUnique({
+          where: { month_year: { month: parsedDate.month, year: parsedDate.year } },
+          select: { status: true },
+        });
+        if (payrollPeriod && (payrollPeriod.status === "LOCKED" || payrollPeriod.status === "PAID")) {
+          throw new AppError(
+            409,
+            "PAYROLL_PERIOD_LOCKED",
+            `Kỳ lương tháng ${parsedDate.month}/${parsedDate.year} đã ${payrollPeriod.status === "PAID" ? "chi trả" : "khóa"}, không thể tạo đơn tăng ca mới.`
+          );
+        }
+      } catch (err) {
+        if (err instanceof AppError) throw err;
+        // Bỏ qua lỗi DB khi kiểm tra kỳ lương
+      }
+    }
+
+    // Kiểm tra đơn nghỉ phép đã phê duyệt trùng ngày
+    if (emp.isFromDb) {
+      try {
+        const conflictLeave = await prisma.leaveRequest.findFirst({
+          where: {
+            employeeId: emp.id,
+            status: "APPROVED",
+            startDate: { lte: parsedDate.date },
+            endDate: { gte: parsedDate.date },
+          },
+          select: { id: true },
+        });
+        if (conflictLeave) {
+          throw new AppError(
+            409,
+            "CONFLICT_STATE",
+            `Nhân sự có đơn nghỉ phép đã được phê duyệt vào ngày ${parsedDate.ymd}. Không thể đăng ký tăng ca vào ngày nghỉ.`
+          );
+        }
+      } catch (err) {
+        if (err instanceof AppError) throw err;
+        // Bỏ qua lỗi DB khi kiểm tra nghỉ phép
+      }
+    }
+
+    // Kiểm tra đơn tăng ca chồng thời gian cùng ngày
+    if (emp.isFromDb && input.startTime && input.endTime) {
+      try {
+        const overlapping = await prisma.overtimeRequest.findFirst({
+          where: {
+            employeeId: emp.id,
+            workDate: parsedDate.date,
+            status: { notIn: ["REJECTED"] },
+            NOT: { endTime: { lte: input.startTime } },
+            AND: { startTime: { lt: input.endTime } },
+          },
+          select: { id: true },
+        });
+        if (overlapping) {
+          throw new AppError(
+            409,
+            "CONFLICT_STATE",
+            `Đã tồn tại đơn tăng ca chồng thời gian vào ngày ${parsedDate.ymd}.`
+          );
+        }
+      } catch (err) {
+        if (err instanceof AppError) throw err;
+        // Bỏ qua lỗi DB khi kiểm tra chồng thời gian
+      }
+    }
+
     const usedHours = await this.getMonthlyUsedOvertimeHours(
       emp.id,
       emp.employeeCode,
@@ -1321,14 +1485,23 @@ export class RewardsOvertimeService {
             `Đơn tăng ca đang ở trạng thái ${existing.status}, không thể phê duyệt.`
           );
         }
-        if (
-          existing.employeeId === actor.employeeId &&
-          !actor.roles.includes("ROLE_SYSADMIN")
-        ) {
+        if (existing.employeeId === actor.employeeId) {
           throw new AppError(
             403,
             "ANTI_SELF_APPROVAL",
             "Không thể tự phê duyệt đơn tăng ca của chính mình."
+          );
+        }
+        // Kiểm tra kỳ lương đã LOCKED/PAID
+        const payrollPeriod = await prisma.payrollPeriod.findUnique({
+          where: { month_year: { month: existing.month, year: existing.year } },
+          select: { status: true },
+        }).catch(() => null);
+        if (payrollPeriod && (payrollPeriod.status === "LOCKED" || payrollPeriod.status === "PAID")) {
+          throw new AppError(
+            409,
+            "PAYROLL_PERIOD_LOCKED",
+            `Kỳ lương tháng ${existing.month}/${existing.year} đã ${payrollPeriod.status === "PAID" ? "chi trả" : "khóa"}, không thể phê duyệt đơn tăng ca.`
           );
         }
 
@@ -1418,10 +1591,7 @@ export class RewardsOvertimeService {
         `Đơn tăng ca đang ở trạng thái ${existing.status}, không thể phê duyệt.`
       );
     }
-    if (
-      (existing.employeeId === actor.employeeId || existing.employeeCode === actor.employeeCode) &&
-      !actor.roles.includes("ROLE_SYSADMIN")
-    ) {
+    if (existing.employeeId === actor.employeeId || existing.employeeCode === actor.employeeCode) {
       throw new AppError(
         403,
         "ANTI_SELF_APPROVAL",

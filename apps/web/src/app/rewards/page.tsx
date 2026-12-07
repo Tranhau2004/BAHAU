@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
   AlertTriangle,
@@ -213,6 +213,8 @@ export default function RewardsOvertimePage() {
   const [otDayTypeFilter, setOtDayTypeFilter] = useState('ALL')
   const [otStatusFilter, setOtStatusFilter] = useState('ALL')
   const [searchQuery, setSearchQuery] = useState('')
+  const [displaySearch, setDisplaySearch] = useState('')
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Data
   const [summary, setSummary] = useState<SummaryData | null>(null)
@@ -355,6 +357,8 @@ export default function RewardsOvertimePage() {
           employeeId: isHrOrAdmin && otForm.employeeId ? otForm.employeeId : undefined,
           hours: hoursNum,
           dayType: otForm.dayType,
+          month,
+          year,
         })
         if (!cancelled && res.ok && res.data) {
           setOtEstimate(res.data)
@@ -369,7 +373,7 @@ export default function RewardsOvertimePage() {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [showOtModal, otForm.employeeId, otForm.hours, otForm.dayType, isHrOrAdmin])
+  }, [showOtModal, otForm.employeeId, otForm.hours, otForm.dayType, isHrOrAdmin, month, year])
 
   const handleCreateReward = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -931,8 +935,13 @@ export default function RewardsOvertimePage() {
               <input aria-label="Tìm theo tên, mã cán bộ hoặc nội dung"
                 type="text"
                 placeholder="Tìm tên, mã CBGV, nội dung..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                value={displaySearch}
+                onChange={(e) => {
+                  const v = e.target.value
+                  setDisplaySearch(v)
+                  if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current)
+                  searchDebounceRef.current = setTimeout(() => setSearchQuery(v), 300)
+                }}
                 className="w-52 rounded-xl border border-line pl-8 pr-3 py-1.5 text-xs focus:border-brand-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
               />
             </div>
@@ -1015,7 +1024,7 @@ export default function RewardsOvertimePage() {
                           </td>
                           <td className="px-4 py-3.5 text-center whitespace-nowrap">
                             <div className="flex items-center justify-center gap-1.5">
-                              {isAdmin && item.status === 'PENDING' && (
+                              {isAdmin && item.status === 'PENDING' && item.employeeId !== user?.employeeId && (
                                 <>
                                   <Button
                                     size="sm"
@@ -1133,7 +1142,7 @@ export default function RewardsOvertimePage() {
                           (user?.employeeId && item.employeeId === user.employeeId) ||
                           (user?.employeeCode && item.employeeCode === user.employeeCode)
                         const canApproveOt =
-                          isHrOrAdmin && item.status === 'PENDING' && (!isSelf || isAdmin)
+                          isHrOrAdmin && item.status === 'PENDING' && !isSelf
                         const canCancelOt =
                           item.status === 'PENDING' && (isSelf || isHrOrAdmin)
 

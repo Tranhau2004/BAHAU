@@ -9,11 +9,13 @@ import {
   Banknote,
   BookMarked,
   BookOpen,
+  Briefcase,
   Building2,
   CalendarCheck,
   ChevronDown,
   Compass,
   FileText,
+  FlaskConical,
   GraduationCap,
   Inbox,
   LayoutDashboard,
@@ -25,6 +27,7 @@ import {
   Plane,
   ScrollText,
   Bot,
+  Target,
   TrendingUp,
   User,
   UserPlus,
@@ -61,9 +64,38 @@ const ROLE_NAV_GROUPS: Record<string, NavGroup[]> = {
         { href: '/dashboard', label: 'Bàn làm việc cá nhân', icon: <LayoutDashboard size={18} /> },
         { href: '/attendance', label: 'Chấm công của tôi', icon: <CalendarCheck size={18} /> },
         { href: '/leave', label: 'Đơn xin nghỉ phép', icon: <Wallet size={18} /> },
+        { href: '/trips', label: 'Công tác & Lịch công tác', icon: <Plane size={18} /> },
         { href: '/rewards', label: 'Thưởng & Tăng ca', icon: <Award size={18} />, badge: 'Mới' },
         { href: '/payroll', label: 'Phiếu lương & BHXH', icon: <Banknote size={18} /> },
+        { href: '/kpi', label: 'Đánh giá KPI', icon: <Target size={18} /> },
+        { href: '/workload', label: 'Định mức công việc', icon: <TrendingUp size={18} /> },
+        { href: '/training', label: 'Hồ sơ đào tạo', icon: <GraduationCap size={18} /> },
+        { href: '/tenure', label: 'Hồ sơ thâm niên', icon: <BookMarked size={18} /> },
         { href: '/profile', label: 'Hồ sơ cá nhân', icon: <User size={18} /> },
+      ],
+    },
+  ],
+  UNIT_HEAD: [
+    {
+      group: 'KHÔNG GIAN CÁ NHÂN',
+      items: [
+        { href: '/dashboard', label: 'Bàn làm việc', icon: <LayoutDashboard size={18} /> },
+        { href: '/attendance', label: 'Chấm công', icon: <CalendarCheck size={18} /> },
+        { href: '/leave', label: 'Nghỉ phép', icon: <Wallet size={18} /> },
+        { href: '/trips', label: 'Công tác', icon: <Plane size={18} /> },
+        { href: '/payroll', label: 'Phiếu lương', icon: <Banknote size={18} /> },
+        { href: '/profile', label: 'Hồ sơ cá nhân', icon: <User size={18} /> },
+      ],
+    },
+    {
+      group: 'QUẢN LÝ ĐƠN VỊ',
+      items: [
+        { href: '/employees', label: 'Nhân sự đơn vị', icon: <Users size={18} /> },
+        { href: '/units', label: 'Đơn vị quản lý', icon: <Network size={18} /> },
+        { href: '/approvals', label: 'Hộp thư Phê duyệt', icon: <Inbox size={18} />, badge: 'Inbox' },
+        { href: '/rewards', label: 'Thưởng & Tăng ca đơn vị', icon: <Award size={18} /> },
+        { href: '/kpi/manage', label: 'Quản lý KPI đơn vị', icon: <Target size={18} /> },
+        { href: '/training/manage', label: 'Quản lý đào tạo', icon: <GraduationCap size={18} /> },
       ],
     },
   ],
@@ -73,9 +105,15 @@ const ROLE_NAV_GROUPS: Record<string, NavGroup[]> = {
       items: [
         { href: '/dashboard', label: 'Tổng quan Nhân sự', icon: <LayoutDashboard size={18} /> },
         { href: '/employees', label: 'Hồ sơ Nhân sự', icon: <Users size={18} /> },
+        { href: '/units', label: 'Đơn vị', icon: <Network size={18} /> },
         { href: '/contracts', label: 'Hợp đồng lao động', icon: <FileText size={18} /> },
         { href: '/attendance', label: 'Quản lý Chấm công', icon: <CalendarCheck size={18} /> },
         { href: '/leave', label: 'Duyệt phép & Sổ phép', icon: <Wallet size={18} /> },
+        { href: '/trips', label: 'Công tác', icon: <Plane size={18} /> },
+        { href: '/recruitment', label: 'Tuyển dụng', icon: <UserPlus size={18} /> },
+        { href: '/postgraduate', label: 'Sau đại học', icon: <BookOpen size={18} /> },
+        { href: '/rd', label: 'Nghiên cứu khoa học', icon: <FlaskConical size={18} /> },
+        { href: '/approvals', label: 'Hộp thư Phê duyệt', icon: <Inbox size={18} />, badge: 'Inbox' },
       ],
     },
     {
@@ -83,6 +121,34 @@ const ROLE_NAV_GROUPS: Record<string, NavGroup[]> = {
       items: [
         { href: '/rewards', label: 'Thưởng & Tăng ca', icon: <Award size={18} />, badge: 'Mới' },
         { href: '/payroll', label: 'Tính lương & BHXH', icon: <Banknote size={18} /> },
+        { href: '/kpi/manage', label: 'Quản lý KPI', icon: <Target size={18} /> },
+        { href: '/training/manage', label: 'Quản lý đào tạo', icon: <GraduationCap size={18} /> },
+        { href: '/tenure', label: 'Hồ sơ thâm niên', icon: <BookMarked size={18} /> },
+        { href: '/profile', label: 'Hồ sơ cá nhân', icon: <User size={18} /> },
+      ],
+    },
+  ],
+  RECTOR: [
+    {
+      group: 'ĐIỀU HÀNH BAN GIÁM HIỆU',
+      items: [
+        { href: '/dashboard', label: 'Tổng quan điều hành', icon: <LayoutDashboard size={18} /> },
+        { href: '/employees', label: 'Danh bạ Nhân sự', icon: <Users size={18} /> },
+        { href: '/units', label: 'Đơn vị', icon: <Network size={18} /> },
+        { href: '/approvals', label: 'Hộp thư Phê duyệt', icon: <Inbox size={18} />, badge: 'Inbox' },
+        { href: '/rewards', label: 'Thưởng & Tăng ca', icon: <Award size={18} />, badge: 'Mới' },
+        { href: '/payroll', label: 'Phê duyệt Lương & BHXH', icon: <Banknote size={18} /> },
+        { href: '/contracts', label: 'Hợp đồng lao động', icon: <FileText size={18} /> },
+        { href: '/attendance', label: 'Chấm công toàn trường', icon: <CalendarCheck size={18} /> },
+        { href: '/leave', label: 'Duyệt phép', icon: <Wallet size={18} /> },
+        { href: '/trips', label: 'Công tác', icon: <Plane size={18} /> },
+        { href: '/kpi/manage', label: 'Quản lý KPI', icon: <Target size={18} /> },
+        { href: '/training/manage', label: 'Quản lý đào tạo', icon: <GraduationCap size={18} /> },
+        { href: '/rd', label: 'Nghiên cứu khoa học', icon: <FlaskConical size={18} /> },
+        { href: '/postgraduate', label: 'Sau đại học', icon: <BookOpen size={18} /> },
+        { href: '/recruitment', label: 'Tuyển dụng', icon: <UserPlus size={18} /> },
+        { href: '/tenure', label: 'Hồ sơ thâm niên', icon: <BookMarked size={18} /> },
+        { href: '/profile', label: 'Hồ sơ cá nhân', icon: <User size={18} /> },
       ],
     },
   ],
@@ -91,10 +157,14 @@ const ROLE_NAV_GROUPS: Record<string, NavGroup[]> = {
       group: 'ĐIỀU HÀNH & PHÊ DUYỆT',
       items: [
         { href: '/dashboard', label: 'Tổng quan & Quỹ lương', icon: <LayoutDashboard size={18} /> },
-        { href: '/rewards', label: 'Thưởng & Tăng ca', icon: <Award size={18} />, badge: 'Mới' },
-        { href: '/payroll', label: 'Phê duyệt Lương & BHXH', icon: <Banknote size={18} /> },
-        { href: '/approvals', label: 'Hộp thư Phê duyệt', icon: <Inbox size={18} />, badge: 'Inbox' },
         { href: '/employees', label: 'Danh bạ Nhân sự', icon: <Users size={18} /> },
+        { href: '/units', label: 'Đơn vị', icon: <Network size={18} /> },
+        { href: '/approvals', label: 'Hộp thư Phê duyệt', icon: <Inbox size={18} />, badge: 'Inbox' },
+        { href: '/rewards', label: 'Thưởng & Tăng ca', icon: <Award size={18} />, badge: 'Mới' },
+        { href: '/payroll', label: 'Lương & BHXH', icon: <Banknote size={18} /> },
+        { href: '/contracts', label: 'Hợp đồng lao động', icon: <FileText size={18} /> },
+        { href: '/attendance', label: 'Quản lý Chấm công', icon: <CalendarCheck size={18} /> },
+        { href: '/leave', label: 'Duyệt phép', icon: <Wallet size={18} /> },
       ],
     },
     {
@@ -144,9 +214,21 @@ export function Shell({
   }
 
   const roles = user?.roles ?? []
-  const canManagePayroll = roles.includes('ROLE_HR_OFFICER') || roles.includes('ROLE_RECTOR')
-  const showAiInbox = roles.includes('ROLE_HR_OFFICER') && !hasRole('SYSTEM_ADMIN')
-  const navGroups = userRole ? ROLE_NAV_GROUPS[userRole] || ROLE_NAV_GROUPS.LECTURER : []
+  const isSysAdmin = roles.includes('ROLE_SYSADMIN')
+  const isRector = roles.includes('ROLE_RECTOR') && !isSysAdmin
+  const isHr = roles.includes('ROLE_HR_OFFICER')
+  const isUnitHead = roles.includes('ROLE_UNIT_HEAD')
+  const canManagePayroll = isHr || isRector || isSysAdmin
+  const showAiInbox = isHr && !isSysAdmin
+
+  // Derive nav group key from raw roles (most privileged wins)
+  const navGroupKey = isSysAdmin ? 'SYSTEM_ADMIN'
+    : isRector ? 'RECTOR'
+    : isHr ? 'HR_SPECIALIST'
+    : isUnitHead ? 'UNIT_HEAD'
+    : 'LECTURER'
+
+  const navGroups = ROLE_NAV_GROUPS[navGroupKey] ?? ROLE_NAV_GROUPS.LECTURER
   const filteredNavGroups = navGroups.map((group) => ({
     ...group,
     items: group.items.map((item) =>
@@ -461,12 +543,14 @@ export function Shell({
                       {isDevMode && (
                         <div className="px-2 py-1 border-b border-line mb-1">
                           <p className="px-1 pb-1 font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400">
-                            Chuyển nhanh 3 Role cốt lõi
+                            Chuyển nhanh 5 Role cốt lõi
                           </p>
                           {[
                             { label: '1. Nhân sự / Giảng viên', email: 'employee@dau.edu.vn', code: 'LECTURER' },
                             { label: '2. Quản lý NS - Tiền lương', email: 'hrspecialist@dau.edu.vn', code: 'HR_SPECIALIST' },
-                            { label: '3. Quản trị & Phê duyệt', email: 'admin@dau.edu.vn', code: 'SYSTEM_ADMIN' },
+                            { label: '3. Trưởng đơn vị / Khoa', email: 'unithead@dau.edu.vn', code: 'UNIT_HEAD' },
+                            { label: '4. Hiệu trưởng / BGH', email: 'rector@dau.edu.vn', code: 'RECTOR' },
+                            { label: '5. Quản trị hệ thống', email: 'admin@dau.edu.vn', code: 'SYSTEM_ADMIN' },
                           ].map((r) => (
                             <button
                               key={r.code}

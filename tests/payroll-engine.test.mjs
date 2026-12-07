@@ -257,8 +257,8 @@ async function runPayrollEngineTests() {
     // --------------------------------------------------------------------------
     console.log("\n-> TC-PAY-08: Checking dense payslip layout, signatures, and employer BHTN...");
     const denseEmployeeId = "PDF-REGRESSION-EMPLOYEE";
-    PayrollService.addRoyaltyPayment(denseEmployeeId, 250000);
-    PayrollService.addPostgradCouncilHonorarium(denseEmployeeId, 300000);
+    PayrollService.addRoyaltyPayment(denseEmployeeId, 250000, 9, 2026);
+    PayrollService.addPostgradCouncilHonorarium(denseEmployeeId, 300000, 9, 2026);
     const densePayslip = PayrollService.computeSinglePayslip({
       employeeId: denseEmployeeId,
       employeeName: "Nguyễn Văn An",

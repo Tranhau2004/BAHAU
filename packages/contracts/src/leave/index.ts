@@ -40,6 +40,7 @@ export const LeaveLedgerActionEnum = z.enum([
   "HOLD",
   "USE",
   "RESTORE",
+  "REVERSAL",
   "EXPIRE",
 ]);
 
@@ -273,6 +274,18 @@ export const PendingWorkflowTaskDtoSchema = z.object({
   stepIndex: z.number(),
   summary: z.string(),
   createdAt: z.string(),
+  // Enriched request metadata (optional, batch-fetched to avoid N+1)
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
+  totalDays: z.number().optional(),
+  leaveType: z.string().optional(),
+  reason: z.string().optional(),
+  substituteName: z.string().nullable().optional(),
+  destination: z.string().optional(),
+  workDate: z.string().optional(),
+  requestedCheckIn: z.string().nullable().optional(),
+  requestedCheckOut: z.string().nullable().optional(),
+  hasEvidence: z.boolean().optional(),
 });
 
 export type PendingWorkflowTaskDto = z.infer<typeof PendingWorkflowTaskDtoSchema>;

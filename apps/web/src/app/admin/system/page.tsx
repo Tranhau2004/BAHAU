@@ -35,30 +35,26 @@ import {
 import { AuthGuard } from "../../../components/AuthGuard";
 import { AdminAiControlPanel } from "../../../components/admin/AdminAiControlPanel";
 import { Badge, Button, StatusPill, cx } from "../../../components/ui";
-import { getAuthHeaders } from "../../../lib/security";
+import { authFetch } from "../../../lib/security";
 import { useAuth } from "../../../context/AuthContext";
 
 type TabType = "probes" | "metrics" | "outbox" | "jobs" | "ai";
 
 async function sysFetchJson(url: string, init: RequestInit = {}) {
-  const res = await fetch(url, {
+  const res = await authFetch(url, {
     ...init,
-    credentials: "include",
-    headers: {
-      ...getAuthHeaders(Boolean(init.body)),
-      ...((init.headers as Record<string, string>) || {}),
-    },
+    ...(init.body
+      ? { headers: { "Content-Type": "application/json", ...((init.headers as Record<string, string>) || {}) } }
+      : init.headers
+      ? { headers: init.headers }
+      : {}),
   });
   const json = await res.json().catch(() => null);
   return { ok: res.ok && json?.success !== false, status: res.status, data: json?.data ?? json, error: json?.error?.message || (res.ok ? null : `HTTP ${res.status}`) };
 }
 
 async function sysFetchText(url: string) {
-  const res = await fetch(url, {
-    method: "GET",
-    credentials: "include",
-    headers: getAuthHeaders(false),
-  });
+  const res = await authFetch(url);
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`);
   }
@@ -66,10 +62,10 @@ async function sysFetchText(url: string) {
 }
 
 export default function AdminSystemPage() {
-  const { user, hasRole, can } = useAuth();
+  const { user, can } = useAuth();
   const canConfigureAi = Boolean(user?.roles.includes("ROLE_SYSADMIN"));
   const canOpenAiInbox = canConfigureAi || Boolean(user?.roles.includes("ROLE_HR_OFFICER"));
-  const canViewSystem = hasRole("SYSTEM_ADMIN");
+  const canViewSystem = Boolean(user?.roles.includes("ROLE_SYSADMIN"));
   const moduleName = "Trung Tâm Quản Trị & Giám Sát Kỹ Thuật Hệ Thống";
 
   if (canViewSystem) {

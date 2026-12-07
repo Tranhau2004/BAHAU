@@ -355,7 +355,31 @@ export class LeaveService {
           }
         }
 
-        // 1. Kiểm tra ngày làm việc thực tế, ngày lễ, nửa ngày
+        // 1. Kiểm tra kỳ công bị khóa trước khi tạo đơn
+        try {
+          const lockedPeriod = await tx.attendancePeriod.findFirst({
+            where: {
+              isLocked: true,
+              startDate: { lte: endDate },
+              endDate: { gte: startDate },
+            },
+            select: { month: true, year: true },
+          });
+          if (lockedPeriod) {
+            throw new AppError(
+              409,
+              "PERIOD_LOCKED",
+              `Kỳ công tháng ${lockedPeriod.month}/${lockedPeriod.year} đã bị khóa. Không thể tạo đơn nghỉ phép trong kỳ đã chốt.`
+            );
+          }
+        } catch (err) {
+          if (err instanceof AppError) throw err;
+          if (isDbConnectionError(err)) {
+            // DB offline: allow request to proceed (best-effort check)
+          } else throw err;
+        }
+
+        // 2. Kiểm tra ngày làm việc thực tế, ngày lễ, nửa ngày
         await validateLeaveDaysAgainstWorkingCalendar(
           tx,
           employeeId,
@@ -365,10 +389,10 @@ export class LeaveService {
           input.totalDays
         );
 
-        // 2. Kiểm tra trùng lặp thời gian với đơn nghỉ phép / công tác PENDING hoặc APPROVED
+        // 3. Kiểm tra trùng lặp thời gian với đơn nghỉ phép / công tác PENDING hoặc APPROVED
         await assertNoOverlappingRequests(tx, employeeId, startDate, endDate);
 
-        // 3. Kiểm tra số dư phép trong transaction nếu là nghỉ phép năm
+        // 4. Kiểm tra số dư phép trong transaction nếu là nghỉ phép năm
         if (input.leaveType === "ANNUAL") {
           const balance = await LeaveLedgerService.getBalance(employeeId, targetYear, tx);
           if (balance.remaining < input.totalDays) {
@@ -380,7 +404,7 @@ export class LeaveService {
           }
         }
 
-        // 4. Tạo bản ghi đơn nghỉ phép
+        // 5. Tạo bản ghi đơn nghỉ phép
         const leave = await tx.leaveRequest.create({
           data: {
             employeeId,
@@ -399,12 +423,12 @@ export class LeaveService {
           },
         });
 
-        // 5. Nếu là phép năm -> Ghi nhận TẠM GIỮ trên Sổ cái (HOLD) trong cùng transaction
+        // 6. Nếu là phép năm -> Ghi nhận TẠM GIỮ trên Sổ cái (HOLD) trong cùng transaction
         if (input.leaveType === "ANNUAL") {
           await LeaveLedgerService.recordHold(employeeId, input.totalDays, leave.id, targetYear, tx);
         }
 
-        // 6. Kích hoạt chuỗi Workflow phê duyệt phân cấp trong cùng transaction
+        // 7. Kích hoạt chuỗi Workflow phê duyệt phân cấp trong cùng transaction
         const wfInstanceId = await WorkflowService.startLeaveWorkflow(employeeId, leave.id, input.totalDays, tx);
 
         return {
@@ -513,7 +537,7 @@ export class LeaveService {
       // Kiểm tra quyền xem (Chống IDOR & Cross-Unit Data Exposure)
       const isOwner = Boolean(currentUser.employeeId && leave.employeeId === currentUser.employeeId);
       const isGlobalHR = currentUser.roles.some((r) =>
-        ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
+        ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)
       );
 
       const isUnitHeadOfEmployee = !isOwner && !isGlobalHR
@@ -587,7 +611,7 @@ export class LeaveService {
 
         const isOwner = Boolean(currentUser.employeeId && currentUser.employeeId === leave.employeeId);
         const isHR = currentUser.roles.some((r) =>
-          ["ROLE_HR_OFFICER", "ROLE_SYSADMIN"].includes(r)
+          ["ROLE_HR_OFFICER"].includes(r)
         );
         if (!isOwner && !isHR) {
           throw new AppError(403, "FORBIDDEN", "Bạn không có quyền hủy đơn nghỉ phép của cán bộ khác.");
@@ -728,6 +752,30 @@ export class LeaveService {
 
         await assertNoOverlappingRequests(tx, employeeId, startDate, endDate);
 
+        // Kiểm tra kỳ công bị khóa trước khi tạo đơn công tác
+        try {
+          const lockedPeriod = await tx.attendancePeriod.findFirst({
+            where: {
+              isLocked: true,
+              startDate: { lte: endDate },
+              endDate: { gte: startDate },
+            },
+            select: { month: true, year: true },
+          });
+          if (lockedPeriod) {
+            throw new AppError(
+              409,
+              "PERIOD_LOCKED",
+              `Kỳ công tháng ${lockedPeriod.month}/${lockedPeriod.year} đã bị khóa. Không thể tạo đơn công tác trong kỳ đã chốt.`
+            );
+          }
+        } catch (err) {
+          if (err instanceof AppError) throw err;
+          if (isDbConnectionError(err)) {
+            // DB offline: allow request to proceed (best-effort check)
+          } else throw err;
+        }
+
         const trip = await tx.businessTripRequest.create({
           data: {
             employeeId,
@@ -844,7 +892,7 @@ export class LeaveService {
 
       const isOwner = Boolean(currentUser.employeeId && trip.employeeId === currentUser.employeeId);
       const isGlobalHR = currentUser.roles.some((r) =>
-        ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
+        ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)
       );
 
       const isUnitHeadOfEmployee = !isOwner && !isGlobalHR
@@ -899,7 +947,7 @@ export class LeaveService {
 
     const isOwner = Boolean(currentUser.employeeId && currentUser.employeeId === trip.employeeId);
     const isHR = currentUser.roles.some((r) =>
-      ["ROLE_HR_OFFICER", "ROLE_SYSADMIN"].includes(r)
+      ["ROLE_HR_OFFICER"].includes(r)
     );
     if (!isOwner && !isHR) {
       throw new AppError(403, "FORBIDDEN", "Bạn không có quyền hủy đơn công tác của cán bộ khác.");

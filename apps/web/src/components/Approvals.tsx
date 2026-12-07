@@ -16,6 +16,18 @@ interface PendingWorkflowTask {
   stepIndex: number
   summary: string
   createdAt: string
+  // Enriched metadata
+  startDate?: string
+  endDate?: string
+  totalDays?: number
+  leaveType?: string
+  reason?: string
+  substituteName?: string | null
+  destination?: string
+  workDate?: string
+  requestedCheckIn?: string | null
+  requestedCheckOut?: string | null
+  hasEvidence?: boolean
 }
 
 const MODULE_LABELS: Record<string, string> = {
@@ -247,13 +259,36 @@ export function Approvals() {
                   value={MODULE_LABELS[r.module] || r.module}
                   sub={formatVnDateTime(r.createdAt)}
                 />
-                <Field icon={<Info size={15} />} label="Nội dung đề xuất" value={r.summary || 'Đề xuất phê duyệt'} />
-                <Field
-                  icon={<UserCheck size={15} />}
-                  label="Thẩm quyền xử lý"
-                  value={r.stepName}
-                  sub={`Hồ sơ #${r.recordId.slice(0, 8)}`}
-                />
+                {/* Show date range for LEAVE/BUSINESS_TRIP, or workDate for ATTENDANCE_ADJUSTMENT */}
+                {(r.startDate || r.workDate) ? (
+                  <Field
+                    icon={<CalendarDays size={15} />}
+                    label={r.module === 'ATTENDANCE_ADJUSTMENT' ? 'Ngày cần giải trình' : 'Thời gian'}
+                    value={
+                      r.workDate
+                        ? r.workDate
+                        : `${r.startDate} → ${r.endDate}`
+                    }
+                    sub={r.totalDays !== undefined ? `${r.totalDays} ngày` : undefined}
+                  />
+                ) : (
+                  <Field icon={<Info size={15} />} label="Nội dung đề xuất" value={r.summary || 'Đề xuất phê duyệt'} />
+                )}
+                {r.reason ? (
+                  <Field
+                    icon={<Info size={15} />}
+                    label={r.module === 'BUSINESS_TRIP' ? 'Mục đích công tác' : 'Lý do'}
+                    value={r.reason.length > 80 ? r.reason.slice(0, 80) + '…' : r.reason}
+                    sub={r.destination ? `Địa điểm: ${r.destination}` : r.substituteName ? `Người thay: ${r.substituteName}` : undefined}
+                  />
+                ) : (
+                  <Field
+                    icon={<UserCheck size={15} />}
+                    label="Thẩm quyền xử lý"
+                    value={r.stepName}
+                    sub={`Hồ sơ #${r.recordId.slice(0, 8)}`}
+                  />
+                )}
               </div>
 
               <div className="flex flex-wrap gap-2 border-t border-line pt-4">

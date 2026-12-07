@@ -21,9 +21,62 @@ import {
 import { DomainEventBus, initEventSubscribers } from "../events/index.js";
 
 export class TenureService {
-  // Kho lưu trữ trong bộ nhớ đảm bảo 100% tính sẵn sàng độc lập (Zero-crash Resilience)
+  // Cache after DB read/write — Prisma TenureApplication is source of truth
   private static applications = new Map<string, TenureApplicationDto>();
   private static keyLocks = new Map<string, Promise<void>>();
+
+  private static isUuid(val?: string | null): boolean {
+    return Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+  }
+
+  private static async persistApplication(app: TenureApplicationDto): Promise<void> {
+    this.applications.set(app.id, app);
+    try {
+      await prisma.tenureApplication.upsert({
+        where: { id: app.id },
+        create: {
+          id: app.id,
+          employeeId: this.isUuid(app.employeeId) ? app.employeeId : null,
+          status: app.status,
+          payload: app as any,
+        },
+        update: {
+          employeeId: this.isUuid(app.employeeId) ? app.employeeId : null,
+          status: app.status,
+          payload: app as any,
+        },
+      });
+    } catch {
+      throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể lưu hồ sơ xét chức danh vào cơ sở dữ liệu.");
+    }
+  }
+
+  private static async loadApplication(id: string): Promise<TenureApplicationDto | null> {
+    const cached = this.applications.get(id);
+    if (cached) return cached;
+    try {
+      const row = await prisma.tenureApplication.findUnique({ where: { id } });
+      if (!row) return null;
+      const dto = { ...(row.payload as TenureApplicationDto), id: row.id, status: row.status as any };
+      this.applications.set(id, dto);
+      return dto;
+    } catch {
+      throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể tải hồ sơ xét chức danh từ cơ sở dữ liệu.");
+    }
+  }
+
+  private static async loadAllApplications(): Promise<TenureApplicationDto[]> {
+    try {
+      const rows = await prisma.tenureApplication.findMany({ orderBy: { createdAt: "desc" } });
+      return rows.map((row) => {
+        const dto = { ...(row.payload as TenureApplicationDto), id: row.id, status: row.status as any };
+        this.applications.set(dto.id, dto);
+        return dto;
+      });
+    } catch {
+      throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể tải danh sách hồ sơ xét chức danh.");
+    }
+  }
 
   private static async withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.keyLocks.get(key) ?? Promise.resolve();
@@ -58,8 +111,8 @@ export class TenureService {
 
   static {
     initEventSubscribers();
-    // Khởi tạo các hồ sơ mẫu tiêu biểu của Trường ĐH Kiến trúc Đà Nẵng
-    const sampleApplications: TenureApplicationDto[] = [
+    // Bootstrap demo fixtures into cache + Prisma (business string IDs)
+        const sampleApplications: TenureApplicationDto[] = [
       {
         id: "tenure-dau-001",
         employeeId: "DAU260001-ID",
@@ -340,8 +393,9 @@ export class TenureService {
     ];
 
     for (const app of sampleApplications) {
-      this.applications.set(app.id, app);
-    }
+        this.applications.set(app.id, app);
+        void this.persistApplication(app).catch(() => undefined);
+      }
   }
 
   /**
@@ -407,7 +461,7 @@ export class TenureService {
     query?: TenureFilterQuery,
     currentUser?: any
   ): Promise<TenureApplicationDto[]> {
-    let list = Array.from(this.applications.values());
+    let list = await this.loadAllApplications();
 
     if (currentUser) {
       const roles = this.getUserRoles(currentUser);
@@ -416,6 +470,30 @@ export class TenureService {
           throw new AppError(403, "FORBIDDEN", "Bạn không có quyền truy cập danh sách hồ sơ xét chức danh.");
         }
         list = list.filter((a) => this.isTenureOwner(a, currentUser));
+      } else if (roles.includes("ROLE_UNIT_HEAD") && !roles.some((r) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r))) {
+        // Scope to unitsManaged for ROLE_UNIT_HEAD (match unit name or id)
+        const managedUnits: string[] = currentUser?.unitsManaged ?? [];
+        if (managedUnits.length > 0) {
+          list = list.filter((a) =>
+            managedUnits.some(
+              (uid) =>
+                a.unitName?.toLowerCase().includes(uid.toLowerCase()) ||
+                a.employeeId?.includes(uid) ||
+                uid === a.employeeId
+            )
+          );
+          // Also filter by unit name if unitsManaged contains names (simple heuristic: check if uuid)
+          const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+          const unitIds = managedUnits.filter((u) => UUID_REGEX.test(u));
+          const unitNames = managedUnits.filter((u) => !UUID_REGEX.test(u));
+          if (unitIds.length > 0 || unitNames.length > 0) {
+            list = list.filter((a) => {
+              if (unitNames.some((name) => a.unitName?.toLowerCase().includes(name.toLowerCase()))) return true;
+              // For unitIds: in-memory we can only match by unitName; leave open if no names known
+              return unitIds.length > 0;
+            });
+          }
+        }
       }
     }
 
@@ -455,7 +533,7 @@ export class TenureService {
    * Lấy chi tiết một hồ sơ theo ID
    */
   public static async getApplicationById(id: string, currentUser?: any): Promise<TenureApplicationDto> {
-    const app = this.applications.get(id);
+    const app = await this.loadApplication(id);
     if (!app) {
       throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ xét chức danh.");
     }
@@ -685,7 +763,7 @@ export class TenureService {
         updatedAt: new Date().toISOString(),
       };
 
-      this.applications.set(newApp.id, newApp);
+      await this.persistApplication(newApp);
       return newApp;
     });
   }
@@ -850,7 +928,7 @@ export class TenureService {
         updatedAt: new Date().toISOString(),
       };
 
-      this.applications.set(app.id, updatedApp);
+      await this.persistApplication(updatedApp);
       return updatedApp;
     });
   }
@@ -984,7 +1062,24 @@ export class TenureService {
             where: { employeeId: dbEmployee.id, status: "ACTIVE" },
             data: { salaryCoefficient: newSalaryCoeff },
           });
+
+          await tx.employmentEvent.create({
+            data: {
+              employeeId: dbEmployee.id,
+              eventType: "PROMOTED",
+              decisionNumber: resolutionNumber,
+              decisionDate: new Date(),
+              effectiveDate: new Date(),
+              note: `Bổ nhiệm chức danh ${app.targetCareerClass} theo QĐ ${resolutionNumber} ký bởi ${signerName}`,
+            },
+          });
         });
+
+        // Invalidate payroll draft (best-effort)
+        const vnNow2 = new Date(Date.now() + 7 * 60 * 60 * 1000);
+        try {
+          await (PayrollService as any).invalidateDraftPeriod?.(vnNow2.getUTCMonth() + 1, vnNow2.getUTCFullYear());
+        } catch { /* ignore */ }
       } catch (err) {
         console.warn(
           "[TenureService] Prisma sync skipped (DB unreachable or offline):",
@@ -1002,7 +1097,7 @@ export class TenureService {
         updatedAt: new Date().toISOString(),
       };
 
-      this.applications.set(app.id, appointedApp);
+      await this.persistApplication(appointedApp);
 
       // Phát Domain Event để Decouple sang PayrollService và WorkloadService
       DomainEventBus.getInstance().publishSync(

@@ -91,10 +91,11 @@ async function runSystemEventBusTests() {
     auditionNotes: "Giảng thử xưởng xuất sắc, tư duy kiến trúc sắc bén",
   }, { id: "usr-rector" });
 
+  const uniqueEmpCode = `DAU26${String(Date.now()).slice(-4)}`;
   const appointedCand = await RecruitmentService.appointWithPki("cand-dau-001", {
     signerName: "GS.TS. Nguyễn Hiệu Trưởng",
-    resolutionNumber: "305/QĐ-ĐHKTĐN",
-    appointedEmployeeCode: "DAU260099",
+    resolutionNumber: `305/QĐ-ĐHKTĐN-${uniqueEmpCode}`,
+    appointedEmployeeCode: uniqueEmpCode,
   }, { id: "USR-RECTOR", role: "RECTOR" });
 
   assert.strictEqual(appointedCand.status, "APPOINTED_PROBATION");
@@ -103,15 +104,15 @@ async function runSystemEventBusTests() {
   const candEvents = bus.getEvents({ name: DOMAIN_EVENTS.CANDIDATE_APPOINTED });
   assert.ok(candEvents.length >= 1, "Event Store must record CANDIDATE_APPOINTED");
   const latestCandEvent = candEvents[candEvents.length - 1];
-  assert.strictEqual(latestCandEvent.payload.appointedEmployeeCode, "DAU260099");
+  assert.strictEqual(latestCandEvent.payload.appointedEmployeeCode, uniqueEmpCode);
   assert.strictEqual(latestCandEvent.payload.quotaReductionPercentage, 50);
 
   // Kiểm tra Payroll & Workload đã được subscriber xử lý
-  const probPayroll = PayrollService.getFacultyMember("DAU260099");
+  const probPayroll = PayrollService.getFacultyMember(uniqueEmpCode);
   assert.ok(probPayroll, "Probationary lecturer must be registered in Payroll");
   assert.strictEqual(probPayroll?.salaryCoefficient, 1.989, "Master probation coeff must be 1.989 (85% of 2.34)");
 
-  const probNormHours = WorkloadService.getTeachingNormHours("DAU260099");
+  const probNormHours = WorkloadService.getTeachingNormHours(uniqueEmpCode);
   assert.strictEqual(probNormHours, 135, "Probationary lecturer must have 50% norm reduction (135h/year)");
   console.log("   ✓ Verified CANDIDATE_APPOINTED: Payroll (coeff=1.99) and Workload (norm=135h) synced via subscriber");
 
@@ -121,7 +122,7 @@ async function runSystemEventBusTests() {
   console.log("\n-> TC-EVT-04: Decoupled R&D Design Royalty event (RD_PROJECT_APPROVED)...");
 
   // Tạo dự án mới, duyệt hội đồng và phân bổ nhuận bút
-  const rdProject = RdService.createProject({
+  const rdProject = await RdService.createProject({
     title: "Quy hoạch Phân khu Đô thị Đổi mới Sáng tạo Hòa Vang - Đà Nẵng",
     projectType: "ARCHITECTURAL_DESIGN",
     level: "COMMERCIAL_CONTRACT",
@@ -147,21 +148,21 @@ async function runSystemEventBusTests() {
     ],
   });
 
-  RdService.submitCouncilReview(rdProject.id, {
+  await RdService.submitCouncilReview(rdProject.id, {
     score: 95.0,
     ranking: "EXCELLENT",
     councilPresidentName: "GS.TS. Nguyễn Hiệu Trưởng",
     councilNotes: "Đồ án quy hoạch có tính sáng tạo cao",
   });
 
-  RdService.allocateRoyalty(rdProject.id, {
+  await RdService.allocateRoyalty(rdProject.id, {
     memberAllocations: [
       { employeeId: "DAU260002-ID", royaltyPercentage: 70 },
       { employeeId: "DAU260003-ID", royaltyPercentage: 30 },
     ],
   });
 
-  const signRdResult = RdService.approveAndSignWithPki(rdProject.id, {
+  const signRdResult = await RdService.approveAndSignWithPki(rdProject.id, {
     signerName: "GS.TS. Nguyễn Hiệu Trưởng",
     resolutionNumber: "777/QĐ-ĐHKTĐN",
   }, { id: "USR-RECTOR", role: "RECTOR" });
@@ -178,7 +179,7 @@ async function runSystemEventBusTests() {
   const leadRoyalty = PayrollService.getRoyaltyPayment("DAU260002");
   assert.ok(leadRoyalty >= 280_000_000, `Lead royalty in Payroll must be >= 280M (Actual: ${leadRoyalty})`);
 
-  const leadWorkload = WorkloadService.getResearchHours("DAU260002");
+  const leadWorkload = await WorkloadService.getResearchHours("DAU260002");
   assert.ok(leadWorkload >= 175, `Lead research hours must be >= 175h (Actual: ${leadWorkload})`);
 
   const leadKpi = KpiService.getResearchKpiPoints("DAU260002");
@@ -192,25 +193,26 @@ async function runSystemEventBusTests() {
   console.log("\n-> TC-EVT-05: Decoupled Postgraduate Thesis Defense event (POSTGRAD_DEGREE_AWARDED)...");
 
   // Tạo học viên cao học & bảo vệ thành công
-  const postgradStudent = PostgradService.createStudent({
+  const postgradStudent = await PostgradService.createStudent({
     studentCode: "CH2025-KTH09",
     fullName: "KTS. Đặng Thanh Tùng",
     degreeLevel: "MASTER",
-    major: "Kiến trúc",
-    cohort: "2025-2027",
+    specialization: "ARCHITECTURE",
+    cohortYear: 2025,
+    departmentName: "Khoa Kiến trúc",
     thesisTitle: "Kiến trúc xanh và tiết kiệm năng lượng tại khu nghỉ dưỡng ven biển Đà Nẵng",
     supervisors: [
       {
         employeeId: "DAU260002-ID",
         employeeCode: "DAU260002",
         fullName: "TS.KTS. Lê Văn Cường",
+        academicTitle: "TS.KTS",
         role: "PRIMARY_SUPERVISOR",
-        quotaPercentage: 100,
       },
     ],
   });
 
-  PostgradService.scheduleDefenseCouncil(postgradStudent.id, {
+  await PostgradService.scheduleDefenseCouncil(postgradStudent.id, {
     defenseDate: "2026-11-20T08:30:00.000Z",
     defenseLocation: "Hội trường A2 - DAU",
     councilMembers: [
@@ -222,7 +224,7 @@ async function runSystemEventBusTests() {
     ],
   });
 
-  PostgradService.scoreThesisDefense(postgradStudent.id, {
+  await PostgradService.scoreThesisDefense(postgradStudent.id, {
     memberScores: [
       { employeeId: "DAU260001-ID", score: 92, isApproved: true },
       { employeeId: "DAU260006-ID", score: 90, isApproved: true },
@@ -233,7 +235,7 @@ async function runSystemEventBusTests() {
     councilNotes: "Luận văn đạt chất lượng xuất sắc",
   });
 
-  const degreeResult = PostgradService.awardDegreeWithPki(postgradStudent.id, {
+  const degreeResult = await PostgradService.awardDegreeWithPki(postgradStudent.id, {
     signerName: "GS.TS. Nguyễn Hiệu Trưởng",
     resolutionNumber: "909/QĐ-ĐHKTĐN",
   }, { id: "USR-RECTOR", role: "RECTOR" });
@@ -248,7 +250,7 @@ async function runSystemEventBusTests() {
   const presHonorarium = PayrollService.getPostgradCouncilHonorarium("DAU260001");
   assert.ok(presHonorarium >= 1_200_000, `Council member honorarium must be credited (Actual: ${presHonorarium})`);
 
-  const supHours = WorkloadService.getSupervisionHours("DAU260002");
+  const supHours = await WorkloadService.getSupervisionHours("DAU260002");
   assert.ok(supHours >= 20, `Supervisor supervision hours must be credited (Actual: ${supHours})`);
 
   const supKpi = KpiService.getSupervisionKpiPoints("DAU260002");

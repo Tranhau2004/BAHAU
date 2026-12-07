@@ -50,7 +50,7 @@ async function runRdDesignRoyaltyTests() {
     console.log("\n-> TC-RD-02: Register project & verify institutional fee (25%) vs author royalty fund (75%)...");
     const { RdService } = await import("../apps/api/dist/services/rd.service.js");
 
-    const newProject = RdService.createProject({
+    const newProject = await RdService.createProject({
       title: "Thiết kế Đô thị & Cảnh quan Công viên APEC Đà Nẵng mở rộng ven sông Hàn",
       projectType: "ARCHITECTURAL_DESIGN",
       level: "COMMERCIAL_CONTRACT",
@@ -91,7 +91,7 @@ async function runRdDesignRoyaltyTests() {
     console.log("\n-> TC-RD-03: Council acceptance review scoring & >= 70 threshold guardrail...");
 
     // 3A: Create a separate project that fails council review (< 70đ)
-    const failProject = RdService.createProject({
+    const failProject = await RdService.createProject({
       title: "Đề cương thử nghiệm vật liệu chưa đạt chuẩn",
       projectType: "ACADEMIC_RESEARCH",
       level: "INSTITUTIONAL",
@@ -111,7 +111,7 @@ async function runRdDesignRoyaltyTests() {
       ],
     });
 
-    const reviewedFail = RdService.submitCouncilReview(failProject.id, {
+    const reviewedFail = await RdService.submitCouncilReview(failProject.id, {
       score: 58.0,
       ranking: "UNSATISFACTORY",
       councilPresidentName: "GS.TS. Nguyễn Hiệu Trưởng",
@@ -124,9 +124,8 @@ async function runRdDesignRoyaltyTests() {
     console.log(`   ✓ Council rejected low score (58đ < 70đ): Status set to TERMINATED`);
 
     // 3B: Phải chặn không cho ký số phê duyệt đề tài chưa đạt nghiệm thu
-    assert.throws(
-      () => {
-        RdService.approveAndSignWithPki(failProject.id, {
+    await assert.rejects(async () => {
+        await RdService.approveAndSignWithPki(failProject.id, {
           signerName: "GS.TS. Nguyễn Hiệu Trưởng",
           resolutionNumber: "999/QĐ-ĐHKTĐN",
         });
@@ -141,7 +140,7 @@ async function runRdDesignRoyaltyTests() {
     console.log("   ✓ Guardrail enforced: Cannot approve with PKI without passing Council review (>= 70đ)");
 
     // 3C: Đánh giá ĐẠT cho dự án chính (score >= 70đ, ví dụ 91.5đ)
-    const reviewedPass = RdService.submitCouncilReview(newProject.id, {
+    const reviewedPass = await RdService.submitCouncilReview(newProject.id, {
       score: 91.5,
       ranking: "EXCELLENT",
       councilPresidentName: "GS.TS. Nguyễn Hiệu Trưởng",
@@ -159,9 +158,8 @@ async function runRdDesignRoyaltyTests() {
     console.log("\n-> TC-RD-04: Royalty allocation & converted workload hours (<= 100% check)...");
 
     // 4A: Thử phân bổ vượt quá 100% (65% + 45% = 110%) -> Phải ném lỗi 400
-    assert.throws(
-      () => {
-        RdService.allocateRoyalty(newProject.id, {
+    await assert.rejects(async () => {
+        await RdService.allocateRoyalty(newProject.id, {
           memberAllocations: [
             { employeeId: "DAU260003-ID", royaltyPercentage: 65 },
             { employeeId: "DAU260002-ID", royaltyPercentage: 45 },
@@ -178,7 +176,7 @@ async function runRdDesignRoyaltyTests() {
     console.log("   ✓ Guardrail enforced: Total allocation percentage cannot exceed 100%");
 
     // 4B: Phân bổ hợp lệ (60% cho Chủ trì và 40% cho Thành viên = 100%)
-    const allocated = RdService.allocateRoyalty(newProject.id, {
+    const allocated = await RdService.allocateRoyalty(newProject.id, {
       memberAllocations: [
         { employeeId: "DAU260003-ID", royaltyPercentage: 60 },
         { employeeId: "DAU260002-ID", royaltyPercentage: 40 },
@@ -204,7 +202,7 @@ async function runRdDesignRoyaltyTests() {
     // --------------------------------------------------------------------------
     console.log("\n-> TC-RD-05: Rector PKI RSA-2048 Digital Signing & Resolution issuance...");
 
-    const signResult = RdService.approveAndSignWithPki(newProject.id, {
+    const signResult = await RdService.approveAndSignWithPki(newProject.id, {
       signerName: "GS.TS. Nguyễn Hiệu Trưởng",
       resolutionNumber: "218/QĐ-ĐHKTĐN",
     });
@@ -243,7 +241,7 @@ async function runRdDesignRoyaltyTests() {
     console.log(`   ✓ Payroll synced: DAU260003 received ${leadRoyalty.toLocaleString("vi-VN")} VNĐ into monthly income`);
 
     // 7B: Workload Engine Coupling
-    const leadWorkloadHours = WorkloadService.getResearchHours("DAU260003");
+    const leadWorkloadHours = await WorkloadService.getResearchHours("DAU260003");
     assert.ok(leadWorkloadHours >= 150, `Lead architect DAU260003 must have >= 150 converted research hours in Workload (Actual: ${leadWorkloadHours})`);
     console.log(`   ✓ Workload synced: DAU260003 credited with ${leadWorkloadHours} research hours`);
 

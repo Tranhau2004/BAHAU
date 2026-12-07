@@ -1,10 +1,11 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { AlertCircle, Award, Briefcase, Loader2, Mail, MapPin, Phone, RefreshCw, ShieldCheck } from 'lucide-react'
+import { AlertCircle, Award, Briefcase, CheckCircle2, Loader2, Lock, Mail, MapPin, Phone, RefreshCw, Save, ShieldCheck } from 'lucide-react'
 import { type Role } from '../data'
 import { useAuth } from '../context/AuthContext'
 import apiClient from '../services/api-client'
+import { authFetch } from '../lib/security'
 import { Avatar, Badge, Card } from './ui'
 
 interface EmployeeProfileData {
@@ -69,6 +70,178 @@ function formatDateVi(value?: string | null): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   return date.toLocaleDateString('vi-VN')
+}
+
+// --- Self-service: Update Contact Info ---
+function UpdateContactForm({ profile, onUpdated }: { profile: EmployeeProfileData; onUpdated: () => void }) {
+  const [form, setForm] = useState({
+    phoneNumber: profile.phoneNumber ?? '',
+    personalEmail: profile.personalEmail ?? '',
+    currentAddress: profile.currentAddress ?? '',
+  })
+  const [saving, setSaving] = useState(false)
+  const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    setMsg(null)
+    try {
+      const res = await authFetch('/api/v1/employees/me/contact', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phoneNumber: form.phoneNumber.trim() || null,
+          personalEmail: form.personalEmail.trim() || null,
+          currentAddress: form.currentAddress.trim() || null,
+        }),
+      })
+      const json = await res.json().catch(() => null)
+      if (res.ok && json?.success) {
+        setMsg({ type: 'success', text: 'Cập nhật thông tin liên hệ thành công.' })
+        onUpdated()
+      } else {
+        setMsg({ type: 'error', text: json?.error?.message || `Lỗi cập nhật (HTTP ${res.status}).` })
+      }
+    } catch (err: any) {
+      setMsg({ type: 'error', text: err?.message || 'Lỗi kết nối máy chủ.' })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Card className="p-6">
+      <h3 className="mb-4 flex items-center gap-2 text-[16px] font-semibold text-ink">
+        <Phone size={16} className="text-brand-500" /> Cập nhật thông tin liên hệ
+      </h3>
+      {msg && (
+        <div className={`mb-4 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${msg.type === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
+          {msg.type === 'success' ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+          {msg.text}
+        </div>
+      )}
+      <form onSubmit={handleSubmit} className="space-y-3">
+        <label className="block">
+          <span className="text-[13px] font-medium text-ink">Số điện thoại</span>
+          <input
+            type="tel"
+            value={form.phoneNumber}
+            onChange={(e) => setForm((f) => ({ ...f, phoneNumber: e.target.value }))}
+            placeholder="Ví dụ: 0901234567"
+            className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[13px] font-medium text-ink">Email cá nhân</span>
+          <input
+            type="email"
+            value={form.personalEmail}
+            onChange={(e) => setForm((f) => ({ ...f, personalEmail: e.target.value }))}
+            placeholder="email@gmail.com"
+            className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[13px] font-medium text-ink">Địa chỉ hiện tại</span>
+          <input
+            type="text"
+            value={form.currentAddress}
+            onChange={(e) => setForm((f) => ({ ...f, currentAddress: e.target.value }))}
+            placeholder="Số nhà, đường, phường/xã, quận/huyện, tỉnh/thành phố"
+            className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={saving}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-600 disabled:opacity-60 transition-colors"
+        >
+          <Save size={13} /> {saving ? 'Đang lưu...' : 'Lưu thông tin liên hệ'}
+        </button>
+      </form>
+    </Card>
+  )
+}
+
+// --- Self-service: Change Password ---
+function ChangePasswordForm() {
+  const [form, setForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' })
+  const [saving, setSaving] = useState(false)
+  const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (form.newPassword !== form.confirmPassword) {
+      setMsg({ type: 'error', text: 'Xác nhận mật khẩu mới không khớp.' })
+      return
+    }
+    if (form.newPassword.length < 8) {
+      setMsg({ type: 'error', text: 'Mật khẩu mới tối thiểu 8 ký tự.' })
+      return
+    }
+    setSaving(true)
+    setMsg(null)
+    try {
+      const res = await authFetch('/api/v1/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          currentPassword: form.currentPassword,
+          newPassword: form.newPassword,
+        }),
+      })
+      const json = await res.json().catch(() => null)
+      if (res.ok && json?.success) {
+        setMsg({ type: 'success', text: 'Đổi mật khẩu thành công. Vui lòng đăng nhập lại.' })
+        setForm({ currentPassword: '', newPassword: '', confirmPassword: '' })
+      } else {
+        setMsg({ type: 'error', text: json?.error?.message || `Đổi mật khẩu thất bại (HTTP ${res.status}).` })
+      }
+    } catch (err: any) {
+      setMsg({ type: 'error', text: err?.message || 'Lỗi kết nối máy chủ.' })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Card className="p-6">
+      <h3 className="mb-4 flex items-center gap-2 text-[16px] font-semibold text-ink">
+        <Lock size={16} className="text-brand-500" /> Đổi mật khẩu
+      </h3>
+      {msg && (
+        <div className={`mb-4 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${msg.type === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
+          {msg.type === 'success' ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+          {msg.text}
+        </div>
+      )}
+      <form onSubmit={handleSubmit} className="space-y-3">
+        {(['currentPassword', 'newPassword', 'confirmPassword'] as const).map((field) => (
+          <label key={field} className="block">
+            <span className="text-[13px] font-medium text-ink">
+              {field === 'currentPassword' ? 'Mật khẩu hiện tại' : field === 'newPassword' ? 'Mật khẩu mới' : 'Xác nhận mật khẩu mới'}
+            </span>
+            <input
+              type="password"
+              required
+              value={form[field]}
+              onChange={(e) => setForm((f) => ({ ...f, [field]: e.target.value }))}
+              autoComplete={field === 'currentPassword' ? 'current-password' : 'new-password'}
+              className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
+            />
+          </label>
+        ))}
+        <button
+          type="submit"
+          disabled={saving}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-600 disabled:opacity-60 transition-colors"
+        >
+          <Lock size={13} /> {saving ? 'Đang đổi...' : 'Đổi mật khẩu'}
+        </button>
+      </form>
+    </Card>
+  )
 }
 
 export function Profile({ role: _role }: { role?: Role }) {
@@ -196,7 +369,7 @@ export function Profile({ role: _role }: { role?: Role }) {
 
           <div className="grid gap-6 lg:grid-cols-3">
             <Card className="p-6 lg:col-span-2">
-              <h3 className="mb-4 text-[16px] font-semibold text-ink">Sơ yếu lý lịch & Liên hệ</h3>
+              <h3 className="mb-4 text-[16px] font-semibold text-ink">Sơ yếu lý lịch &amp; Liên hệ</h3>
               <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
                 <Info icon={<Mail size={16} />} label="Email công tác" value={displayEmail} mono />
                 <Info
@@ -256,6 +429,14 @@ export function Profile({ role: _role }: { role?: Role }) {
               )}
             </Card>
           </div>
+
+          {/* Self-Service Actions */}
+          {profile && (
+            <div className="grid gap-6 lg:grid-cols-2">
+              <UpdateContactForm profile={profile} onUpdated={loadProfile} />
+              <ChangePasswordForm />
+            </div>
+          )}
         </>
       )}
     </div>

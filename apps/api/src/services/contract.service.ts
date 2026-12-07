@@ -224,10 +224,12 @@ export class ContractService {
         where.employeeId = query.employeeId;
       }
       if (query.unitId) {
+        // Mở rộng theo cây đơn vị con (giống ROLE_UNIT_HEAD) để tránh sót nhân sự đơn vị con
+        const descendantIds = await UnitService.getDescendantUnitIds(query.unitId);
         where.employee = {
           assignments: {
             some: {
-              unitId: query.unitId,
+              unitId: { in: descendantIds },
               status: "ACTIVE",
             },
           },
@@ -1290,6 +1292,22 @@ export class ContractService {
         );
       }
 
+      // Validate: ngày hiệu lực hợp đồng gia hạn không được trước ngày hiệu lực HĐ gốc
+      if (effectiveDateObj < parent.effectiveDate) {
+        throw new AppError(
+          422,
+          "VALIDATION_FAILED",
+          `Ngày hiệu lực hợp đồng gia hạn (${input.effectiveDate}) không được trước ngày hiệu lực hợp đồng gốc (${parent.effectiveDate.toISOString().split("T")[0]}).`
+        );
+      }
+      if (expiryDateObj && expiryDateObj <= effectiveDateObj) {
+        throw new AppError(
+          422,
+          "VALIDATION_FAILED",
+          "Ngày kết thúc hợp đồng gia hạn phải sau ngày hiệu lực."
+        );
+      }
+
       // Cập nhật có điều kiện chống race-condition khi 2 request gia hạn cùng lúc
       const updatedParent = await tx.employmentContract.updateMany({
         where: {
@@ -1320,6 +1338,22 @@ export class ContractService {
           fileAssetId: input.fileAssetId || null,
           parentContractId: parentContractId,
           status: "ACTIVE",
+        },
+      });
+
+      // Tạo EmploymentEvent audit record cho sự kiện gia hạn/tái ký hợp đồng
+      const primaryAssignment = parent.employee.assignments[0];
+      await tx.employmentEvent.create({
+        data: {
+          employeeId: parent.employeeId,
+          eventType: EmploymentEventType.PROMOTED,
+          decisionNumber: created.contractNumber,
+          decisionDate: signedDateObj,
+          effectiveDate: effectiveDateObj,
+          toUnitId: primaryAssignment?.unitId ?? null,
+          toPositionId: primaryAssignment?.positionId ?? null,
+          note: input.note || `Gia hạn / Tái ký hợp đồng ${created.contractNumber} (${created.contractType}) từ HĐ gốc ${parent.contractNumber}`,
+          fileAssetId: created.fileAssetId,
         },
       });
 

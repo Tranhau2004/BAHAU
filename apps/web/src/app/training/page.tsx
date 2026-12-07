@@ -1,6 +1,7 @@
 "use client";
 
-import { getAuthHeaders } from "../../lib/security";
+import { getAuthHeaders, authFetch } from "../../lib/security";
+import { useAuth } from "../../context/AuthContext";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Award, FileText, GraduationCap, CheckCircle2, XCircle, Clock, AlertTriangle, ArrowRight, X } from "lucide-react";
@@ -170,6 +171,8 @@ const DEMO_COURSES: TrainingCourseItem[] = [
 ];
 
 export default function TrainingPersonalPage() {
+  const { user } = useAuth();
+  const canManage = user?.roles?.some((r) => ["ROLE_UNIT_HEAD", "ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)) ?? false;
   const [activeTab, setActiveTab] = useState<"CERTIFICATES" | "COURSES">("CERTIFICATES");
   const [certificates, setCertificates] = useState<CertificateItem[]>([]);
   const [courses, setCourses] = useState<TrainingCourseItem[]>([]);
@@ -184,10 +187,9 @@ export default function TrainingPersonalPage() {
     async function loadTrainingData() {
       setIsLoading(true);
       try {
-        const headers = getAuthHeaders();
         const [certRes, courseRes] = await Promise.all([
-          fetch("/api/v1/training/certificates/my", { headers, credentials: "include" }),
-          fetch("/api/v1/training/courses", { headers, credentials: "include" }),
+          authFetch("/api/v1/training/certificates/my"),
+          authFetch("/api/v1/training/courses"),
         ]);
         if (!active) return;
 
@@ -248,7 +250,7 @@ export default function TrainingPersonalPage() {
   const verifiedCerts = certificates.filter((c) => c.status === "VERIFIED").length;
   const pendingCerts = certificates.filter((c) => c.status === "PENDING").length;
   const expiringCerts = certificates.filter(
-    (c) => c.expiryAlertStatus === "CRITICAL_30" || c.expiryAlertStatus === "WARNING_60" || c.expiryAlertStatus === "EXPIRED"
+    (c) => c.expiryAlertStatus === "CRITICAL_30" || c.expiryAlertStatus === "WARNING_60" || c.expiryAlertStatus === "WARNING_90" || c.expiryAlertStatus === "EXPIRED"
   ).length;
 
   // Filter certificates
@@ -261,10 +263,8 @@ export default function TrainingPersonalPage() {
     setMessage(null);
     setIsSubmitting(true);
     try {
-      const res = await fetch(`/api/v1/training/courses/${courseId}/register`, {
+      const res = await authFetch(`/api/v1/training/courses/${courseId}/register`, {
         method: "POST",
-        headers: getAuthHeaders({ "Content-Type": "application/json" }),
-        credentials: "include",
         body: JSON.stringify({}),
       });
       if (!res.ok) {
@@ -322,10 +322,8 @@ export default function TrainingPersonalPage() {
         fileUrl: formFileUrl.trim() || null,
       };
 
-      const res = await fetch("/api/v1/training/certificates", {
+      const res = await authFetch("/api/v1/training/certificates", {
         method: "POST",
-        headers: getAuthHeaders({ "Content-Type": "application/json" }),
-        credentials: "include",
         body: JSON.stringify(payload),
       });
 
@@ -430,12 +428,14 @@ export default function TrainingPersonalPage() {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <Link
-            href="/training/manage"
-            className="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-lg text-gray-700 bg-white hover:bg-gray-50 transition shadow-sm"
-          >
-            Quản trị & Thẩm định Chứng chỉ →
-          </Link>
+          {canManage && (
+            <Link
+              href="/training/manage"
+              className="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-lg text-gray-700 bg-white hover:bg-gray-50 transition shadow-sm"
+            >
+              Quản trị & Thẩm định Chứng chỉ →
+            </Link>
+          )}
           <button
             onClick={() => setIsModalOpen(true)}
             className="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-white bg-blue-900 hover:bg-blue-800 transition shadow-sm"
@@ -683,13 +683,18 @@ export default function TrainingPersonalPage() {
                     <button disabled className="px-4 py-2 text-xs font-medium rounded-lg text-gray-400 bg-gray-100 cursor-not-allowed">
                       Đã kết thúc
                     </button>
+                  ) : course.status === "CANCELLED" ? (
+                    <button disabled className="px-4 py-2 text-xs font-medium rounded-lg text-gray-400 bg-gray-100 cursor-not-allowed">
+                      Đã hủy
+                    </button>
                   ) : (
                     <button
                       onClick={() => handleRegisterCourse(course.id)}
-                      className="px-4 py-2 text-xs font-semibold rounded-lg text-white bg-blue-900 hover:bg-blue-800 transition shadow-sm inline-flex items-center gap-1.5"
+                      disabled={isSubmitting}
+                      className="px-4 py-2 text-xs font-semibold rounded-lg text-white bg-blue-900 hover:bg-blue-800 transition shadow-sm inline-flex items-center gap-1.5 disabled:opacity-50"
                     >
-                      <span>Đăng ký tham gia</span>
-                      <ArrowRight size={13} />
+                      <span>{isSubmitting ? "Đang đăng ký..." : "Đăng ký tham gia"}</span>
+                      {!isSubmitting && <ArrowRight size={13} />}
                     </button>
                   )}
                 </div>
@@ -837,9 +842,10 @@ export default function TrainingPersonalPage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg shadow-sm transition"
+                  disabled={isSubmitting}
+                  className="px-5 py-2 text-sm font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg shadow-sm transition disabled:opacity-50"
                 >
-                  Gửi Hồ sơ Thẩm định
+                  {isSubmitting ? "Đang gửi..." : "Gửi Hồ sơ Thẩm định"}
                 </button>
               </div>
             </form>

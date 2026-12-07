@@ -10,12 +10,15 @@ import { useRouter } from 'next/navigation'
 const DEV_SEED_ACCOUNTS: Array<{ label: string; email: string; uiRole: Role }> = [
   { label: '1. Nhân sự / Giảng viên', email: 'employee@dau.edu.vn', uiRole: 'cbgv' },
   { label: '2. Quản lý Nhân sự - Tiền lương', email: 'hrspecialist@dau.edu.vn', uiRole: 'tchc' },
-  { label: '3. Quản trị & Phê duyệt (Admin)', email: 'admin@dau.edu.vn', uiRole: 'admin' },
+  { label: '3. Trưởng đơn vị / Khoa', email: 'unithead@dau.edu.vn', uiRole: 'truongkhoa' },
+  { label: '4. Hiệu trưởng / Ban Giám hiệu', email: 'rector@dau.edu.vn', uiRole: 'hieutruong' },
+  { label: '5. Quản trị & Phê duyệt (Admin)', email: 'admin@dau.edu.vn', uiRole: 'admin' },
 ]
 
 function mapToUiRole(role?: string): Role {
   switch (role) {
     case 'DEAN':
+    case 'UNIT_HEAD':
       return 'truongkhoa'
     case 'HR_SPECIALIST':
       return 'tchc'

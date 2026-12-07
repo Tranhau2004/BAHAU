@@ -85,12 +85,13 @@ function computeNetHeldAndUsed(entries: Array<{ action: string; amount: any; ref
         break;
       case "HOLD":
       case "USE":
-      case "RESTORE": {
+      case "RESTORE":
+      case "REVERSAL": {
         if (entry.referenceLeaveRequestId) {
           const agg = byRequest.get(entry.referenceLeaveRequestId) || { held: 0, used: 0, restored: 0 };
           if (entry.action === "HOLD") agg.held = roundHalfDays(agg.held + amt);
           else if (entry.action === "USE") agg.used = roundHalfDays(agg.used + amt);
-          else agg.restored = roundHalfDays(agg.restored + amt);
+          else /* RESTORE or REVERSAL */ agg.restored = roundHalfDays(agg.restored + amt);
           byRequest.set(entry.referenceLeaveRequestId, agg);
         } else {
           if (entry.action === "HOLD") unreferencedHold = roundHalfDays(unreferencedHold + amt);
@@ -157,7 +158,7 @@ async function getRequestNetState(
     if (!Number.isFinite(amt) || amt <= 0) continue;
     if (e.action === "HOLD") held = roundHalfDays(held + amt);
     else if (e.action === "USE") used = roundHalfDays(used + amt);
-    else if (e.action === "RESTORE") restored = roundHalfDays(restored + amt);
+    else if (e.action === "RESTORE" || e.action === "REVERSAL") restored = roundHalfDays(restored + amt);
   }
 
   const holdRestored = Math.min(held, restored);
@@ -460,7 +461,7 @@ export class LeaveLedgerService {
           data: {
             employeeId,
             year,
-            action: "RESTORE",
+            action: "REVERSAL",
             amount: amountToRestore,
             balanceAfter: Math.max(0, roundHalfDays(balance.rawRemaining + amountToRestore)),
             referenceLeaveRequestId: leaveRequestId,

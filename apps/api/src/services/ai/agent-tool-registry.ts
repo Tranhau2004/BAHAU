@@ -29,13 +29,17 @@ const HR_ADMIN_ONLY_TOOLS = new Set([
   "get_hr_overview_alerts",
   "get_payroll_period_summary",
   "search_employee_info",
-  "get_employee_payroll_attendance",
 ]);
+
+// get_employee_payroll_attendance is STRICTLY HR + RECTOR only — SYSADMIN must NOT bypass PII/salary
+// separation-of-duties via AI tools.
+const HR_RECTOR_ONLY_TOOLS = new Set(["get_employee_payroll_attendance"]);
 
 // get_pending_approvals is also visible to unit heads (WorkflowService scopes results to their units)
 const APPROVALS_ACCESSIBLE_TOOLS = new Set(["get_pending_approvals"]);
 
 const HR_ADMIN_ROLES = new Set(["ROLE_HR_OFFICER", "ROLE_SYSADMIN", "ROLE_RECTOR"]);
+const HR_RECTOR_ROLES = new Set(["ROLE_HR_OFFICER", "ROLE_RECTOR"]);
 
 export const ALL_AGENT_TOOLS: OpenAiToolDefinition[] = [
   {
@@ -225,6 +229,18 @@ export const ALL_AGENT_TOOLS: OpenAiToolDefinition[] = [
               "/approvals",
               "/profile",
               "/admin/system",
+              "/trips",
+              "/rewards",
+              "/workload",
+              "/kpi",
+              "/kpi/manage",
+              "/training",
+              "/training/manage",
+              "/units",
+              "/tenure",
+              "/recruitment",
+              "/rd",
+              "/postgraduate",
             ],
             description: "Đường dẫn nội bộ hợp lệ trên BAHAU.",
           },
@@ -324,16 +340,20 @@ export function isHrOrAdminUser(authUser: AuthUser): boolean {
   return (authUser.roles || []).some((role) => HR_ADMIN_ROLES.has(role));
 }
 
+export function isHrOrRectorUser(authUser: AuthUser): boolean {
+  return (authUser.roles || []).some((role) => HR_RECTOR_ROLES.has(role));
+}
+
 export function getToolsForUser(authUser: AuthUser): OpenAiToolDefinition[] {
   const canUseHrAdminTools = isHrOrAdminUser(authUser);
+  const canUseHrRectorTools = isHrOrRectorUser(authUser);
   const isUnitHead = (authUser.roles || []).includes("ROLE_UNIT_HEAD");
   const canUseApprovalTools = canUseHrAdminTools || isUnitHead;
 
-  if (canUseHrAdminTools) {
-    return ALL_AGENT_TOOLS;
-  }
   return ALL_AGENT_TOOLS.filter((tool) => {
-    if (HR_ADMIN_ONLY_TOOLS.has(tool.function.name)) return false;
+    if (HR_ADMIN_ONLY_TOOLS.has(tool.function.name)) return canUseHrAdminTools;
+    // Payroll/attendance lookup for specific employee: HR and RECTOR only, NOT SYSADMIN
+    if (HR_RECTOR_ONLY_TOOLS.has(tool.function.name)) return canUseHrRectorTools;
     if (APPROVALS_ACCESSIBLE_TOOLS.has(tool.function.name)) return canUseApprovalTools;
     return true;
   });

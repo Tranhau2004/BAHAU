@@ -19,13 +19,72 @@ import {
 import { DomainEventBus, initEventSubscribers } from "../events/index.js";
 
 export class RecruitmentService {
-  // Kho lưu trữ trong bộ nhớ đảm bảo 100% tính sẵn sàng độc lập (Zero-crash Resilience)
+  // Cache after DB — Prisma RecruitmentCandidate is source of truth
   private static candidates = new Map<string, RecruitmentCandidateDto>();
+
+  private static async persistCandidate(candidate: RecruitmentCandidateDto): Promise<void> {
+    this.candidates.set(candidate.id, candidate);
+    try {
+      await prisma.recruitmentCandidate.upsert({
+        where: { id: candidate.id },
+        create: {
+          id: candidate.id,
+          status: candidate.status,
+          appointedEmployeeCode: (candidate as any).appointedEmployeeCode || null,
+          payload: candidate as any,
+        },
+        update: {
+          status: candidate.status,
+          appointedEmployeeCode: (candidate as any).appointedEmployeeCode || null,
+          payload: candidate as any,
+        },
+      });
+    } catch {
+      throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể lưu hồ sơ tuyển dụng vào cơ sở dữ liệu.");
+    }
+  }
+
+  private static async loadCandidate(id: string): Promise<RecruitmentCandidateDto | null> {
+    const cached = this.candidates.get(id);
+    if (cached) return cached;
+    try {
+      const row = await prisma.recruitmentCandidate.findUnique({ where: { id } });
+      if (!row) return null;
+      const dto = {
+        ...(row.payload as RecruitmentCandidateDto),
+        id: row.id,
+        status: row.status as any,
+        appointedEmployeeCode: row.appointedEmployeeCode || undefined,
+      } as RecruitmentCandidateDto;
+      this.candidates.set(id, dto);
+      return dto;
+    } catch {
+      throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể tải hồ sơ tuyển dụng.");
+    }
+  }
+
+  private static async loadAllCandidates(): Promise<RecruitmentCandidateDto[]> {
+    try {
+      const rows = await prisma.recruitmentCandidate.findMany({ orderBy: { createdAt: "desc" } });
+      return rows.map((row) => {
+        const dto = {
+          ...(row.payload as RecruitmentCandidateDto),
+          id: row.id,
+          status: row.status as any,
+          appointedEmployeeCode: row.appointedEmployeeCode || undefined,
+        } as RecruitmentCandidateDto;
+        this.candidates.set(dto.id, dto);
+        return dto;
+      });
+    } catch {
+      throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể tải danh sách ứng viên.");
+    }
+  }
 
   static {
     initEventSubscribers();
-    // Khởi tạo các ứng viên mẫu đại học chuẩn DAU
-    const sampleCandidates: RecruitmentCandidateDto[] = [
+    // Bootstrap demo fixtures into cache + Prisma (business string IDs)
+        const sampleCandidates: RecruitmentCandidateDto[] = [
       {
         id: "cand-dau-001",
         candidateCode: "TD2026-001",
@@ -134,8 +193,9 @@ export class RecruitmentService {
     ];
 
     for (const c of sampleCandidates) {
-      this.candidates.set(c.id, c);
-    }
+        this.candidates.set(c.id, c);
+        void this.persistCandidate(c).catch(() => undefined);
+      }
   }
 
   private static hasRecruitmentReadRole(roles: string[]): boolean {
@@ -155,7 +215,20 @@ export class RecruitmentService {
       throw new AppError(403, "FORBIDDEN", "Bạn không có quyền xem danh sách ứng viên tuyển dụng.");
     }
 
-    let list = Array.from(this.candidates.values());
+    let list = await this.loadAllCandidates();
+
+    // Scope to unitsManaged for ROLE_UNIT_HEAD (not global roles)
+    if (
+      currentUser?.roles?.includes("ROLE_UNIT_HEAD") &&
+      !currentUser.roles.some((r: string) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r))
+    ) {
+      const managedUnits: string[] = currentUser?.unitsManaged ?? [];
+      if (managedUnits.length > 0) {
+        list = list.filter((c) =>
+          managedUnits.some((u) => c.targetDepartment?.toLowerCase().includes(u.toLowerCase()) || u === c.targetDepartment)
+        );
+      }
+    }
 
     if (query?.status) {
       list = list.filter((c) => c.status === query.status);
@@ -187,7 +260,7 @@ export class RecruitmentService {
       throw new AppError(403, "FORBIDDEN", "Bạn không có quyền xem chi tiết hồ sơ ứng viên tuyển dụng.");
     }
 
-    const candidate = this.candidates.get(id);
+    const candidate = await this.loadCandidate(id);
     if (!candidate) {
       throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ ứng viên tuyển dụng.");
     }
@@ -197,12 +270,23 @@ export class RecruitmentService {
   /**
    * Ứng viên đăng ký nộp hồ sơ & e-Portfolio trực tuyến
    */
+  // Monotonic counter for collision-resistant candidateCode
+  private static candidateCodeSeq = 0;
+
   public static async createApplication(
     input: CreateCandidateApplicationInput,
     _currentUser?: any
   ): Promise<RecruitmentCandidateDto> {
     const candidateId = `cand-dau-${Date.now()}`;
-    const candidateCode = `TD2026-${Math.floor(100 + Math.random() * 900)}`;
+    const year = new Date().getFullYear();
+    this.candidateCodeSeq += 1;
+    const seq = String(this.candidateCodeSeq).padStart(4, "0");
+    let candidateCode = `TD${year}-${seq}`;
+    // Ensure uniqueness against existing codes
+    while (Array.from(this.candidates.values()).some((c) => c.candidateCode === candidateCode)) {
+      this.candidateCodeSeq += 1;
+      candidateCode = `TD${year}-${String(this.candidateCodeSeq).padStart(4, "0")}`;
+    }
 
     const newCandidate: RecruitmentCandidateDto = {
       id: candidateId,
@@ -230,7 +314,7 @@ export class RecruitmentService {
       updatedAt: new Date().toISOString(),
     };
 
-    this.candidates.set(newCandidate.id, newCandidate);
+    await this.persistCandidate(newCandidate);
     return newCandidate;
   }
 
@@ -252,7 +336,7 @@ export class RecruitmentService {
       throw new AppError(403, "FORBIDDEN", "Bạn không có quyền chấm điểm thẩm định Vòng 1.");
     }
 
-    const candidate = this.candidates.get(id);
+    const candidate = await this.loadCandidate(id);
     if (!candidate) {
       throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ ứng viên tuyển dụng.");
     }
@@ -293,7 +377,7 @@ export class RecruitmentService {
     candidate.status = isPassed ? "ROUND_1_PASSED" : "ROUND_1_FAILED";
     candidate.updatedAt = new Date().toISOString();
 
-    this.candidates.set(candidate.id, candidate);
+    await this.persistCandidate(candidate);
     return candidate;
   }
 
@@ -315,7 +399,7 @@ export class RecruitmentService {
       throw new AppError(403, "FORBIDDEN", "Bạn không có quyền chấm điểm giảng thử Vòng 2.");
     }
 
-    const candidate = this.candidates.get(id);
+    const candidate = await this.loadCandidate(id);
     if (!candidate) {
       throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ ứng viên tuyển dụng.");
     }
@@ -361,7 +445,7 @@ export class RecruitmentService {
     candidate.status = isPassed ? "PASSED" : "FAILED";
     candidate.updatedAt = new Date().toISOString();
 
-    this.candidates.set(candidate.id, candidate);
+    await this.persistCandidate(candidate);
     return candidate;
   }
 
@@ -381,7 +465,7 @@ export class RecruitmentService {
       throw new AppError(403, "FORBIDDEN", "Chỉ Hiệu trưởng mới có quyền phê duyệt bổ nhiệm tuyển dụng bằng PKI.");
     }
 
-    const candidate = this.candidates.get(id);
+    const candidate = await this.loadCandidate(id);
     if (!candidate) {
       throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ ứng viên tuyển dụng.");
     }
@@ -496,6 +580,40 @@ export class RecruitmentService {
             note: `Tuyển dụng tập sự tại ${candidate.targetDepartment} theo QĐ ${resolutionNumber}`,
           },
         });
+
+        // Resolve unit by targetDepartment name and create EmploymentAssignment so lecturer is not orphaned
+        try {
+          const matchingUnit = await tx.organizationalUnit.findFirst({
+            where: {
+              name: { contains: candidate.targetDepartment, mode: "insensitive" },
+              isActive: true,
+            },
+            select: { id: true },
+          });
+          const lecturerPosition = await tx.position.findFirst({
+            where: {
+              OR: [
+                { code: "GIANG_VIEN" },
+                { positionType: "ACADEMIC" },
+              ],
+            },
+            select: { id: true },
+          });
+          if (matchingUnit && lecturerPosition) {
+            await tx.employmentAssignment.create({
+              data: {
+                employeeId: createdEmployee.id,
+                unitId: matchingUnit.id,
+                positionId: lecturerPosition.id,
+                assignmentType: "PRIMARY",
+                status: "ACTIVE",
+                startDate: hireDate,
+              },
+            });
+          }
+        } catch {
+          // Unit/Position lookup failed — skip assignment, don't block hire
+        }
       });
     } catch (err) {
       if (err instanceof AppError) {
@@ -541,7 +659,7 @@ export class RecruitmentService {
       )
     );
 
-    this.candidates.set(candidate.id, candidate);
+    await this.persistCandidate(candidate);
     return candidate;
   }
 
@@ -553,7 +671,7 @@ export class RecruitmentService {
       throw new AppError(403, "FORBIDDEN", "Bạn không có quyền tải Quyết định tuyển dụng.");
     }
 
-    const candidate = this.candidates.get(id);
+    const candidate = await this.loadCandidate(id);
     if (!candidate) {
       throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ ứng viên tuyển dụng.");
     }

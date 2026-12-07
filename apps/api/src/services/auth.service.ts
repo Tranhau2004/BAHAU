@@ -51,20 +51,21 @@ export class AuthService {
         employeeId: "DAU260000-ID",
         employeeCode: "DAU260000",
         fullName: "KS. Phạm Quản Trị",
-        roles: ["ROLE_SYSADMIN", "ROLE_HR_OFFICER", "ROLE_RECTOR"],
+        // Technical SysAdmin only — never inherit HR/Rector business roles in fallback.
+        roles: ["ROLE_SYSADMIN"],
         permissions: [
-          "payroll:view_all",
-          "payroll:calculate",
-          "payroll:submit",
-          "payroll:approve",
-          "attendance:view_all",
-          "attendance:view_unit",
+          "system:manage_users",
+          "system:view_audit_logs",
+          "system:backup_restore",
+          "employee:read_basic",
+          "unit:read_tree",
+          "unit:manage_structure",
           "attendance:view_own",
           "attendance:punch_own",
-          "attendance:manage_policy",
-          "attendance:view_evidence",
-          "attendance:lock_period",
-          "attendance:import_raw",
+          "dashboard:view_overview",
+          "notification:view_own",
+          "notification:mark_read",
+          "worker:process_outbox",
           "ai:chat",
         ],
         unitsManaged: [],
@@ -757,10 +758,9 @@ export class AuthService {
       }
     }
 
-    // Hỗ trợ vai trò gộp Role 3 (Quản trị hệ thống kiêm quyền phê duyệt Ban Giám hiệu)
-    if (rolesSet.has("ROLE_SYSADMIN")) {
-      rolesSet.add("ROLE_RECTOR");
-    }
+    // NOTE: ROLE_SYSADMIN no longer inherits ROLE_RECTOR automatically.
+    // SysAdmin is a technical role and must NOT gain PII/salary read-access intended only for
+    // ROLE_RECTOR and ROLE_HR_OFFICER. Rector accounts use the dedicated rector@dau.edu.vn login.
 
     return {
       id: user.id,

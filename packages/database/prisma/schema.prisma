@@ -198,6 +198,7 @@ enum LeaveLedgerAction {
   HOLD
   USE
   RESTORE
+  REVERSAL
   EXPIRE
 }
 
@@ -511,6 +512,10 @@ model Employee {
   trainingParticipations  TrainingParticipant[]
   rewardRecords           RewardRecord[]
   overtimeRequests        OvertimeRequest[]
+  tenureApplications      TenureApplication[]
+  teachingAssignments     TeachingAssignment[]
+  rdProjectsAsPi          RdProject[]           @relation("RdPrincipalInvestigator")
+  postgradStudents        PostgradStudent[]     @relation("PostgradEmployee")
 
   @@index([employeeCode])
   @@index([workEmail])
@@ -658,7 +663,7 @@ model FileAsset {
 model OutboxEvent {
   id             String       @id @default(uuid()) @db.Uuid
   aggregateType  String       @db.VarChar(100)
-  aggregateId    String       @db.Uuid
+  aggregateId    String       @db.VarChar(128)
   eventType      String       @db.VarChar(100)
   payload        Json         @db.JsonB
   idempotencyKey String       @unique @db.VarChar(255)
@@ -976,16 +981,18 @@ model MonthlyTimesheetSummary {
 // 25. Model KpiPeriod: Quản lý kỳ đánh giá (Học kỳ / Năm học)
 // -----------------------------------------------------------------------------
 model KpiPeriod {
-  id           String          @id @default(uuid()) @db.Uuid
-  code         String          @unique @db.VarChar(50)
-  name         String          @db.VarChar(255)
-  academicYear String          @db.VarChar(20)
-  semester     String?         @db.VarChar(20)
-  startDate    DateTime        @db.Date
-  endDate      DateTime        @db.Date
-  status       KpiPeriodStatus @default(OPEN)
-  createdAt    DateTime        @default(now()) @db.Timestamptz
-  updatedAt    DateTime        @updatedAt @db.Timestamptz
+  id               String          @id @default(uuid()) @db.Uuid
+  code             String          @unique @db.VarChar(50)
+  name             String          @db.VarChar(255)
+  academicYear     String          @db.VarChar(20)
+  semester         String?         @db.VarChar(20)
+  startDate        DateTime        @db.Date
+  endDate          DateTime        @db.Date
+  status           KpiPeriodStatus @default(OPEN)
+  councilSignature String?         @db.Text
+  councilSignedAt  DateTime?       @db.Timestamptz
+  createdAt        DateTime        @default(now()) @db.Timestamptz
+  updatedAt        DateTime        @updatedAt @db.Timestamptz
 
   // Relations
   evaluations KpiEvaluation[]
@@ -1453,4 +1460,124 @@ model AttendancePunchRequest {
   @@index([eventId])
   @@index([attendanceRecordId])
   @@map("attendance_punch_requests")
+}
+
+// -----------------------------------------------------------------------------
+// 42. Model ExecutiveResolution: Văn bản quyết định đã ký số + QR tra cứu
+// -----------------------------------------------------------------------------
+model ExecutiveResolution {
+  id               String   @id @default(uuid()) @db.Uuid
+  resolutionNumber String   @unique @db.VarChar(100)
+  signature        String   @db.Text
+  verificationUrl  String   @db.VarChar(500)
+  qrCodeDataUrl    String?  @db.Text
+  document         Json     @db.JsonB
+  meta             Json?    @db.JsonB
+  signedAt         DateTime @default(now()) @db.Timestamptz
+  createdAt        DateTime @default(now()) @db.Timestamptz
+  updatedAt        DateTime @updatedAt @db.Timestamptz
+
+  @@index([signedAt])
+  @@map("executive_resolutions")
+}
+
+// -----------------------------------------------------------------------------
+// 43. Model TenureApplication: Hồ sơ bổ nhiệm chức danh GS/PGS
+// -----------------------------------------------------------------------------
+model TenureApplication {
+  id         String   @id @db.VarChar(64)
+  employeeId String?  @db.Uuid
+  status     String   @db.VarChar(50)
+  payload    Json     @db.JsonB
+  createdAt  DateTime @default(now()) @db.Timestamptz
+  updatedAt  DateTime @updatedAt @db.Timestamptz
+
+  employee Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+
+  @@index([employeeId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("tenure_applications")
+}
+
+// -----------------------------------------------------------------------------
+// 44. Model RecruitmentCandidate: Hồ sơ tuyển dụng / tập sự
+// -----------------------------------------------------------------------------
+model RecruitmentCandidate {
+  id                    String   @id @db.VarChar(64)
+  status                String   @db.VarChar(50)
+  appointedEmployeeCode String?  @db.VarChar(50)
+  payload               Json     @db.JsonB
+  createdAt             DateTime @default(now()) @db.Timestamptz
+  updatedAt             DateTime @updatedAt @db.Timestamptz
+
+  @@index([status])
+  @@index([appointedEmployeeCode])
+  @@index([createdAt])
+  @@map("recruitment_candidates")
+}
+
+// -----------------------------------------------------------------------------
+// 45. Model RdProject: Đề tài NCKH / đồ án / nhuận bút
+// -----------------------------------------------------------------------------
+model RdProject {
+  id                       String   @id @db.VarChar(64)
+  status                   String   @db.VarChar(50)
+  payoutStatus             String   @db.VarChar(50)
+  principalInvestigatorId  String?  @db.Uuid
+  payload                  Json     @db.JsonB
+  createdAt                DateTime @default(now()) @db.Timestamptz
+  updatedAt                DateTime @updatedAt @db.Timestamptz
+
+  principalInvestigator Employee? @relation("RdPrincipalInvestigator", fields: [principalInvestigatorId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([payoutStatus])
+  @@index([principalInvestigatorId])
+  @@index([createdAt])
+  @@map("rd_projects")
+}
+
+// -----------------------------------------------------------------------------
+// 46. Model PostgradStudent: Học viên / NCS sau đại học
+// -----------------------------------------------------------------------------
+model PostgradStudent {
+  id           String   @id @db.VarChar(64)
+  employeeId   String?  @db.Uuid
+  status       String   @db.VarChar(50)
+  degreeLevel  String   @db.VarChar(50)
+  payload      Json     @db.JsonB
+  createdAt    DateTime @default(now()) @db.Timestamptz
+  updatedAt    DateTime @updatedAt @db.Timestamptz
+
+  employee Employee? @relation("PostgradEmployee", fields: [employeeId], references: [id], onDelete: SetNull)
+
+  @@index([employeeId])
+  @@index([status])
+  @@index([degreeLevel])
+  @@index([createdAt])
+  @@map("postgrad_students")
+}
+
+// -----------------------------------------------------------------------------
+// 47. Model TeachingAssignment: Giờ giảng / NCKH theo năm học (nguồn workload/OT)
+// -----------------------------------------------------------------------------
+model TeachingAssignment {
+  id             String   @id @default(uuid()) @db.Uuid
+  employeeId     String   @db.Uuid
+  academicYear   String   @db.VarChar(20)
+  source         String   @db.VarChar(50)
+  title          String   @default("") @db.VarChar(255)
+  rawHours       Decimal  @default(0) @db.Decimal(8, 2)
+  convertedHours Decimal  @default(0) @db.Decimal(8, 2)
+  payload        Json?    @db.JsonB
+  createdAt      DateTime @default(now()) @db.Timestamptz
+  updatedAt      DateTime @updatedAt @db.Timestamptz
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, academicYear, source, title])
+  @@index([employeeId, academicYear])
+  @@index([source])
+  @@map("teaching_assignments")
 }

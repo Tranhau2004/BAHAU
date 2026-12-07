@@ -436,6 +436,7 @@ export class PayrollService {
     overtimeWorkHours?: number;
     overtimeWorkPay?: number;
     overtimeTaxExemptAmount?: number;
+    status?: string;
   }): PayslipDto {
     const {
       employeeId,
@@ -461,6 +462,7 @@ export class PayrollService {
       overtimeWorkHours = 0,
       overtimeWorkPay = 0,
       overtimeTaxExemptAmount = 0,
+      status = "APPROVED",
     } = params;
 
     const safeSalaryCoeff = Number.isFinite(salaryCoefficient) && salaryCoefficient >= 0 ? salaryCoefficient : 0;
@@ -645,7 +647,7 @@ export class PayrollService {
       taxableIncome,
       personalIncomeTax,
       netSalary,
-      status: "APPROVED",
+      status: status as PayslipDto["status"],
       createdAt: new Date().toISOString(),
     };
   }
@@ -723,9 +725,10 @@ export class PayrollService {
           }
         }
         const unpaidLeaveDays = timesheet ? Number(timesheet.unpaidLeaveDays || 0) : 0;
+        // Missing timesheet must NOT default to full-month pay (22/22). Use 0 when absent.
         const actualWorkDays = timesheet
-          ? Number(timesheet.totalPayableDays ?? timesheet.actualWorkingDays ?? standardWorkDays)
-          : standardWorkDays;
+          ? Number(timesheet.totalPayableDays ?? timesheet.actualWorkingDays ?? 0)
+          : 0;
 
         const kpiEval = employee.kpiEvaluations?.[0];
         const kpiRanking = mapKpiRankingToLetter(kpiEval?.ranking);
@@ -844,16 +847,21 @@ export class PayrollService {
     try {
       const attPeriod = await prisma.attendancePeriod.findFirst({
         where: { month, year },
-      });
+        include: { _count: { select: { timesheetSummaries: true } } },
+      }) as any;
       const defaultStdDays = attPeriod?.standardWorkingDays
         ? Number(attPeriod.standardWorkingDays)
         : 22;
+      // AttendancePeriod đã được khởi tạo nếu đã khóa hoặc đã có ít nhất 1 tổng hợp công
+      const attendancePeriodInitialized = Boolean(
+        attPeriod && (attPeriod.isLocked || (attPeriod._count?.timesheetSummaries ?? 0) > 0)
+      );
 
       const eligibleEmployees = await prisma.employee.findMany({
         where: {
           OR: [
             {
-              employmentStatus: { in: ["ACTIVE", "PROBATION"] },
+              employmentStatus: { in: ["ACTIVE", "PROBATION", "ON_LEAVE"] },
               hireDate: { lte: monthEnd },
             },
             {
@@ -910,9 +918,13 @@ export class PayrollService {
               ? Number(ts.standardDays)
               : defaultStdDays;
             const unpaidLeaveDays = ts ? Number(ts.unpaidLeaveDays || 0) : 0;
+            // If attendance period is already initialized, missing timesheet = 0 payable days.
+            // Before initialization, draft calculation assumes full standard days.
             const actualWorkDays = ts
-              ? Number(ts.totalPayableDays ?? ts.actualWorkingDays ?? standardWorkDays)
-              : standardWorkDays;
+              ? Number(ts.totalPayableDays ?? ts.actualWorkingDays ?? 0)
+              : attendancePeriodInitialized
+                ? 0
+                : standardWorkDays;
 
             const kpiEval = emp.kpiEvaluations?.[0];
             const kpiRanking = mapKpiRankingToLetter(kpiEval?.ranking);
@@ -985,13 +997,17 @@ export class PayrollService {
   }
 
   /**
-   * Lấy chi tiết kỳ lương (tự động tính toán nếu chưa có)
+   * Lấy chi tiết kỳ lương (đọc từ DB nếu đã có; tính toán in-memory nếu chưa có, KHÔNG tạo row mới)
+   * Dùng cho GET endpoints - không có tác dụng phụ ghi DB.
    */
   public static async getPeriodDetail(
     month = 9,
     year = 2026
   ): Promise<PayrollPeriodDetailDto> {
-    return this.calculateFullPeriod(month, year);
+    const row = await this.getPeriodRow(month, year);
+    if (row?.snapshot) return this.readSnapshot(row.snapshot);
+    // Chưa có snapshot: tính toán ephemeral, trả về DRAFT nhưng KHÔNG ghi DB
+    return this.computePayrollSnapshot(month, year);
   }
 
   private static async transitionPeriod(
@@ -1055,6 +1071,18 @@ export class PayrollService {
     };
   }
 
+  /** Kiểm tra AttendancePeriod đã khóa chưa, ném 409 nếu chưa. */
+  private static async assertAttendancePeriodLocked(month: number, year: number): Promise<void> {
+    const attPeriod = await prisma.attendancePeriod.findFirst({ where: { month, year } });
+    if (attPeriod && !attPeriod.isLocked) {
+      throw new AppError(
+        409,
+        "ATTENDANCE_PERIOD_NOT_LOCKED",
+        `Kỳ chấm công tháng ${month}/${year} chưa được khóa. Vui lòng khóa kỳ chấm công trước khi xử lý bảng lương.`
+      );
+    }
+  }
+
   /**
    * Trình duyệt bảng lương (DRAFT -> SUBMITTED)
    */
@@ -1064,7 +1092,9 @@ export class PayrollService {
     submitterName = "Kế toán viên KHTC",
     submitterId?: string
   ): Promise<PayrollPeriodDetailDto> {
-    await this.getPeriodDetail(month, year);
+    await this.assertAttendancePeriodLocked(month, year);
+    // Đảm bảo row tồn tại trong DB (tạo snapshot nếu chưa có, hoặc dùng lại nếu đã có)
+    await this.calculateFullPeriod(month, year);
     return this.transitionPeriod(month, year, (detail) => {
       if (detail.status !== "DRAFT" && detail.status !== "CALCULATED") {
         throw new AppError(409, "INVALID_STATE_TRANSITION", "Chỉ có thể trình duyệt kỳ lương nháp.");
@@ -1089,6 +1119,7 @@ export class PayrollService {
     customSignature?: string,
     approverId?: string
   ): Promise<PayrollPeriodDetailDto> {
+    await this.assertAttendancePeriodLocked(month, year);
     return this.transitionPeriod(month, year, (detail) => {
       if (detail.status !== "SUBMITTED") {
         throw new AppError(409, "INVALID_STATE_TRANSITION", "Kỳ lương phải được trình duyệt trước khi phê duyệt.");
@@ -1113,6 +1144,7 @@ export class PayrollService {
     month: number,
     year: number
   ): Promise<PayrollPeriodDetailDto> {
+    await this.assertAttendancePeriodLocked(month, year);
     return this.transitionPeriod(month, year, (detail) => {
       if (detail.status !== "APPROVED") {
         throw new AppError(409, "INVALID_STATE_TRANSITION", "Kỳ lương phải được phê duyệt trước khi khóa.");
@@ -1121,13 +1153,13 @@ export class PayrollService {
     });
   }
 
-  /** Đánh dấu kỳ lương đã khóa là đã chi trả. */
+  /** Đánh dấu kỳ lương đã khóa là đã chi trả, đồng thời cập nhật trạng thái Reward/Overtime sang PAID. */
   public static async payPeriod(
     month: number,
     year: number,
     payerName: string
   ): Promise<PayrollPeriodDetailDto> {
-    return this.transitionPeriod(month, year, (detail) => {
+    const result = await this.transitionPeriod(month, year, (detail) => {
       if (detail.status === "PAID") return;
       if (detail.status !== "LOCKED") {
         throw new AppError(409, "INVALID_STATE_TRANSITION", "Kỳ lương phải được khóa trước khi chi trả.");
@@ -1137,6 +1169,24 @@ export class PayrollService {
       detail.paidAt = new Date().toISOString();
       detail.items = detail.items.map((item) => ({ ...item, status: "PAID" }));
     });
+
+    // Cập nhật tất cả RewardRecord và OvertimeRequest đã APPROVED của kỳ này sang PAID
+    try {
+      await Promise.all([
+        prisma.rewardRecord.updateMany({
+          where: { month, year, status: "APPROVED" },
+          data: { status: "PAID" },
+        }),
+        prisma.overtimeRequest.updateMany({
+          where: { month, year, status: "APPROVED" },
+          data: { status: "PAID" },
+        }),
+      ]);
+    } catch (err) {
+      console.error("[Payroll] Could not update reward/overtime to PAID, payroll still marked PAID", err);
+    }
+
+    return result;
   }
 
   /**

@@ -280,7 +280,7 @@ export class KpiService {
   }
 
   static {
-    // Khởi tạo các đánh giá mẫu đại học chuẩn DAU
+    // Demo council fixtures (in-memory council path; Prisma remains DB SoT for UUID rows)
     const mockList: KpiEvaluationDto[] = [
       {
         id: "eval-dau-001",
@@ -290,7 +290,7 @@ export class KpiService {
         templateId: "00000000-0000-0000-0000-000000000001",
         templateName: "Tiêu chuẩn Đánh giá 3 Trụ Cột Giảng viên DAU",
         targetType: "LECTURER",
-        employeeId: "DAU260001-ID",
+        employeeId: "demo-emp-binh",
         employeeCode: "DAU260001",
         employeeName: "PGS.TS. Trần Thị Bình",
         unitName: "Khoa Kiến trúc",
@@ -322,7 +322,7 @@ export class KpiService {
         templateId: "00000000-0000-0000-0000-000000000001",
         templateName: "Tiêu chuẩn Đánh giá 3 Trụ Cột Giảng viên DAU",
         targetType: "LECTURER",
-        employeeId: "DAU260003-ID",
+        employeeId: "demo-emp-an",
         employeeCode: "DAU260003",
         employeeName: "ThS. Nguyễn Văn An",
         unitName: "Khoa Kiến trúc",
@@ -352,7 +352,7 @@ export class KpiService {
         templateId: "00000000-0000-0000-0000-000000000001",
         templateName: "Tiêu chuẩn Đánh giá 3 Trụ Cột Giảng viên DAU",
         targetType: "LECTURER",
-        employeeId: "DAU260002-ID",
+        employeeId: "demo-emp-nam",
         employeeCode: "DAU260002",
         employeeName: "TS. Lê Hoàng Nam",
         unitName: "Khoa Xây dựng",
@@ -390,7 +390,7 @@ export class KpiService {
         templateId: "00000000-0000-0000-0000-000000000001",
         templateName: "Tiêu chuẩn Đánh giá 3 Trụ Cột Giảng viên DAU",
         targetType: "LECTURER",
-        employeeId: "DAU260004-ID",
+        employeeId: "demo-emp-mai",
         employeeCode: "DAU260004",
         employeeName: "ThS. Phạm Thị Mai",
         unitName: "Khoa Quy hoạch",
@@ -419,7 +419,7 @@ export class KpiService {
         templateId: "00000000-0000-0000-0000-000000000001",
         templateName: "Tiêu chuẩn Đánh giá 3 Trụ Cột Giảng viên DAU",
         targetType: "LECTURER",
-        employeeId: "DAU260005-ID",
+        employeeId: "demo-emp-chi",
         employeeCode: "DAU260005",
         employeeName: "GS.TS. Nguyễn Hiệu Trưởng",
         unitName: "Ban Giám hiệu",
@@ -449,7 +449,7 @@ export class KpiService {
         templateId: "00000000-0000-0000-0000-000000000001",
         templateName: "Tiêu chuẩn Đánh giá 3 Trụ Cột Giảng viên DAU",
         targetType: "LECTURER",
-        employeeId: "DAU260006-ID",
+        employeeId: "demo-emp-tuan",
         employeeCode: "DAU260006",
         employeeName: "TS. Hoàng Minh Đức",
         unitName: "Khoa Kiến trúc",
@@ -473,7 +473,7 @@ export class KpiService {
         templateId: "00000000-0000-0000-0000-000000000001",
         templateName: "Tiêu chuẩn Đánh giá 3 Trụ Cột Giảng viên DAU",
         targetType: "LECTURER",
-        employeeId: "DAU260007-ID",
+        employeeId: "demo-emp-hung",
         employeeCode: "DAU260007",
         employeeName: "ThS. Lê Thùy Vân",
         unitName: "Khoa Kiến trúc",
@@ -497,7 +497,7 @@ export class KpiService {
         templateId: "00000000-0000-0000-0000-000000000001",
         templateName: "Tiêu chuẩn Đánh giá 3 Trụ Cột Giảng viên DAU",
         targetType: "LECTURER",
-        employeeId: "DAU260008-ID",
+        employeeId: "demo-emp-linh",
         employeeCode: "DAU260008",
         employeeName: "KTS. Vũ Quang Minh",
         unitName: "Khoa Kiến trúc",
@@ -574,7 +574,13 @@ export class KpiService {
           where: { periodId: p.id, status: "FINALIZED" },
         });
 
-        const pkiInfo = this.inMemoryPeriodSigned.get(p.id);
+        const memPki = this.inMemoryPeriodSigned.get(p.id);
+        const signature = (p as any).councilSignature || memPki?.signature || null;
+        const signedAt =
+          (p as any).councilSignedAt?.toISOString?.() ||
+          ((p as any).councilSignedAt ? String((p as any).councilSignedAt) : null) ||
+          memPki?.signedAt ||
+          null;
 
         result.push({
           id: p.id,
@@ -588,9 +594,9 @@ export class KpiService {
           totalEvaluations: p._count.evaluations,
           submittedCount,
           finalizedCount,
-          isPkiSigned: Boolean(pkiInfo),
-          pkiSignature: pkiInfo?.signature || null,
-          pkiSignedAt: pkiInfo?.signedAt || null,
+          isPkiSigned: Boolean(signature),
+          pkiSignature: signature,
+          pkiSignedAt: signedAt,
           createdAt: p.createdAt.toISOString(),
         });
       }
@@ -627,7 +633,7 @@ export class KpiService {
     currentUser: AuthUser
   ): Promise<KpiPeriodDto> {
     const isHR = currentUser.roles.some((r) =>
-      ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
+      ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)
     );
 
     if (!isHR) {
@@ -1598,14 +1604,70 @@ export class KpiService {
       ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)
     );
 
-    let list = Array.from(new Set(this.inMemoryEvaluations.values()));
-
-    // Filter duplicates by id
-    const uniqueMap = new Map<string, KpiEvaluationDto>();
-    for (const item of list) {
-      uniqueMap.set(item.id, item);
+    let evaluations: KpiEvaluationDto[] = [];
+    try {
+      const rows = await prisma.kpiEvaluation.findMany({
+        where: query.periodId ? { periodId: query.periodId } : undefined,
+        include: {
+          period: true,
+          template: true,
+          employee: {
+            include: {
+              assignments: {
+                where: { status: "ACTIVE" },
+                include: { unit: true, position: true },
+                take: 1,
+              },
+            },
+          },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      for (const dbEval of rows) {
+        const evalDto: KpiEvaluationDto = {
+          id: dbEval.id,
+          periodId: dbEval.periodId,
+          periodName: dbEval.period.name,
+          academicYear: dbEval.period.academicYear,
+          templateId: dbEval.templateId,
+          templateName: dbEval.template.name,
+          targetType: dbEval.template.targetType as any,
+          employeeId: dbEval.employeeId,
+          employeeCode: dbEval.employee.employeeCode,
+          employeeName: dbEval.employee.fullName,
+          unitName: dbEval.employee.assignments?.[0]?.unit?.name || "Đơn vị",
+          positionName: dbEval.employee.assignments?.[0]?.position?.name || "Cán bộ",
+          status: dbEval.status as any,
+          totalSelfScore: dbEval.totalSelfScore != null ? Number(dbEval.totalSelfScore) : null,
+          totalManagerScore: dbEval.totalManagerScore != null ? Number(dbEval.totalManagerScore) : null,
+          totalFinalScore: dbEval.totalFinalScore != null ? Number(dbEval.totalFinalScore) : null,
+          ranking: dbEval.ranking as any,
+          teachingScore: 0,
+          researchScore: 0,
+          serviceScore: 0,
+          managerComment: dbEval.managerComment,
+          councilComment: dbEval.councilComment,
+          submittedAt: dbEval.submittedAt?.toISOString() ?? null,
+          reviewedAt: dbEval.reviewedAt?.toISOString() ?? null,
+          finalizedAt: dbEval.finalizedAt?.toISOString() ?? null,
+          createdAt: dbEval.createdAt.toISOString(),
+        };
+        this.upsertInMemoryEvaluation(evalDto);
+        evaluations.push(evalDto);
+      }
+    } catch {
+      // Keep going with in-memory council fixtures when DB is empty/unreachable in tests
+      evaluations = [];
     }
-    let evaluations = Array.from(uniqueMap.values());
+
+    // Merge demo/council in-memory rows that are not represented in Prisma yet
+    const seenIds = new Set(evaluations.map((e) => e.id));
+    for (const mem of this.inMemoryEvaluations.values()) {
+      if (seenIds.has(mem.id)) continue;
+      if (query.periodId && mem.periodId !== query.periodId) continue;
+      evaluations.push(mem);
+      seenIds.add(mem.id);
+    }
 
     if (!isGlobalHR) {
       const managed = currentUser.unitsManaged ?? [];
@@ -2063,6 +2125,11 @@ export class KpiService {
     if (evaluation.employeeCode) {
       PayrollService.updateFacultyKpiRanking(evaluation.employeeCode, rankingLetter);
     }
+    // Invalidate payroll draft for current VN month/year (best-effort)
+    try {
+      const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+      await (PayrollService as any).invalidateDraftPeriod?.(vnNow.getUTCMonth() + 1, vnNow.getUTCFullYear());
+    } catch { /* ignore */ }
 
     this.upsertInMemoryEvaluation(evaluation);
 
@@ -2108,14 +2175,16 @@ export class KpiService {
 
     await this.ensurePeriodIsOpen(periodId);
 
-    const periodEvaluations = Array.from(this.inMemoryEvaluations.values()).filter(
-      (e) => e.periodId === periodId
-    );
+    const periodEvaluations = await this.getUnitEvaluations({ periodId } as KpiFilterQuery, currentUser);
     const signerName = input.signerName || currentUser.fullName || "GS.TS. Nguyễn Hiệu Trưởng";
-    const memPeriod = this.inMemoryPeriods.get(periodId);
-    const academicYear = memPeriod?.academicYear || "2025-2026";
+    let academicYear = this.inMemoryPeriods.get(periodId)?.academicYear || "2025-2026";
+    try {
+      const dbPeriod = await prisma.kpiPeriod.findUnique({ where: { id: periodId } });
+      if (dbPeriod?.academicYear) academicYear = dbPeriod.academicYear;
+    } catch {
+      // In-memory academic-year fallback for demo council period
+    }
 
-    // Ký số PKI RSA-2048
     const canonicalPayload = `KPI_COUNCIL_RESOLUTION##PERIOD:${periodId}##ACADEMIC_YEAR:${academicYear}##TOTAL:${periodEvaluations.length}##SIGNER:${signerName}##TIMESTAMP:${new Date().toISOString()}`;
     const pkiResult = PkiService.signData(canonicalPayload);
 
@@ -2124,17 +2193,6 @@ export class KpiService {
       signedAt: pkiResult.signedAt,
     });
 
-    if (memPeriod) {
-      this.inMemoryPeriods.set(periodId, {
-        ...memPeriod,
-        status: "FINALIZED",
-        isPkiSigned: true,
-        pkiSignature: pkiResult.signatureValue,
-        pkiSignedAt: pkiResult.signedAt,
-      });
-    }
-
-    // Chốt kết quả và đồng bộ Payroll (cô lập theo periodId)
     for (const item of periodEvaluations) {
       const finalScore = item.totalFinalScore ?? item.totalManagerScore ?? item.totalSelfScore ?? 0;
       item.totalFinalScore = finalScore;
@@ -2142,36 +2200,40 @@ export class KpiService {
       item.finalizedAt = pkiResult.signedAt;
       item.pkiSignature = pkiResult.signatureValue;
       item.pkiSignedAt = pkiResult.signedAt;
-
-      if (!item.ranking) {
-        item.ranking = this.calculateRanking(finalScore);
-      }
-
-      const rankingLetter = item.ranking === "EXCELLENT" ? "A" : item.ranking === "GOOD" ? "B" : item.ranking === "SATISFACTORY" ? "C" : "D";
+      if (!item.ranking) item.ranking = this.calculateRanking(finalScore);
+      const rankingLetter =
+        item.ranking === "EXCELLENT" ? "A" : item.ranking === "GOOD" ? "B" : item.ranking === "SATISFACTORY" ? "C" : "D";
       PayrollService.updateFacultyKpiRanking(item.employeeId, rankingLetter);
-      if (item.employeeCode) {
-        PayrollService.updateFacultyKpiRanking(item.employeeCode, rankingLetter);
-      }
-
+      if (item.employeeCode) PayrollService.updateFacultyKpiRanking(item.employeeCode, rankingLetter);
       this.upsertInMemoryEvaluation(item);
     }
 
     try {
-      const dbPeriod = await prisma.kpiPeriod.findUnique({ where: { id: periodId } });
-      if (dbPeriod) {
-        await prisma.$transaction([
-          prisma.kpiPeriod.update({
-            where: { id: periodId },
-            data: { status: KpiPeriodStatus.FINALIZED },
-          }),
-          prisma.kpiEvaluation.updateMany({
-            where: { periodId },
-            data: { status: KpiEvaluationStatus.FINALIZED, finalizedAt: new Date() },
-          }),
-        ]);
-      }
+      const vnNowKpi = new Date(Date.now() + 7 * 60 * 60 * 1000);
+      await (PayrollService as any).invalidateDraftPeriod?.(vnNowKpi.getUTCMonth() + 1, vnNowKpi.getUTCFullYear());
+    } catch { /* ignore */ }
+
+    try {
+      await prisma.$transaction([
+        prisma.kpiPeriod.update({
+          where: { id: periodId },
+          data: {
+            status: KpiPeriodStatus.FINALIZED,
+            councilSignature: pkiResult.signatureValue,
+            councilSignedAt: new Date(pkiResult.signedAt),
+          },
+        }),
+        prisma.kpiEvaluation.updateMany({
+          where: { periodId },
+          data: { status: KpiEvaluationStatus.FINALIZED, finalizedAt: new Date() },
+        }),
+      ]);
     } catch {
-      // fallback safely
+      // Demo council period may exist only in memory — signature already stored above.
+      const memPeriod = this.inMemoryPeriods.get(periodId);
+      if (memPeriod) {
+        this.inMemoryPeriods.set(periodId, { ...memPeriod, status: "FINALIZED" as any });
+      }
     }
 
     return await this.getCouncilSummary(periodId, currentUser);
@@ -2184,11 +2246,53 @@ export class KpiService {
     periodId: string,
     _currentUser?: AuthUser
   ): Promise<CouncilSummaryReportDto> {
-    const allFaculty = Array.from(this.inMemoryEvaluations.values()).filter(
-      (e) => e.periodId === periodId
-    );
+    const actor =
+      _currentUser ||
+      ({
+        id: "",
+        email: "",
+        employeeId: null,
+        employeeCode: null,
+        fullName: null,
+        roles: ["ROLE_HR_OFFICER"],
+        permissions: [],
+        unitsManaged: [],
+      } as AuthUser);
+    let allFaculty = await this.getUnitEvaluations({ periodId } as KpiFilterQuery, actor);
+
     const pkiInfo = this.inMemoryPeriodSigned.get(periodId);
-    const memPeriod = this.inMemoryPeriods.get(periodId);
+    let memPeriod = this.inMemoryPeriods.get(periodId);
+    try {
+      const dbPeriod = await prisma.kpiPeriod.findUnique({ where: { id: periodId } });
+      if (dbPeriod) {
+        if (dbPeriod.councilSignature) {
+          this.inMemoryPeriodSigned.set(periodId, {
+            signature: dbPeriod.councilSignature,
+            signedAt: dbPeriod.councilSignedAt?.toISOString() || new Date().toISOString(),
+          });
+        }
+        memPeriod = {
+          id: dbPeriod.id,
+          code: dbPeriod.code,
+          name: dbPeriod.name,
+          academicYear: dbPeriod.academicYear,
+          semester: dbPeriod.semester,
+          startDate: dbPeriod.startDate.toISOString().split("T")[0],
+          endDate: dbPeriod.endDate.toISOString().split("T")[0],
+          status: dbPeriod.status as any,
+          totalEvaluations: allFaculty.length,
+          submittedCount: allFaculty.filter((e) => e.status !== "DRAFT").length,
+          finalizedCount: allFaculty.filter((e) => e.status === "FINALIZED").length,
+          isPkiSigned: Boolean(dbPeriod.councilSignature || pkiInfo),
+          pkiSignature: dbPeriod.councilSignature || pkiInfo?.signature || null,
+          pkiSignedAt:
+            dbPeriod.councilSignedAt?.toISOString() || pkiInfo?.signedAt || null,
+          createdAt: dbPeriod.createdAt.toISOString(),
+        };
+      }
+    } catch {
+      // Fall through to in-memory council period for academic fixtures
+    }
 
     const excellentCount = allFaculty.filter((e) => e.ranking === "EXCELLENT").length;
     const goodCount = allFaculty.filter((e) => e.ranking === "GOOD").length;
@@ -2344,7 +2448,7 @@ export class KpiService {
       font: fontBold,
       color: rgb(0.08, 0.2, 0.45),
     });
-    page.drawText(sanitize("NĂM HỌC 2025 - 2026 (THEO NGHỊ ĐỊNH 90/2020/NĐ-CP & TT 20/2020/TT-BGDĐT)"), {
+    page.drawText(sanitize(`NĂM HỌC ${summary.academicYear || "2025-2026"} (THEO NGHỊ ĐỊNH 90/2020/NĐ-CP & TT 20/2020/TT-BGDĐT)`), {
       x: 95,
       y: height - 122,
       size: 9.5,

@@ -62,7 +62,7 @@ export class EmployeeService {
     // 3. Kiểm soát Scope theo vai trò
     const isGlobal = Boolean(
       currentUser?.roles.some((r) =>
-        ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
+        ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)
       )
     );
     const isUnitHeadWithUnits = Boolean(
@@ -215,7 +215,7 @@ export class EmployeeService {
     const isSelf = Boolean(currentUser?.employeeId && currentUser.employeeId === id);
     const isGlobalBasic = Boolean(
       currentUser?.roles.some((r) =>
-        ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
+        ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)
       )
     );
 
@@ -241,9 +241,12 @@ export class EmployeeService {
     const primaryAssignment = emp.assignments.find((a) => a.assignmentType === "PRIMARY");
 
     // ROLE_SYSADMIN không có quyền employee:read_sensitive (chỉ bản thân, HR, Ban Giám hiệu)
+    // Explicitly guard: RECTOR can view sensitive only when NOT also SYSADMIN.
     const canViewSensitive =
       isSelf ||
-      Boolean(currentUser?.roles.some((r) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)));
+      currentUser?.permissions.includes("employee:read_sensitive") ||
+      Boolean(currentUser?.roles.includes("ROLE_HR_OFFICER")) ||
+      Boolean(currentUser?.roles.includes("ROLE_RECTOR") && !currentUser?.roles.includes("ROLE_SYSADMIN"));
 
     const basic: EmployeeBasicDto = {
       id: emp.id,
@@ -436,6 +439,11 @@ export class EmployeeService {
     }
     if (initialPosition.positionType === "MANAGEMENT") {
       throw new AppError(422, "VALIDATION_FAILED", "Chức vụ quản lý cần được bổ nhiệm bằng quyết định công tác sau khi tạo hồ sơ.");
+    }
+
+    // Disallow creating a brand-new employee record with an already-terminated status.
+    if (input.employmentStatus === "RESIGNED" || input.employmentStatus === "RETIRED") {
+      throw new AppError(422, "VALIDATION_FAILED", "Không thể tạo mới hồ sơ nhân sự ở trạng thái đã nghỉ việc/nghỉ hưu.");
     }
 
     let passwordHash: string | null = null;

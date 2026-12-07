@@ -1,6 +1,6 @@
 "use client";
 
-import { getAuthHeaders } from "../../lib/security";
+import { getAuthHeaders, authFetch } from "../../lib/security";
 import { useEffect, useState } from "react";
 import {
   AlertCircle,
@@ -247,10 +247,7 @@ export default function KpiPersonalPage() {
       setIsFetching(true);
       setLoadError(null);
       try {
-        const periodRes = await fetch("/api/v1/kpi/periods", {
-          headers: getAuthHeaders(),
-          credentials: "include",
-        });
+        const periodRes = await authFetch("/api/v1/kpi/periods");
         if (!active) return;
         if (!periodRes.ok) {
           setLoadError(await parseErrorMessage(periodRes, "Không thể tải danh sách kỳ đánh giá KPI"));
@@ -285,12 +282,8 @@ export default function KpiPersonalPage() {
       setIsFetching(true);
       setLoadError(null);
       try {
-        const evalRes = await fetch(
-          `/api/v1/kpi/evaluations/my?periodId=${encodeURIComponent(selectedPeriodId)}`,
-          {
-            headers: getAuthHeaders(),
-            credentials: "include",
-          }
+        const evalRes = await authFetch(
+          `/api/v1/kpi/evaluations/my?periodId=${encodeURIComponent(selectedPeriodId)}`
         );
         if (!active) return;
         if (!evalRes.ok) {
@@ -422,12 +415,10 @@ export default function KpiPersonalPage() {
         })),
       };
 
-      const res = await fetch(
+      const res = await authFetch(
         `/api/v1/kpi/evaluations/my?periodId=${encodeURIComponent(selectedPeriodId)}`,
         {
           method: "POST",
-          headers: getAuthHeaders({ "Content-Type": "application/json" }),
-          credentials: "include",
           body: JSON.stringify(payload),
         }
       );
@@ -616,13 +607,15 @@ export default function KpiPersonalPage() {
             {/* Quick Actions */}
             {!isLocked && (
               <div className="flex items-center gap-3">
-                <button
-                  onClick={() => handleSave(true)}
-                  disabled={isLoading || isFetching || items.length === 0 || !selectedPeriodId}
-                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/20 transition disabled:opacity-50"
-                >
-                  {isLoading ? "Đang lưu..." : "Lưu bản nháp"}
-                </button>
+                {evaluation?.status !== "SUBMITTED" && (
+                  <button
+                    onClick={() => handleSave(true)}
+                    disabled={isLoading || isFetching || items.length === 0 || !selectedPeriodId}
+                    className="px-4 py-2 text-xs font-semibold rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/20 transition disabled:opacity-50"
+                  >
+                    {isLoading ? "Đang lưu..." : "Lưu bản nháp"}
+                  </button>
+                )}
                 <button
                   onClick={() => handleSave(false)}
                   disabled={isLoading || isFetching || items.length === 0 || !selectedPeriodId}

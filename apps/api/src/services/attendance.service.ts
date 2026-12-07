@@ -895,7 +895,7 @@ export class AttendanceService {
 
     // Kiểm tra quyền hạn phạm vi (Scope)
     const isGlobalHR = currentUser.roles.some((r) =>
-      ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
+      ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)
     );
 
     let targetUnitIds: string[] = [];
@@ -930,7 +930,8 @@ export class AttendanceService {
         targetUnitIds = Array.from(allUnits);
       }
     } else if (unitId) {
-      targetUnitIds = [unitId];
+      // Global HR / Rector: expand descendants so sub-units are included
+      targetUnitIds = Array.from(await UnitService.getDescendantUnitIds(unitId));
     }
 
     try {
@@ -1209,7 +1210,7 @@ export class AttendanceService {
     auditMeta?: AttendanceAuditMeta
   ): Promise<{ importedCount: number; batchId: string }> {
     const isHR = currentUser.roles.some((r) =>
-      ["ROLE_HR_OFFICER", "ROLE_SYSADMIN"].includes(r)
+      ["ROLE_HR_OFFICER"].includes(r)
     );
 
     if (!isHR) {
@@ -1369,6 +1370,12 @@ export class AttendanceService {
             },
           });
 
+          // Best-effort: invalidate DRAFT payroll snapshots for this period
+          (prisma as any).payrollPeriod?.updateMany?.({
+            where: { month: input.month, year: input.year, status: { in: ["DRAFT", "CALCULATED"] } },
+            data: { snapshot: Prisma.DbNull, revision: { increment: 1 } },
+          }).catch(() => {});
+
           return { importedCount, batchId };
         })
       );
@@ -1390,7 +1397,7 @@ export class AttendanceService {
     auditMeta?: AttendanceAuditMeta
   ): Promise<AttendancePeriodDto> {
     const isHR = currentUser.roles.some((r) =>
-      ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
+      ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)
     );
 
     if (!isHR) {
@@ -1447,6 +1454,12 @@ export class AttendanceService {
               },
             },
           });
+
+          // Best-effort: invalidate DRAFT payroll snapshots for this period
+          (prisma as any).payrollPeriod?.updateMany?.({
+            where: { month: input.month, year: input.year, status: { in: ["DRAFT", "CALCULATED"] } },
+            data: { snapshot: Prisma.DbNull, revision: { increment: 1 } },
+          }).catch(() => {});
 
           return this.mapPeriodDto(updated);
         })
@@ -1984,21 +1997,27 @@ export class AttendanceService {
               existing !== null &&
               ["ON_LEAVE", "HOLIDAY", "BUSINESS_TRIP"].includes(existing.status);
 
-            if (!hasExistingProtectedStatus) {
-              if (approvedLeave) {
-                throw new AppError(
-                  409,
-                  "RESOURCE_CONFLICT",
-                  "Bạn đang có đơn nghỉ phép đã được phê duyệt trong ngày hôm nay nên không thể chấm công mới."
-                );
-              }
-              if (approvedTrip) {
-                throw new AppError(
-                  409,
-                  "RESOURCE_CONFLICT",
-                  "Bạn đang có lịch công tác đã được phê duyệt trong ngày hôm nay nên không thể chấm công mới."
-                );
-              }
+            if (hasExistingProtectedStatus) {
+              throw new AppError(
+                409,
+                "RESOURCE_CONFLICT",
+                "Ngày làm việc này đã được ghi nhận là nghỉ phép/công tác/ngày lễ, không thể chấm công."
+              );
+            }
+
+            if (approvedLeave) {
+              throw new AppError(
+                409,
+                "RESOURCE_CONFLICT",
+                "Bạn đang có đơn nghỉ phép đã được phê duyệt trong ngày hôm nay nên không thể chấm công mới."
+              );
+            }
+            if (approvedTrip) {
+              throw new AppError(
+                409,
+                "RESOURCE_CONFLICT",
+                "Bạn đang có lịch công tác đã được phê duyệt trong ngày hôm nay nên không thể chấm công mới."
+              );
             }
 
             const receiptId = randomUUID();
@@ -2274,6 +2293,12 @@ export class AttendanceService {
               },
             });
 
+            // Best-effort: invalidate DRAFT payroll snapshots for this period
+            (prisma as any).payrollPeriod?.updateMany?.({
+              where: { month, year, status: { in: ["DRAFT", "CALCULATED"] } },
+              data: { snapshot: Prisma.DbNull, revision: { increment: 1 } },
+            }).catch(() => {});
+
             return responsePayload;
           }),
         { maxAttempts: 3, retryOnUniqueConflict: true }
@@ -2341,7 +2366,7 @@ export class AttendanceService {
       }
 
       const isGlobalScope = currentUser.roles.some((r) =>
-        ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
+        ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)
       );
 
       if (!isGlobalScope) {
@@ -2487,7 +2512,7 @@ export class AttendanceService {
 
     // RBAC scope check (same logic as getRecordEvidence)
     const isGlobalScope = currentUser.roles.some((r) =>
-      ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
+      ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)
     );
 
     const isOwner = currentUser.employeeId === event.employeeId;

@@ -1,6 +1,7 @@
 "use client";
 
-import { getAuthHeaders } from "../../../lib/security";
+import { getAuthHeaders, authFetch } from "../../../lib/security";
+import { useAuth } from "../../../context/AuthContext";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -80,6 +81,8 @@ interface PeriodOption {
 }
 
 export default function KpiManagementPage() {
+  const { user } = useAuth();
+  const isRector = user?.roles?.includes("ROLE_RECTOR") ?? false;
   const [periods, setPeriods] = useState<PeriodOption[]>([]);
   const [selectedPeriodId, setSelectedPeriodId] = useState("");
   const [evaluations, setEvaluations] = useState<KpiEvaluationSummary[]>([]);
@@ -113,10 +116,7 @@ export default function KpiManagementPage() {
     let active = true;
     async function loadPeriods() {
       try {
-        const periodRes = await fetch("/api/v1/kpi/periods", {
-          headers: getAuthHeaders(),
-          credentials: "include",
-        });
+        const periodRes = await authFetch("/api/v1/kpi/periods");
         if (!active) return;
         if (!periodRes.ok) {
           setActionMessage({
@@ -154,12 +154,8 @@ export default function KpiManagementPage() {
     setLoadingEvaluations(true);
     async function loadEvaluations() {
       try {
-        const evalRes = await fetch(
-          `/api/v1/kpi/evaluations/unit?periodId=${encodeURIComponent(selectedPeriodId)}`,
-          {
-            headers: getAuthHeaders(),
-            credentials: "include",
-          }
+        const evalRes = await authFetch(
+          `/api/v1/kpi/evaluations/unit?periodId=${encodeURIComponent(selectedPeriodId)}`
         );
         if (!active) return;
         if (!evalRes.ok) {
@@ -237,10 +233,8 @@ export default function KpiManagementPage() {
         initiativeSummary: councilInitiativeSummary || null,
       };
 
-      const res = await fetch(`/api/v1/kpi/evaluations/${selectedEvalForCouncilVote.id}/council-vote`, {
+      const res = await authFetch(`/api/v1/kpi/evaluations/${selectedEvalForCouncilVote.id}/council-vote`, {
         method: "POST",
-        headers: getAuthHeaders({ "Content-Type": "application/json" }),
-        credentials: "include",
         body: JSON.stringify(payload),
       });
 
@@ -288,10 +282,8 @@ export default function KpiManagementPage() {
         councilComment: councilCommentInput || null,
       };
 
-      const res = await fetch(`/api/v1/kpi/evaluations/${selectedEvalForFinalize.id}/finalize`, {
+      const res = await authFetch(`/api/v1/kpi/evaluations/${selectedEvalForFinalize.id}/finalize`, {
         method: "PUT",
-        headers: getAuthHeaders({ "Content-Type": "application/json" }),
-        credentials: "include",
         body: JSON.stringify(payload),
       });
 
@@ -328,11 +320,9 @@ export default function KpiManagementPage() {
     setIsSigningPki(true);
     setActionMessage(null);
     try {
-      const res = await fetch(`/api/v1/kpi/periods/${selectedPeriodId}/finalize-with-pki`, {
+      const res = await authFetch(`/api/v1/kpi/periods/${selectedPeriodId}/finalize-with-pki`, {
         method: "POST",
-        headers: getAuthHeaders({ "Content-Type": "application/json" }),
-        credentials: "include",
-        body: JSON.stringify({ signerName: "GS.TS. Nguyễn Hiệu Trưởng" }),
+        body: JSON.stringify({ signerName: user?.fullName || "Hiệu trưởng" }),
       });
 
       if (!res.ok) {
@@ -372,10 +362,7 @@ export default function KpiManagementPage() {
     setIsDownloadingPdf(true);
     setActionMessage(null);
     try {
-      const res = await fetch(`/api/v1/kpi/periods/${selectedPeriodId}/export-report-pdf`, {
-        headers: getAuthHeaders(),
-        credentials: "include",
-      });
+      const res = await authFetch(`/api/v1/kpi/periods/${selectedPeriodId}/export-report-pdf`);
 
       if (!res.ok) {
         setActionMessage({
@@ -438,15 +425,17 @@ export default function KpiManagementPage() {
               {isDownloadingPdf ? "Đang tải PDF..." : "Xuất Biên Bản Họp (NĐ 30 PDF)"}
             </button>
 
-            {/* Ký số PKI Toàn thể Kỳ thi đua */}
-            <button
-              onClick={handleFinalizeWithPki}
-              disabled={isSigningPki || !evaluationsLoaded}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg bg-blue-700 hover:bg-blue-800 text-white shadow-md transition disabled:opacity-50"
-            >
-              <KeyRound className="w-4 h-4 text-blue-200" />
-              {isSigningPki ? "Đang ký số..." : "Ký Số PKI Quyết Nghị Thi Đua"}
-            </button>
+            {/* Ký số PKI Toàn thể Kỳ thi đua — only ROLE_RECTOR */}
+            {isRector && (
+              <button
+                onClick={handleFinalizeWithPki}
+                disabled={isSigningPki || !evaluationsLoaded}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg bg-blue-700 hover:bg-blue-800 text-white shadow-md transition disabled:opacity-50"
+              >
+                <KeyRound className="w-4 h-4 text-blue-200" />
+                {isSigningPki ? "Đang ký số..." : "Ký Số PKI Quyết Nghị Thi Đua"}
+              </button>
+            )}
           </div>
         </div>
 
@@ -562,10 +551,9 @@ export default function KpiManagementPage() {
                 className="max-w-full text-xs border border-gray-300 rounded-lg px-3 py-1.5 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
               >
                 <option value="ALL">Tất cả đơn vị</option>
-                <option value="Khoa Kiến trúc">Khoa Kiến trúc</option>
-                <option value="Khoa Xây dựng">Khoa Xây dựng</option>
-                <option value="Khoa Quy hoạch">Khoa Quy hoạch</option>
-                <option value="Ban Giám hiệu">Ban Giám hiệu</option>
+                {Array.from(new Set(evaluations.map((e) => e.unitName).filter(Boolean))).sort().map((unit) => (
+                  <option key={unit} value={unit}>{unit}</option>
+                ))}
               </select>
             </div>
 

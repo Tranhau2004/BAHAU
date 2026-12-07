@@ -1,6 +1,6 @@
 "use client";
 
-import { getAuthHeaders } from "../../../lib/security";
+import { authFetch } from "../../../lib/security";
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -49,10 +49,7 @@ async function parseErrorMessage(res: Response, fallback: string): Promise<strin
 }
 
 async function downloadPdfBlob(url: string, filename: string): Promise<void> {
-  const res = await fetch(url, {
-    headers: getAuthHeaders(),
-    credentials: "include",
-  });
+  const res = await authFetch(url);
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res, "Không thể tải Quyết định PDF"));
   }
@@ -263,10 +260,7 @@ function PostgradCouncilsContent() {
   useEffect(() => {
     async function fetchStudents() {
       try {
-        const res = await fetch("/api/v1/postgrad/students", {
-          headers: getAuthHeaders(),
-          credentials: "include",
-        });
+        const res = await authFetch("/api/v1/postgrad/students");
         if (!res.ok) {
           setAlertMsg({
             type: "error",
@@ -329,15 +323,11 @@ function PostgradCouncilsContent() {
 
     setIsProcessing(true);
     try {
-      const res = await fetch(
-        `/api/v1/postgrad/students/${activeStudent.id}/schedule-council`,
-        {
-          method: "POST",
-          headers: getAuthHeaders({ "Content-Type": "application/json" }),
-          credentials: "include",
-          body: JSON.stringify(payload),
-        }
-      );
+      const res = await authFetch(`/api/v1/postgrad/students/${activeStudent.id}/schedule-council`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
 
       if (!res.ok) {
         setAlertMsg({
@@ -390,15 +380,11 @@ function PostgradCouncilsContent() {
 
     setIsProcessing(true);
     try {
-      const res = await fetch(
-        `/api/v1/postgrad/students/${activeStudent.id}/score-defense`,
-        {
-          method: "POST",
-          headers: getAuthHeaders({ "Content-Type": "application/json" }),
-          credentials: "include",
-          body: JSON.stringify(payload),
-        }
-      );
+      const res = await authFetch(`/api/v1/postgrad/students/${activeStudent.id}/score-defense`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
 
       if (!res.ok) {
         setAlertMsg({
@@ -445,15 +431,11 @@ function PostgradCouncilsContent() {
 
     setIsProcessing(true);
     try {
-      const res = await fetch(
-        `/api/v1/postgrad/students/${activeStudent.id}/award-degree`,
-        {
-          method: "POST",
-          headers: getAuthHeaders({ "Content-Type": "application/json" }),
-          credentials: "include",
-          body: JSON.stringify(payload),
-        }
-      );
+      const res = await authFetch(`/api/v1/postgrad/students/${activeStudent.id}/award-degree`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
 
       if (!res.ok) {
         setAlertMsg({

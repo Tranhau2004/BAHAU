@@ -574,7 +574,8 @@ export class TrainingService {
         budget: c.budget ? Number(c.budget) : 0,
         status: c.status,
         description: c.description,
-        participantCount: c.participants.length,
+        // Exclude DROPPED to match updateCourseStatus behaviour
+        participantCount: c.participants.filter((p) => p.status !== "DROPPED").length,
         isRegisteredByMe: !!myParticipation,
         myParticipantStatus: myParticipation?.status || null,
         createdAt: c.createdAt.toISOString(),
@@ -587,6 +588,21 @@ export class TrainingService {
    * 7. Mở khóa đào tạo bồi dưỡng mới (Phòng TCHC)
    */
   static async createCourse(input: CreateTrainingCourseInput): Promise<TrainingCourseDto> {
+    // Validate endDate >= startDate
+    const startDateObj = new Date(input.startDate);
+    const endDateObj = new Date(input.endDate);
+    if (
+      !Number.isNaN(startDateObj.getTime()) &&
+      !Number.isNaN(endDateObj.getTime()) &&
+      endDateObj < startDateObj
+    ) {
+      throw new AppError(
+        422,
+        "VALIDATION_FAILED",
+        "Ngày kết thúc khóa đào tạo phải lớn hơn hoặc bằng ngày bắt đầu."
+      );
+    }
+
     const existing = await prisma.trainingCourse.findUnique({
       where: { code: input.code.trim() },
     });
@@ -641,6 +657,7 @@ export class TrainingService {
     employeeId: string,
     input: RegisterTrainingCourseInput
   ): Promise<TrainingParticipantDto> {
+    return this.withCourseLock(courseId, async () => {
     const course = await prisma.trainingCourse.findUnique({
       where: { id: courseId },
       include: {
@@ -659,11 +676,19 @@ export class TrainingService {
       throw new AppError(400, "INVALID_STATE", "Khóa đào tạo đã kết thúc hoặc bị hủy, không thể đăng ký");
     }
 
-    if (new Date() > new Date(course.startDate)) {
+    // So sánh chuỗi ngày VN để tránh lỗi múi giờ lúc 07:00 VN vào ngày khai giảng
+    const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+    const nowVn = new Date(Date.now() + VN_OFFSET_MS);
+    const todayVn = `${nowVn.getUTCFullYear()}-${String(nowVn.getUTCMonth() + 1).padStart(2, "0")}-${String(nowVn.getUTCDate()).padStart(2, "0")}`;
+    const courseEndDate = course.endDate instanceof Date
+      ? course.endDate.toISOString().split("T")[0]
+      : String(course.endDate).split("T")[0];
+
+    if (todayVn > courseEndDate) {
       throw new AppError(
         409,
         "REGISTRATION_CLOSED",
-        "Đã quá thời hạn đăng ký (khóa đào tạo đã bắt đầu)."
+        "Đã quá thời hạn đăng ký (khóa đào tạo đã kết thúc)."
       );
     }
 
@@ -748,6 +773,7 @@ export class TrainingService {
       createdAt: participant.createdAt.toISOString(),
       updatedAt: participant.updatedAt.toISOString(),
     };
+    }); // end withCourseLock
   }
 
   /**
@@ -831,6 +857,30 @@ export class TrainingService {
         "NOT_FOUND",
         "Không tìm thấy học viên trong danh sách khóa đào tạo này"
       );
+    }
+
+    // Reject issuing certificate to DROPPED/FAILED participants or on CANCELLED course
+    if (input.certificateIssued === true) {
+      const targetStatus = input.status ?? existing.status;
+      if (targetStatus === "DROPPED" || targetStatus === "FAILED") {
+        throw new AppError(
+          422,
+          "VALIDATION_FAILED",
+          "Không thể cấp chứng nhận hoàn thành cho học viên đã bỏ học hoặc không đạt."
+        );
+      }
+      // Also check course status
+      const parentCourse = await prisma.trainingCourse.findUnique({
+        where: { id: courseId },
+        select: { status: true },
+      });
+      if (parentCourse?.status === "CANCELLED") {
+        throw new AppError(
+          422,
+          "VALIDATION_FAILED",
+          "Không thể cấp chứng nhận cho học viên thuộc khóa đào tạo đã bị hủy."
+        );
+      }
     }
 
     const updated = await prisma.trainingParticipant.update({

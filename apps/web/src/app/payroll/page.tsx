@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Banknote,
@@ -250,6 +250,27 @@ export default function PayrollPage() {
     }
   }
 
+  const handlePayPeriod = async () => {
+    if (!canManagePayroll) return
+    if (!window.confirm(`Xác nhận chi trả lương Tháng ${month}/${year}? Thao tác này không thể hoàn tác.`)) return
+    setActionLoading(true)
+    setSuccessMessage(null)
+    setErrorMessage(null)
+    try {
+      const json = await authFetchJson('/api/v1/payroll/pay', {
+        method: 'POST',
+        body: JSON.stringify({ month, year }),
+      })
+      if (json?.data) setPeriod(json.data)
+      setSuccessMessage(`Đã xác nhận chi trả lương Tháng ${month}/${year}.`)
+      await fetchPayrollTable(false)
+    } catch (e: any) {
+      setErrorMessage(e?.message || 'Lỗi khi xác nhận chi trả lương.')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
   const handleDownloadPayslip = async (empId: string, empCode: string) => {
     if (downloadingPdf) return
     setDownloadingPdf(true)
@@ -286,14 +307,14 @@ export default function PayrollPage() {
 
   const formatVnd = (val?: number | null) => `${(val || 0).toLocaleString('vi-VN')} đ`
 
-  const unitsList = [
-    'ALL',
-    'Khoa Kiến trúc',
-    'Khoa Xây dựng',
-    'Khoa Quy hoạch',
-    'Khoa Công nghệ thông tin',
-    'Ban Giám hiệu',
-  ]
+  // Danh sách đơn vị động từ dữ liệu bảng lương thực tế (không hardcode)
+  const unitsList = useMemo(() => {
+    const depts = new Set<string>()
+    for (const item of items) {
+      if (item.departmentName) depts.add(item.departmentName)
+    }
+    return ['ALL', ...Array.from(depts).sort()]
+  }, [items])
 
   // ==========================================
   // VIEW 1: PERSONAL PAYSLIP WORKSPACE
@@ -553,7 +574,19 @@ export default function PayrollPage() {
                             <strong>+ {formatVnd(myPayslip.overtimeWorkPay || 0)}</strong>
                           </div>
                         )}
-                        {myPayslip.unpaidLeaveDays > 0 && (
+                        {(myPayslip.royaltyPayment || 0) > 0 && (
+                          <div className="flex justify-between py-1 border-b border-slate-200 text-indigo-700">
+                            <span>Nhuận bút / Bản quyền</span>
+                            <strong>+ {formatVnd(myPayslip.royaltyPayment || 0)}</strong>
+                          </div>
+                        )}
+                        {(myPayslip.postgradHonorarium || 0) > 0 && (
+                          <div className="flex justify-between py-1 border-b border-slate-200 text-indigo-700">
+                            <span>Thù lao hướng dẫn Sau đại học</span>
+                            <strong>+ {formatVnd(myPayslip.postgradHonorarium || 0)}</strong>
+                          </div>
+                        )}
+                        {(myPayslip.workDaysDeduction || 0) > 0 && (
                           <div className="flex justify-between py-1 border-b border-slate-200 text-rose-700">
                             <span>Khấu trừ nghỉ không lương ({myPayslip.unpaidLeaveDays} ngày)</span>
                             <strong>- {formatVnd(myPayslip.workDaysDeduction)}</strong>
@@ -760,6 +793,18 @@ export default function PayrollPage() {
               </Button>
             )}
 
+            {canManagePayroll && period?.status === 'LOCKED' && (
+              <Button
+                size="sm"
+                className="bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm font-bold"
+                onClick={handlePayPeriod}
+                disabled={actionLoading}
+              >
+                {actionLoading ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
+                Xác nhận Đã Chi Trả (PAID)
+              </Button>
+            )}
+
             {(period?.status === 'APPROVED' || period?.status === 'LOCKED' || period?.status === 'PAID') && (
               <div className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-semibold text-emerald-700 shadow-xs">
                 <CheckCircle2 size={14} />{' '}
@@ -930,14 +975,12 @@ export default function PayrollPage() {
                       ? 'Role 2: Quản lý NS - Tiền lương'
                       : 'Role 1: Nhân sự / Giảng viên'
 
-                    const bhxhCode = `BHXH-${formatBhxhCode(item.employeeCode)}`
-
                     return (
                       <tr key={item.id || item.employeeId || idx} className="hover:bg-slate-50/80 transition-colors">
                         <td className="px-4 py-3.5">
                           <div className="font-bold text-ink">{item.employeeName}</div>
                           <div className="font-mono text-[10px] text-muted">
-                            {item.employeeCode} &bull; <span className="text-brand-700 font-semibold">{bhxhCode}</span>
+                            {item.employeeCode}
                           </div>
                         </td>
                         <td className="px-4 py-3.5">
@@ -978,7 +1021,7 @@ export default function PayrollPage() {
                             {item.actualWorkDays} / {item.standardWorkDays} ngày
                           </div>
                           <div className="text-[10px] font-medium">
-                            {item.unpaidLeaveDays > 0 ? (
+                            {(item.workDaysDeduction || 0) > 0 ? (
                               <span className="text-rose-600 font-semibold">
                                 Nghỉ KL: {item.unpaidLeaveDays} ngày (Trừ {formatVnd(item.workDaysDeduction)})
                               </span>

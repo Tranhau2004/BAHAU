@@ -118,12 +118,11 @@ export class OutboxService {
 
     // 1. Thử lưu vào Prisma OutboxEvent nếu có DB (lấy DB id chuẩn khi thành công)
     try {
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(dto.aggregateId);
       const created = await prisma.outboxEvent.create({
         data: {
           id: crypto.randomUUID(),
           aggregateType: dto.aggregateType,
-          aggregateId: isUuid ? dto.aggregateId : crypto.randomUUID(),
+          aggregateId: dto.aggregateId,
           eventType: dto.eventType,
           payload: dto.payload,
           idempotencyKey: dto.idempotencyKey,
@@ -398,6 +397,124 @@ export class OutboxService {
   }
 
   /**
+   * Giải quyết danh sách người nhận thông báo cho sự kiện outbox.
+   * Luôn kiểm tra payload trước, DB lookup khi online, fallback aggregateId khi offline/mock.
+   */
+  private static async resolveNotificationRecipients(event: {
+    id: string;
+    aggregateType: string;
+    aggregateId: string;
+    eventType: string;
+    payload: any;
+  }): Promise<string[]> {
+    const payload = event.payload || {};
+
+    // Explicit recipient arrays take highest priority
+    if (Array.isArray(payload.recipientUserIds) && payload.recipientUserIds.length) {
+      return payload.recipientUserIds as string[];
+    }
+
+    switch (event.eventType) {
+      case "LEAVE_REQUEST_SUBMITTED": {
+        // Notify approver(s), not the requester
+        if (Array.isArray(payload.approverUserIds) && payload.approverUserIds.length) return payload.approverUserIds as string[];
+        if (payload.approverUserId) return [String(payload.approverUserId)];
+        if (payload.approverEmployeeId) return [String(payload.approverEmployeeId)];
+        // DB lookup: leave request → employee → active manager
+        try {
+          const lr = await prisma.leaveRequest.findUnique({
+            where: { id: event.aggregateId },
+            select: { employeeId: true },
+          });
+          if (lr?.employeeId) {
+            const asgn = await (prisma as any).employmentAssignment?.findFirst?.({
+              where: { employeeId: lr.employeeId, status: "ACTIVE" },
+              select: { managerId: true },
+            });
+            if (asgn?.managerId) return [String(asgn.managerId)];
+          }
+        } catch {}
+        return [event.aggregateId];
+      }
+
+      case "LEAVE_REQUEST_APPROVED": {
+        // Notify the leave owner (prefer User.id; Employee.id also OK — createSystemNotification resolves it)
+        if (payload.userId) return [String(payload.userId)];
+        if (payload.requesterUserId) return [String(payload.requesterUserId)];
+        try {
+          const lr = await prisma.leaveRequest.findUnique({
+            where: { id: event.aggregateId },
+            select: {
+              employeeId: true,
+              employee: { select: { userId: true } },
+            },
+          });
+          if (lr?.employee?.userId) return [lr.employee.userId];
+          if (lr?.employeeId) return [lr.employeeId];
+        } catch {}
+        if (payload.employeeId) return [String(payload.employeeId)];
+        return [event.aggregateId];
+      }
+
+      case "CONTRACT_EXPIRING_WARNING": {
+        // Notify the contract holder
+        if (payload.userId) return [String(payload.userId)];
+        if (payload.employeeId) return [String(payload.employeeId)];
+        try {
+          const contract = await (prisma as any).employmentContract?.findUnique?.({
+            where: { id: event.aggregateId },
+            select: { employeeId: true },
+          });
+          if (contract?.employeeId) return [contract.employeeId];
+        } catch {}
+        return [event.aggregateId];
+      }
+
+      case DOMAIN_EVENTS.RD_PROJECT_APPROVED: {
+        // Notify every project member
+        if (Array.isArray(payload.members) && payload.members.length) {
+          const ids = (payload.members as any[])
+            .map((m) => m.employeeId || m.employeeCode)
+            .filter(Boolean) as string[];
+          if (ids.length) return ids;
+        }
+        return [payload.principalInvestigatorId || event.aggregateId];
+      }
+
+      case DOMAIN_EVENTS.POSTGRAD_DEGREE_AWARDED: {
+        // Notify supervisors + defense council members (deduplicated)
+        const recipients: string[] = [];
+        if (Array.isArray(payload.supervisors)) {
+          for (const s of payload.supervisors as any[]) {
+            const id = s.employeeId || s.employeeCode;
+            if (id) recipients.push(String(id));
+          }
+        }
+        if (Array.isArray(payload.defenseMembers)) {
+          for (const m of payload.defenseMembers as any[]) {
+            const id = m.employeeId || m.employeeCode;
+            if (id) recipients.push(String(id));
+          }
+        }
+        if (recipients.length) return [...new Set(recipients)];
+        return [payload.studentId || event.aggregateId];
+      }
+
+      case DOMAIN_EVENTS.CANDIDATE_APPOINTED: {
+        return [payload.appointedEmployeeCode || payload.employeeId || payload.candidateId || event.aggregateId];
+      }
+
+      case DOMAIN_EVENTS.KPI_PERIOD_FINALIZED: {
+        if (Array.isArray(payload.employeeIds) && payload.employeeIds.length) return payload.employeeIds as string[];
+        return [event.aggregateId];
+      }
+
+      default:
+        return [payload.userId || payload.employeeId || event.aggregateId];
+    }
+  }
+
+  /**
    * Xử lý dispatch nghiệp vụ tương ứng theo eventType và sinh Notification
    */
   public static async handleOutboxEvent(event: {
@@ -418,42 +535,56 @@ export class OutboxService {
     // 2. Dispatch theo loại nghiệp vụ (kèm outboxEventId để đảm bảo idempotency khi tạo thông báo)
     switch (event.eventType) {
       case "LEAVE_REQUEST_SUBMITTED": {
-        await this.createSystemNotification({
-          outboxEventId: event.id,
-          userId: event.aggregateId,
-          title: "Đơn xin nghỉ phép mới cần phê duyệt",
-          content: `CBGV đã nộp đơn nghỉ phép: ${payload.reason || "Việc cá nhân"}. Vui lòng xem xét phê duyệt.`,
-          type: "WORKFLOW",
-        });
+        const recipients = await this.resolveNotificationRecipients(event);
+        for (const userId of recipients) {
+          await this.createSystemNotification({
+            outboxEventId: event.id,
+            userId,
+            title: "Đơn xin nghỉ phép mới cần phê duyệt",
+            content: `CBGV đã nộp đơn nghỉ phép: ${payload.reason || "Việc cá nhân"}. Vui lòng xem xét phê duyệt.`,
+            type: "WORKFLOW",
+          });
+        }
         break;
       }
 
       case "LEAVE_REQUEST_APPROVED": {
-        await this.createSystemNotification({
-          outboxEventId: event.id,
-          userId: event.aggregateId,
-          title: "Đơn xin nghỉ phép đã được phê duyệt",
-          content: "Đơn xin nghỉ phép của bạn đã được Lãnh đạo phê duyệt và cập nhật vào sổ cái nghỉ phép.",
-          type: "WORKFLOW",
-        });
+        const recipients = await this.resolveNotificationRecipients(event);
+        for (const userId of recipients) {
+          await this.createSystemNotification({
+            outboxEventId: event.id,
+            userId,
+            title: "Đơn xin nghỉ phép đã được phê duyệt",
+            content: "Đơn xin nghỉ phép của bạn đã được Lãnh đạo phê duyệt và cập nhật vào sổ cái nghỉ phép.",
+            type: "WORKFLOW",
+          });
+        }
         break;
       }
 
       case "CONTRACT_EXPIRING_WARNING": {
-        await this.createSystemNotification({
-          outboxEventId: event.id,
-          userId: event.aggregateId,
-          title: "Thông báo Hợp đồng lao động sắp hết hạn",
-          content: `Hợp đồng số ${payload.contractNumber || "HDLD"} của bạn sắp hết hạn. Vui lòng liên hệ Phòng TCHC.`,
-          type: "CONTRACT",
-        });
+        const recipients = await this.resolveNotificationRecipients(event);
+        for (const userId of recipients) {
+          await this.createSystemNotification({
+            outboxEventId: event.id,
+            userId,
+            title: "Thông báo Hợp đồng lao động sắp hết hạn",
+            content: `Hợp đồng số ${payload.contractNumber || "HDLD"} của bạn sắp hết hạn. Vui lòng liên hệ Phòng TCHC.`,
+            type: "CONTRACT",
+          });
+        }
         break;
       }
 
       case DOMAIN_EVENTS.TENURE_APPOINTED: {
+        const tenureRecipients = [
+          payload.userId,
+          payload.employeeId,
+          event.aggregateId,
+        ].filter(Boolean) as string[];
         await this.createSystemNotification({
           outboxEventId: event.id,
-          userId: payload.employeeId || event.aggregateId,
+          userId: tenureRecipients[0],
           title: "Quyết định Bổ nhiệm chức danh GS/PGS",
           content: `Chúc mừng ${payload.fullName} đã được Hiệu trưởng ký Quyết định ${payload.resolutionNumber} bổ nhiệm chức danh ${payload.newAcademicTitle} (Hệ số lương: ${payload.newSalaryCoefficient}).`,
           type: "ALERT",
@@ -462,46 +593,58 @@ export class OutboxService {
       }
 
       case DOMAIN_EVENTS.CANDIDATE_APPOINTED: {
-        await this.createSystemNotification({
-          outboxEventId: event.id,
-          userId: payload.candidateId || event.aggregateId,
-          title: "Quyết định Tuyển dụng & Bổ nhiệm tập sự Giảng viên",
-          content: `Chào mừng ${payload.fullName} gia nhập Trường ĐH Kiến trúc Đà Nẵng với Mã CBGV: ${payload.appointedEmployeeCode}. Áp dụng chế độ tập sự theo Nghị định 115/2020/NĐ-CP.`,
-          type: "ALERT",
-        });
+        const recipients = await this.resolveNotificationRecipients(event);
+        for (const userId of recipients) {
+          await this.createSystemNotification({
+            outboxEventId: event.id,
+            userId,
+            title: "Quyết định Tuyển dụng & Bổ nhiệm tập sự Giảng viên",
+            content: `Chào mừng ${payload.fullName} gia nhập Trường ĐH Kiến trúc Đà Nẵng với Mã CBGV: ${payload.appointedEmployeeCode}. Áp dụng chế độ tập sự theo Nghị định 115/2020/NĐ-CP.`,
+            type: "ALERT",
+          });
+        }
         break;
       }
 
       case DOMAIN_EVENTS.RD_PROJECT_APPROVED: {
-        await this.createSystemNotification({
-          outboxEventId: event.id,
-          userId: event.aggregateId,
-          title: "Nghiệm thu Đề tài NCKH & Chi trả Nhuận bút",
-          content: `Đề tài/Dự án "${payload.title}" đã được nghiệm thu (Quyết định ${payload.resolutionNumber}). Quỹ nhuận bút: ${Number(payload.royaltyFundAmount || 0).toLocaleString("vi-VN")} VNĐ.`,
-          type: "ALERT",
-        });
+        const recipients = await this.resolveNotificationRecipients(event);
+        for (const userId of recipients) {
+          await this.createSystemNotification({
+            outboxEventId: event.id,
+            userId,
+            title: "Nghiệm thu Đề tài NCKH & Chi trả Nhuận bút",
+            content: `Đề tài/Dự án "${payload.title}" đã được nghiệm thu (Quyết định ${payload.resolutionNumber}). Quỹ nhuận bút: ${Number(payload.royaltyFundAmount || 0).toLocaleString("vi-VN")} VNĐ.`,
+            type: "ALERT",
+          });
+        }
         break;
       }
 
       case DOMAIN_EVENTS.POSTGRAD_DEGREE_AWARDED: {
-        await this.createSystemNotification({
-          outboxEventId: event.id,
-          userId: payload.studentId || event.aggregateId,
-          title: "Quyết định Công nhận học vị ThS/TS & Chi trả thù lao Hội đồng",
-          content: `Chúc mừng ${payload.fullName} đã được công nhận học vị ${payload.degreeLevel} (Quyết định ${payload.resolutionNumber}). Thù lao Hội đồng chấm bảo vệ đã được phê duyệt.`,
-          type: "ALERT",
-        });
+        const recipients = await this.resolveNotificationRecipients(event);
+        for (const userId of recipients) {
+          await this.createSystemNotification({
+            outboxEventId: event.id,
+            userId,
+            title: "Quyết định Công nhận học vị ThS/TS & Chi trả thù lao Hội đồng",
+            content: `Chúc mừng ${payload.fullName} đã được công nhận học vị ${payload.degreeLevel} (Quyết định ${payload.resolutionNumber}). Thù lao Hội đồng chấm bảo vệ đã được phê duyệt.`,
+            type: "ALERT",
+          });
+        }
         break;
       }
 
       case DOMAIN_EVENTS.KPI_PERIOD_FINALIZED: {
-        await this.createSystemNotification({
-          outboxEventId: event.id,
-          userId: event.aggregateId,
-          title: "Quyết toán KPI & Xếp loại thi đua CBGV",
-          content: `Kỳ đánh giá KPI ${payload.periodName || ""} đã được phê duyệt chính thức theo Quyết định ${payload.resolutionNumber}.`,
-          type: "KPI",
-        });
+        const recipients = await this.resolveNotificationRecipients(event);
+        for (const userId of recipients) {
+          await this.createSystemNotification({
+            outboxEventId: event.id,
+            userId,
+            title: "Quyết toán KPI & Xếp loại thi đua CBGV",
+            content: `Kỳ đánh giá KPI ${payload.periodName || ""} đã được phê duyệt chính thức theo Quyết định ${payload.resolutionNumber}.`,
+            type: "KPI",
+          });
+        }
         break;
       }
 

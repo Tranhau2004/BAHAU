@@ -1,6 +1,6 @@
 'use client'
 
-import { getAuthHeaders } from '../lib/security'
+import { authFetch } from '../lib/security'
 import { useCallback, useEffect, useState } from 'react'
 import {
   AlertCircle,
@@ -94,16 +94,9 @@ export function WorkloadView() {
     setLoading(true)
     setErrorMsg(null)
     try {
-      const headers = getAuthHeaders()
       const [quotaRes, settlementRes] = await Promise.all([
-        fetch(`/api/v1/workload/my-quota?academicYear=${encodeURIComponent(academicYear)}`, {
-          credentials: 'include',
-          headers,
-        }),
-        fetch(`/api/v1/workload/settlement?academicYear=${encodeURIComponent(academicYear)}`, {
-          credentials: 'include',
-          headers,
-        }),
+        authFetch(`/api/v1/workload/my-quota?academicYear=${encodeURIComponent(academicYear)}`),
+        authFetch(`/api/v1/workload/settlement?academicYear=${encodeURIComponent(academicYear)}`),
       ])
 
       const quotaJson = await quotaRes.json().catch(() => null)
@@ -141,10 +134,9 @@ export function WorkloadView() {
     setCalcLoading(true)
     setCalcError(null)
     try {
-      const res = await fetch('/api/v1/workload/convert', {
+      const res = await authFetch('/api/v1/workload/convert', {
         method: 'POST',
-        credentials: 'include',
-        headers: getAuthHeaders(true),
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           workloadType: calcType,
           rawHours: calcRaw,

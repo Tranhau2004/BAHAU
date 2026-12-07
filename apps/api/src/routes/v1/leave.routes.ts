@@ -72,7 +72,7 @@ router.get("/leave/ledger/my", requireAuth, asyncHandler(getMyLeaveLedger));
 router.get("/leave/ledger", requireAuth, requireRole("ROLE_HR_OFFICER"), asyncHandler(getSchoolLeaveLedger));
 router.get("/leave/ledger/export", requireAuth, requireRole("ROLE_HR_OFFICER"), asyncHandler(exportSchoolLeaveLedger));
 router.get("/leave/day-count", requireAuth, asyncHandler(getLeaveDayCount));
-router.get("/leave/substitutes", requireAuth, requirePermission("leave:create_request"), asyncHandler(findLeaveSubstitutes));
+router.get("/leave/substitutes", requireAuth, asyncHandler(findLeaveSubstitutes));
 
 // =============================================================================
 // BUSINESS TRIP ROUTES

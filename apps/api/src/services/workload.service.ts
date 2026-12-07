@@ -43,9 +43,98 @@ export class WorkloadService {
   }
 
   // Quản lý giờ NCKH & Dự án tư vấn thiết kế quy đổi bù trừ định mức
+  // Key format: "${academicYear}:${empKey}" (e.g. "2025-2026:DAU260001")
   private static accumulatedRdHours = new Map<string, number>();
 
-  public static addResearchHours(employeeIdOrCode: string, hours: number): void {
+  private static getCurrentAcademicYear(): string {
+    const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    const m = vnNow.getUTCMonth() + 1; // 1–12
+    const y = vnNow.getUTCFullYear();
+    return m >= 9 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
+  }
+
+  private static isUuid(val?: string | null): boolean {
+    return Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+  }
+
+  private static async resolveEmployeeId(employeeIdOrCode: string): Promise<string | null> {
+    const key = employeeIdOrCode.trim();
+    if (this.isUuid(key)) return key;
+    try {
+      const emp = await prisma.employee.findFirst({
+        where: { OR: [{ employeeCode: key }, { id: key }] },
+        select: { id: true },
+      });
+      return emp?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private static async upsertTeachingHours(
+    employeeIdOrCode: string,
+    hours: number,
+    academicYear: string,
+    source: string,
+    cap: number
+  ): Promise<number> {
+    const mapKey = `${academicYear}:${employeeIdOrCode.trim()}`;
+    const store = source === "RD_ROYALTY" ? this.accumulatedRdHours : this.accumulatedSupervisionHours;
+    const current = store.get(mapKey) || 0;
+    const next = Math.min(cap, Math.round((current + hours) * 10) / 10);
+    store.set(mapKey, next);
+
+    const employeeId = await this.resolveEmployeeId(employeeIdOrCode);
+    if (!employeeId) return next;
+
+    try {
+      const existing = await prisma.teachingAssignment.findUnique({
+        where: {
+          employeeId_academicYear_source_title: {
+            employeeId,
+            academicYear,
+            source,
+            title: "",
+          },
+        },
+      });
+      const converted = existing
+        ? Math.min(cap, Math.round((Number(existing.convertedHours) + hours) * 10) / 10)
+        : next;
+      await prisma.teachingAssignment.upsert({
+        where: {
+          employeeId_academicYear_source_title: {
+            employeeId,
+            academicYear,
+            source,
+            title: "",
+          },
+        },
+        create: {
+          employeeId,
+          academicYear,
+          source,
+          title: "",
+          rawHours: converted,
+          convertedHours: converted,
+        },
+        update: {
+          rawHours: converted,
+          convertedHours: converted,
+        },
+      });
+      return converted;
+    } catch {
+      // Keep memory cache; caller may be offline tests
+      return next;
+    }
+  }
+
+  public static async addResearchHours(
+    employeeIdOrCode: string,
+    hours: number,
+    academicYear = "2025-2026"
+  ): Promise<void> {
     if (!employeeIdOrCode || typeof employeeIdOrCode !== "string" || !employeeIdOrCode.trim()) {
       throw new AppError(422, "VALIDATION_FAILED", "Thiếu mã cán bộ khi cộng giờ NCKH.");
     }
@@ -56,20 +145,51 @@ export class WorkloadService {
         `Số giờ NCKH phải nằm trong khoảng 0 - ${MAX_ANNUAL_RESEARCH_HOURS} giờ.`
       );
     }
-    const key = employeeIdOrCode.trim();
-    const current = this.accumulatedRdHours.get(key) || 0;
-    const next = Math.min(MAX_ANNUAL_RESEARCH_HOURS, Math.round((current + hours) * 10) / 10);
-    this.accumulatedRdHours.set(key, next);
+    await this.upsertTeachingHours(
+      employeeIdOrCode,
+      hours,
+      academicYear,
+      "RD_ROYALTY",
+      MAX_ANNUAL_RESEARCH_HOURS
+    );
   }
 
-  public static getResearchHours(employeeIdOrCode: string): number {
-    return this.accumulatedRdHours.get(employeeIdOrCode) || 0;
+  public static async getResearchHours(
+    employeeIdOrCode: string,
+    academicYear = "2025-2026"
+  ): Promise<number> {
+    const mapKey = `${academicYear}:${employeeIdOrCode}`;
+    const mem =
+      this.accumulatedRdHours.get(mapKey) ?? this.accumulatedRdHours.get(employeeIdOrCode) ?? null;
+    if (mem != null) return mem;
+    const employeeId = await this.resolveEmployeeId(employeeIdOrCode);
+    if (!employeeId) return 0;
+    try {
+      const row = await prisma.teachingAssignment.findUnique({
+        where: {
+          employeeId_academicYear_source_title: {
+            employeeId,
+            academicYear,
+            source: "RD_ROYALTY",
+            title: "",
+          },
+        },
+      });
+      return row ? Number(row.convertedHours) : 0;
+    } catch {
+      return 0;
+    }
   }
 
   // Quản lý giờ chuẩn hướng dẫn Nghiên cứu sinh & Luận văn Thạc sĩ (TT 20/2020)
+  // Key format: "${academicYear}:${empKey}"
   private static accumulatedSupervisionHours = new Map<string, number>();
 
-  public static addSupervisionHours(employeeIdOrCode: string, hours: number): void {
+  public static async addSupervisionHours(
+    employeeIdOrCode: string,
+    hours: number,
+    academicYear = "2025-2026"
+  ): Promise<void> {
     if (!employeeIdOrCode || typeof employeeIdOrCode !== "string" || !employeeIdOrCode.trim()) {
       throw new AppError(422, "VALIDATION_FAILED", "Thiếu mã cán bộ khi cộng giờ hướng dẫn SĐH.");
     }
@@ -80,14 +200,42 @@ export class WorkloadService {
         `Số giờ hướng dẫn phải nằm trong khoảng 0 - ${MAX_ANNUAL_SUPERVISION_HOURS} giờ.`
       );
     }
-    const key = employeeIdOrCode.trim();
-    const current = this.accumulatedSupervisionHours.get(key) || 0;
-    const next = Math.min(MAX_ANNUAL_SUPERVISION_HOURS, Math.round((current + hours) * 10) / 10);
-    this.accumulatedSupervisionHours.set(key, next);
+    await this.upsertTeachingHours(
+      employeeIdOrCode,
+      hours,
+      academicYear,
+      "POSTGRAD_SUPERVISION",
+      MAX_ANNUAL_SUPERVISION_HOURS
+    );
   }
 
-  public static getSupervisionHours(employeeIdOrCode: string): number {
-    return this.accumulatedSupervisionHours.get(employeeIdOrCode) || 0;
+  public static async getSupervisionHours(
+    employeeIdOrCode: string,
+    academicYear = "2025-2026"
+  ): Promise<number> {
+    const mapKey = `${academicYear}:${employeeIdOrCode}`;
+    const mem =
+      this.accumulatedSupervisionHours.get(mapKey) ??
+      this.accumulatedSupervisionHours.get(employeeIdOrCode) ??
+      null;
+    if (mem != null) return mem;
+    const employeeId = await this.resolveEmployeeId(employeeIdOrCode);
+    if (!employeeId) return 0;
+    try {
+      const row = await prisma.teachingAssignment.findUnique({
+        where: {
+          employeeId_academicYear_source_title: {
+            employeeId,
+            academicYear,
+            source: "POSTGRAD_SUPERVISION",
+            title: "",
+          },
+        },
+      });
+      return row ? Number(row.convertedHours) : 0;
+    } catch {
+      return 0;
+    }
   }
 
   private static isDbConnectionError(err: unknown): boolean {
@@ -439,6 +587,43 @@ export class WorkloadService {
       throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ cán bộ giảng viên.");
     }
 
+    // Warm memory cache from TeachingAssignment (Prisma source of truth)
+    try {
+      const rows = await prisma.teachingAssignment.findMany({
+        where: { employeeId, academicYear },
+      });
+      let rd = 0;
+      let sup = 0;
+      for (const row of rows) {
+        const hrs = Number(row.convertedHours);
+        if (row.source === "RD_ROYALTY") rd += hrs;
+        if (row.source === "POSTGRAD_SUPERVISION") sup += hrs;
+      }
+      if (rd > 0) {
+        this.accumulatedRdHours.set(`${academicYear}:${employeeId}`, Math.min(MAX_ANNUAL_RESEARCH_HOURS, rd));
+        if (employee.employeeCode) {
+          this.accumulatedRdHours.set(
+            `${academicYear}:${employee.employeeCode}`,
+            Math.min(MAX_ANNUAL_RESEARCH_HOURS, rd)
+          );
+        }
+      }
+      if (sup > 0) {
+        this.accumulatedSupervisionHours.set(
+          `${academicYear}:${employeeId}`,
+          Math.min(MAX_ANNUAL_SUPERVISION_HOURS, sup)
+        );
+        if (employee.employeeCode) {
+          this.accumulatedSupervisionHours.set(
+            `${academicYear}:${employee.employeeCode}`,
+            Math.min(MAX_ANNUAL_SUPERVISION_HOURS, sup)
+          );
+        }
+      }
+    } catch {
+      /* keep existing cache */
+    }
+
     return this.computeQuotaFromEmployee(employee, academicYear, defaultStatus, yearStart, yearEnd);
   }
 
@@ -475,15 +660,27 @@ export class WorkloadService {
     const rdHours = Math.min(
       MAX_ANNUAL_RESEARCH_HOURS,
       Math.max(
-        this.accumulatedRdHours.get(employee.id) ?? 0,
-        employee.employeeCode ? this.accumulatedRdHours.get(employee.employeeCode) ?? 0 : 0
+        this.accumulatedRdHours.get(`${academicYear}:${employee.id}`) ??
+          this.accumulatedRdHours.get(employee.id) ??
+          0,
+        employee.employeeCode
+          ? this.accumulatedRdHours.get(`${academicYear}:${employee.employeeCode}`) ??
+              this.accumulatedRdHours.get(employee.employeeCode) ??
+              0
+          : 0
       )
     );
     const supervisionHours = Math.min(
       MAX_ANNUAL_SUPERVISION_HOURS,
       Math.max(
-        this.accumulatedSupervisionHours.get(employee.id) ?? 0,
-        employee.employeeCode ? this.accumulatedSupervisionHours.get(employee.employeeCode) ?? 0 : 0
+        this.accumulatedSupervisionHours.get(`${academicYear}:${employee.id}`) ??
+          this.accumulatedSupervisionHours.get(employee.id) ??
+          0,
+        employee.employeeCode
+          ? this.accumulatedSupervisionHours.get(`${academicYear}:${employee.employeeCode}`) ??
+              this.accumulatedSupervisionHours.get(employee.employeeCode) ??
+              0
+          : 0
       )
     );
 

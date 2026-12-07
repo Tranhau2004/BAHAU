@@ -170,20 +170,24 @@ async function runRecruitmentAcademicAuditionTests() {
     // --------------------------------------------------------------------------
     console.log("\n-> TC-RECRUIT-05: Rector PKI RSA-2048 Appointment Decision & Salary calculation...");
 
+    // Unique employee codes per run — leftover Employee rows from prior appointments must not 409.
+    const doctorCode = `DAU26D${String(Date.now()).slice(-5)}`;
+    const masterCode = `DAU26M${String(Date.now()).slice(-5)}`;
+
     // 5A: Tuyển dụng Tiến sĩ (cand-dau-002: TS Vũ Thanh Hà -> Hưởng 100% bậc 2 = 2.67 theo NĐ 115)
     const doctorAppointed = await RecruitmentService.appointWithPki(
       "cand-dau-002",
       {
         signerName: "GS.TS. Nguyễn Hiệu Trưởng",
-        resolutionNumber: "205/QĐ-ĐHKTĐN",
-        appointedEmployeeCode: "DAU260010",
+        resolutionNumber: `205/QĐ-ĐHKTĐN-${doctorCode}`,
+        appointedEmployeeCode: doctorCode,
       },
       { id: "usr-rector" }
     );
 
     assert.strictEqual(doctorAppointed.status, "APPOINTED_PROBATION");
-    assert.strictEqual(doctorAppointed.appointmentResolutionNumber, "205/QĐ-ĐHKTĐN");
-    assert.strictEqual(doctorAppointed.appointedEmployeeCode, "DAU260010");
+    assert.strictEqual(doctorAppointed.appointmentResolutionNumber, `205/QĐ-ĐHKTĐN-${doctorCode}`);
+    assert.strictEqual(doctorAppointed.appointedEmployeeCode, doctorCode);
     assert.strictEqual(doctorAppointed.probationSalaryCoeff, 2.67, "Doctor must receive 100% grade 2 salary coeff (2.67)");
     assert.ok(doctorAppointed.pkiSignature, "PKI RSA-2048 cryptographic signature must exist");
     assert.ok(doctorAppointed.pkiSignedAt, "Signed timestamp must exist");
@@ -194,14 +198,14 @@ async function runRecruitmentAcademicAuditionTests() {
       "cand-dau-001",
       {
         signerName: "GS.TS. Nguyễn Hiệu Trưởng",
-        resolutionNumber: "206/QĐ-ĐHKTĐN",
-        appointedEmployeeCode: "DAU260011",
+        resolutionNumber: `206/QĐ-ĐHKTĐN-${masterCode}`,
+        appointedEmployeeCode: masterCode,
       },
       { id: "usr-rector" }
     );
 
     assert.strictEqual(masterAppointed.status, "APPOINTED_PROBATION");
-    assert.strictEqual(masterAppointed.appointedEmployeeCode, "DAU260011");
+    assert.strictEqual(masterAppointed.appointedEmployeeCode, masterCode);
     assert.strictEqual(masterAppointed.probationSalaryCoeff, 1.989, "Master must receive 85% grade 1 salary coeff (2.34 * 85% = 1.989)");
     console.log(`   ✓ Master candidate appointed: Code=${masterAppointed.appointedEmployeeCode}, Salary=${masterAppointed.probationSalaryCoeff} (85% Grade 1 NĐ 115)`);
 
@@ -225,7 +229,7 @@ async function runRecruitmentAcademicAuditionTests() {
     const { WorkloadService } = await import("../apps/api/dist/services/workload.service.js");
 
     // 7A: Verify Payroll automatically registered candidate
-    const doctorFaculty = DEFAULT_FACULTY_MEMBERS.find((f) => f.employeeCode === "DAU260010");
+    const doctorFaculty = DEFAULT_FACULTY_MEMBERS.find((f) => f.employeeCode === doctorCode);
     assert.ok(doctorFaculty, "Newly appointed doctor must be registered in Payroll faculty records");
     assert.strictEqual(doctorFaculty?.salaryCoefficient, 2.67);
     assert.strictEqual(doctorFaculty?.positionCode, "GIANG_VIEN_TAP_SU");
@@ -233,8 +237,8 @@ async function runRecruitmentAcademicAuditionTests() {
 
     // 7B: Verify Workload quota reduced by 50% for probation
     const probationQuota = WorkloadService.calculateBaseQuotaAndReduction({
-      id: "DAU260010-ID",
-      employeeCode: "DAU260010",
+      id: `${doctorCode}-ID`,
+      employeeCode: doctorCode,
       isProbation: true,
     });
 

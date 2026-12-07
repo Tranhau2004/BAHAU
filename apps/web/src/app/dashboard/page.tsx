@@ -7,7 +7,7 @@ import { useAuth } from "../../context/AuthContext";
 import { AuthGuard } from "../../components/AuthGuard";
 import { ExecutiveResolutionsModal } from "../../components/ExecutiveResolutionsModal";
 import { Button, Card, StatCard } from "../../components/ui";
-import { getAuthHeaders } from "../../lib/security";
+import { authFetch } from "../../lib/security";
 import type {
   DashboardOverviewDto,
   ExecutiveAlertsDto,
@@ -24,7 +24,7 @@ function useDashboardData<T>(url: string, enabled: boolean): LoadState<T> {
     if (!enabled) return;
     const controller = new AbortController();
     setState({ data: null, error: null, loading: true });
-    fetch(url, { headers: getAuthHeaders(), credentials: "include", signal: controller.signal })
+    authFetch(url, { signal: controller.signal })
       .then(async (res) => {
         const json = await res.json();
         if (!res.ok) throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}`);
@@ -129,7 +129,14 @@ function ManagementDashboard({ role, rawRoles }: { role: string; rawRoles: strin
         </div>
       </Card>
     )}
-    {(role === "SYSTEM_ADMIN" || isRector) && <Card className="p-5 text-sm text-muted">Chỉ số quỹ lương tổng hợp và tỷ lệ sinh viên / giảng viên hiện chưa có nguồn dữ liệu trên trang này.</Card>}
+    {(role === "SYSTEM_ADMIN" || isRector) && (
+      <Card className="p-5">
+        <p className="text-sm text-muted">
+          Để xem chi tiết quỹ lương tổng hợp, vui lòng truy cập{' '}
+          <Link href="/payroll" className="font-semibold text-brand-600 hover:underline">Tính lương &amp; BHXH</Link>.
+        </p>
+      </Card>
+    )}
     <Navigation links={links} />
     {showResolutionsModal && <ExecutiveResolutionsModal onClose={() => setShowResolutionsModal(false)} />}
   </div>;

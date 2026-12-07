@@ -110,10 +110,10 @@ export function registerWorkloadSubscribers(): void {
             if (processedResearchHours.has(dedupKey)) continue;
 
             if (member.employeeCode) {
-              WorkloadService.addResearchHours(member.employeeCode, hours);
+              void WorkloadService.addResearchHours(member.employeeCode, hours);
             }
             if (member.employeeId && member.employeeId !== member.employeeCode) {
-              WorkloadService.addResearchHours(member.employeeId, hours);
+              void WorkloadService.addResearchHours(member.employeeId, hours);
             }
             trackBoundedDedup(processedResearchHours, dedupKey);
           } catch (memberErr) {
@@ -145,10 +145,10 @@ export function registerWorkloadSubscribers(): void {
             if (processedSupervisionHours.has(dedupKey)) continue;
 
             if (supervisor.employeeCode) {
-              WorkloadService.addSupervisionHours(supervisor.employeeCode, hours);
+              void WorkloadService.addSupervisionHours(supervisor.employeeCode, hours);
             }
             if (supervisor.employeeId && supervisor.employeeId !== supervisor.employeeCode) {
-              WorkloadService.addSupervisionHours(supervisor.employeeId, hours);
+              void WorkloadService.addSupervisionHours(supervisor.employeeId, hours);
             }
             trackBoundedDedup(processedSupervisionHours, dedupKey);
           } catch (supErr) {

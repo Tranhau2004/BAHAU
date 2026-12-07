@@ -264,7 +264,7 @@ export function PayslipModal({
                     <span className="text-slate-600">Số ngày công hưởng lương thực tế</span>
                     <span className="font-mono font-bold text-emerald-700">{payslip.actualWorkDays} ngày</span>
                   </div>
-                  {payslip.unpaidLeaveDays > 0 && (
+                  {(payslip.workDaysDeduction || 0) > 0 && (
                     <div className="flex items-center justify-between p-3 bg-rose-50/60 text-rose-800">
                       <span>Khấu trừ lương do nghỉ không hưởng lương ({payslip.unpaidLeaveDays} ngày)</span>
                       <span className="font-mono font-bold">- {(payslip.workDaysDeduction || 0).toLocaleString('vi-VN')} đ</span>
@@ -328,6 +328,20 @@ export function PayslipModal({
                           : ''
                       })`}
                       amount={payslip.overtimeWorkPay || 0}
+                      highlight
+                    />
+                  )}
+                  {(payslip.royaltyPayment || 0) > 0 && (
+                    <Row
+                      label="Nhuận bút / Bản quyền tác phẩm"
+                      amount={payslip.royaltyPayment || 0}
+                      highlight
+                    />
+                  )}
+                  {(payslip.postgradHonorarium || 0) > 0 && (
+                    <Row
+                      label="Thù lao hướng dẫn Sau đại học"
+                      amount={payslip.postgradHonorarium || 0}
                       highlight
                     />
                   )}

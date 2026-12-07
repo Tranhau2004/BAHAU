@@ -1,6 +1,6 @@
 "use client";
 
-import { getAuthHeaders } from "../../lib/security";
+import { authFetch } from "../../lib/security";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -46,10 +46,7 @@ async function parseErrorMessage(res: Response, fallback: string): Promise<strin
 }
 
 async function downloadPdfBlob(url: string, filename: string): Promise<void> {
-  const res = await fetch(url, {
-    headers: getAuthHeaders(),
-    credentials: "include",
-  });
+  const res = await authFetch(url);
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res, "Không thể tải Quyết định PDF"));
   }
@@ -253,10 +250,7 @@ export default function RdProjectsPage() {
   useEffect(() => {
     async function fetchProjects() {
       try {
-        const res = await fetch("/api/v1/rd/projects", {
-          headers: getAuthHeaders(),
-          credentials: "include",
-        });
+        const res = await authFetch("/api/v1/rd/projects");
         if (!res.ok) {
           setNotice({
             type: "error",
@@ -365,10 +359,9 @@ export default function RdProjectsPage() {
 
     setIsSubmitting(true);
     try {
-      const res = await fetch("/api/v1/rd/projects", {
+      const res = await authFetch("/api/v1/rd/projects", {
         method: "POST",
-        headers: getAuthHeaders({ "Content-Type": "application/json" }),
-        credentials: "include",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
 

@@ -3,6 +3,7 @@ import { prisma } from "@bahau/database";
 import { PkiService } from "./pki.service.js";
 import { PdfExportService } from "./pdf-export.service.js";
 import { AppError } from "../middlewares/error.middleware.js";
+import { PayrollService } from "./payroll.service.js";
 import type {
   SalaryIncrementCandidateDto,
   OfficialResolutionResponse,
@@ -225,7 +226,8 @@ export class ExecutiveService {
    * Soạn thảo Văn bản Quyết định Hành chính chuẩn Nghị định 30/2020/NĐ-CP
    */
   public static generateOfficialResolution(
-    input: GenerateResolutionInput
+    input: GenerateResolutionInput,
+    currentUser?: any
   ): OfficialResolutionResponse {
     if (this.employeeSalaryCache.size === 0) {
       void this.warmSalaryCache();
@@ -238,6 +240,7 @@ export class ExecutiveService {
     const year = vnNow.getUTCFullYear();
     const resolutionNumber = this.nextResolutionNumber(year);
     const signDate = `Đà Nẵng, ngày ${day} tháng ${month} năm ${year}`;
+    const signerFullName = currentUser?.fullName || "Hiệu trưởng";
 
     const legalGrounds = [
       "Căn cứ Luật Giáo dục đại học ngày 20 tháng 11 năm 2012 và Luật sửa đổi, bổ sung một số điều của Luật Giáo dục đại học ngày 19 tháng 11 năm 2018;",
@@ -403,15 +406,31 @@ export class ExecutiveService {
       "Nơi nhận:                                         HIỆU TRƯỞNG",
       recipients.map((r) => `- ${r}`).join("\n"),
       "",
-      "                                            GS.TS. Nguyễn Hiệu Trưởng",
+      `                                            ${signerFullName}`,
     ].join("\n");
+
+    // Persist metadata for side-effects when signing SALARY_PROMOTION
+    if (input.type === "SALARY_PROMOTION") {
+      const details = (input.details || {}) as Record<string, any>;
+      const cached = this.employeeSalaryCache.get(input.recipientCode);
+      const nextCoeff = Number(
+        details.nextCoefficient ?? cached?.nextCoefficient ??
+        Math.round(((details.currentCoefficient ?? cached?.currentCoefficient ?? 2.34) + 0.33) * 100) / 100
+      );
+      this.resolutionMetaStore.set(resolutionNumber, {
+        type: "SALARY_PROMOTION",
+        recipientCode: input.recipientCode,
+        recipientName: input.recipientName,
+        nextCoeff,
+      });
+    }
 
     return {
       resolutionNumber,
       organizationName: "TRƯỜNG ĐẠI HỌC KIẾN TRÚC ĐÀ NẴNG",
       signDate,
       signAuthority: "HIỆU TRƯỞNG",
-      signerName: "GS.TS. Nguyễn Hiệu Trưởng",
+      signerName: signerFullName,
       title,
       legalGrounds,
       articles,
@@ -423,41 +442,148 @@ export class ExecutiveService {
   // Kho lưu trữ văn bản quyết định đã ký số trong phiên làm việc
   private static resolutionsStore = new Map<string, SignedResolutionResponse>();
 
+  // Metadata store: type + recipientCode để xử lý side-effects khi ký số
+  private static resolutionMetaStore = new Map<
+    string,
+    { type?: string; recipientCode?: string; recipientName?: string; nextCoeff?: number }
+  >();
+
   /**
    * Ký số điện tử vào văn bản quyết định và sinh mã QR Code tra cứu
    */
   public static async signResolution(
-    doc: OfficialResolutionResponse
+    doc: OfficialResolutionResponse,
+    currentUser?: any
   ): Promise<SignedResolutionResponse> {
-    const signature = PkiService.signResolution(doc);
-    const verificationUrl = `${this.getWebBaseUrl()}/verify/${encodeURIComponent(doc.resolutionNumber)}`;
+    const signerName = currentUser?.fullName || doc.signerName || "Hiệu trưởng";
+    const docWithSigner = signerName !== doc.signerName
+      ? {
+          ...doc,
+          signerName,
+          fullFormattedDocument: (doc.fullFormattedDocument || "").replace(doc.signerName, signerName),
+        }
+      : doc;
+
+    const signature = PkiService.signResolution(docWithSigner);
+    const verificationUrl = `${this.getWebBaseUrl()}/verify/${encodeURIComponent(docWithSigner.resolutionNumber)}`;
     const qrCodeDataUrl = await PdfExportService.generateQrDataUrl(verificationUrl);
 
     const signedDoc: SignedResolutionResponse = {
-      ...doc,
+      ...docWithSigner,
       signature,
       verificationUrl,
       qrCodeDataUrl,
     };
 
-    this.resolutionsStore.set(doc.resolutionNumber, signedDoc);
+    this.resolutionsStore.set(docWithSigner.resolutionNumber, signedDoc);
+
+    // Persist to ExecutiveResolution — source of truth for /verify across restarts
+    const metaSnapshot = this.resolutionMetaStore.get(docWithSigner.resolutionNumber) || null;
+    try {
+      await prisma.executiveResolution.upsert({
+        where: { resolutionNumber: signedDoc.resolutionNumber },
+        create: {
+          resolutionNumber: signedDoc.resolutionNumber,
+          signature: JSON.stringify(signedDoc.signature),
+          verificationUrl: signedDoc.verificationUrl || "",
+          qrCodeDataUrl: signedDoc.qrCodeDataUrl || null,
+          document: signedDoc as any,
+          meta: metaSnapshot as any,
+          signedAt: new Date(),
+        },
+        update: {
+          signature: JSON.stringify(signedDoc.signature),
+          verificationUrl: signedDoc.verificationUrl || "",
+          qrCodeDataUrl: signedDoc.qrCodeDataUrl || null,
+          document: signedDoc as any,
+          meta: metaSnapshot as any,
+          signedAt: new Date(),
+        },
+      });
+    } catch (err: any) {
+      throw new AppError(
+        503,
+        "DATABASE_UNAVAILABLE",
+        "Không thể lưu quyết định đã ký vào cơ sở dữ liệu. Vui lòng thử lại khi hệ thống sẵn sàng."
+      );
+    }
+
+    // SALARY_PROMOTION side-effects: update contract coeff, create employment event, invalidate payroll
+    const meta = this.resolutionMetaStore.get(docWithSigner.resolutionNumber);
+    if (meta?.type === "SALARY_PROMOTION" && meta.recipientCode) {
+      try {
+        const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+        const nowMonth = vnNow.getUTCMonth() + 1;
+        const nowYear = vnNow.getUTCFullYear();
+        await prisma.$transaction(async (tx) => {
+          const dbEmp = await tx.employee.findUnique({
+            where: { employeeCode: meta.recipientCode! },
+            select: { id: true },
+          });
+          if (!dbEmp) return;
+          if (meta.nextCoeff !== undefined) {
+            await tx.employmentContract.updateMany({
+              where: { employeeId: dbEmp.id, status: "ACTIVE" },
+              data: { salaryCoefficient: meta.nextCoeff },
+            });
+          }
+          await tx.employmentEvent.create({
+            data: {
+              employeeId: dbEmp.id,
+              eventType: "PROMOTED",
+              decisionNumber: signedDoc.resolutionNumber,
+              decisionDate: new Date(),
+              effectiveDate: new Date(),
+              note: `Nâng bậc lương theo QĐ ${signedDoc.resolutionNumber} ký bởi ${signerName}`,
+            },
+          });
+        });
+        // Invalidate payroll draft (best-effort)
+        try {
+          await (PayrollService as any).invalidateDraftPeriod?.(nowMonth, nowYear);
+        } catch { /* ignore */ }
+      } catch {
+        // DB offline — skip side-effects gracefully
+      }
+    }
+
     return signedDoc;
   }
 
   /**
-   * Lấy văn bản quyết định đã lưu
+   * Lấy văn bản quyết định đã lưu (DB first, warm cache)
    */
-  public static getResolutionByNumber(resolutionNumber: string): SignedResolutionResponse | null {
-    return this.resolutionsStore.get(resolutionNumber) || null;
+  public static async getResolutionByNumber(
+    resolutionNumber: string
+  ): Promise<SignedResolutionResponse | null> {
+    const cached = this.resolutionsStore.get(resolutionNumber);
+    if (cached) return cached;
+
+    try {
+      const row = await prisma.executiveResolution.findUnique({
+        where: { resolutionNumber },
+      });
+      if (!row?.document) return null;
+      const doc = row.document as unknown as SignedResolutionResponse;
+      this.resolutionsStore.set(resolutionNumber, doc);
+      return doc;
+    } catch {
+      throw new AppError(
+        503,
+        "DATABASE_UNAVAILABLE",
+        "Không thể kết nối tới cơ sở dữ liệu để tra cứu quyết định."
+      );
+    }
   }
 
   /**
    * Xác thực tính toàn vẹn và chữ ký số của văn bản quyết định (Public Verification)
    */
-  public static verifyResolutionByNumber(
+  public static async verifyResolutionByNumber(
     resolutionNumber: string
-  ): ResolutionVerificationResponse {
-    const doc = this.resolutionsStore.get(resolutionNumber);
+  ): Promise<ResolutionVerificationResponse> {
+    const doc = await this.getResolutionByNumber(resolutionNumber);
+
     if (!doc || !doc.signature) {
       throw new AppError(
         404,
@@ -492,7 +618,7 @@ export class ExecutiveService {
       );
     }
 
-    const stored = this.resolutionsStore.get(doc.resolutionNumber);
+    const stored = await this.getResolutionByNumber(doc.resolutionNumber);
     if (stored && stored.signature && doc.signature.signatureValue !== stored.signature.signatureValue) {
       throw new AppError(
         403,

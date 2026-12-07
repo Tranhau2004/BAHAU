@@ -37,15 +37,14 @@ interface AuthContextType {
 }
 
 const ROLE_ALIAS_MAP: Record<string, string> = {
-  // Role 3: Quản trị & Phê duyệt (Gộp Admin hệ thống & Ban Giám hiệu)
+  // Keep 5 backend roles distinct on FE (do NOT collapse Rector into SysAdmin / Unit Head into HR)
   ROLE_SYSADMIN: "SYSTEM_ADMIN",
   SYSTEM_ADMIN: "SYSTEM_ADMIN",
   SYSADMIN: "SYSTEM_ADMIN",
   ADMIN: "SYSTEM_ADMIN",
-  ROLE_RECTOR: "SYSTEM_ADMIN",
-  RECTOR: "SYSTEM_ADMIN",
-  HIEUTRUONG: "SYSTEM_ADMIN",
-  // Role 2: Quản lý Nhân sự - Tiền lương (Gộp TCHC, Kế toán & Quản lý đơn vị)
+  ROLE_RECTOR: "RECTOR",
+  RECTOR: "RECTOR",
+  HIEUTRUONG: "RECTOR",
   ROLE_HR_OFFICER: "HR_SPECIALIST",
   ROLE_HR_SPECIALIST: "HR_SPECIALIST",
   HR_OFFICER: "HR_SPECIALIST",
@@ -53,13 +52,12 @@ const ROLE_ALIAS_MAP: Record<string, string> = {
   TCHC: "HR_SPECIALIST",
   ROLE_ACCOUNTANT: "HR_SPECIALIST",
   ACCOUNTANT: "HR_SPECIALIST",
-  ROLE_UNIT_HEAD: "HR_SPECIALIST",
-  UNIT_HEAD: "HR_SPECIALIST",
-  DEAN: "HR_SPECIALIST",
-  TRUONGKHOA: "HR_SPECIALIST",
+  ROLE_UNIT_HEAD: "UNIT_HEAD",
+  UNIT_HEAD: "UNIT_HEAD",
+  DEAN: "UNIT_HEAD",
+  TRUONGKHOA: "UNIT_HEAD",
   ROLE_COUNCIL_MEMBER: "COUNCIL_MEMBER",
   COUNCIL_MEMBER: "COUNCIL_MEMBER",
-  // Role 1: Nhân sự / Giảng viên (Cá nhân)
   ROLE_EMPLOYEE: "LECTURER",
   EMPLOYEE: "LECTURER",
   LECTURER: "LECTURER",
@@ -68,14 +66,18 @@ const ROLE_ALIAS_MAP: Record<string, string> = {
 
 const ROLE_PRIORITY = [
   "SYSTEM_ADMIN",
+  "RECTOR",
   "HR_SPECIALIST",
+  "UNIT_HEAD",
   "COUNCIL_MEMBER",
   "LECTURER",
 ];
 
 const ROLE_LABEL_MAP: Record<string, { roleLabel: string; title: string }> = {
-  SYSTEM_ADMIN: { roleLabel: "Quản trị & Phê duyệt", title: "Quản trị viên / Ban Giám hiệu" },
+  SYSTEM_ADMIN: { roleLabel: "Quản trị hệ thống", title: "Quản trị viên hệ thống" },
+  RECTOR: { roleLabel: "Ban Giám hiệu", title: "Hiệu trưởng / Ban Giám hiệu" },
   HR_SPECIALIST: { roleLabel: "Quản lý Nhân sự - Tiền lương", title: "Chuyên viên Nhân sự - Tiền lương" },
+  UNIT_HEAD: { roleLabel: "Trưởng đơn vị", title: "Trưởng khoa / Trưởng đơn vị" },
   COUNCIL_MEMBER: { roleLabel: "Thành viên Hội đồng", title: "Thành viên Hội đồng" },
   LECTURER: { roleLabel: "Nhân sự / Giảng viên", title: "Giảng viên / Cán bộ" },
 };

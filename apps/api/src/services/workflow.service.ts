@@ -348,24 +348,43 @@ export class WorkflowService {
             ? "Ban Giám hiệu phê duyệt kế hoạch công tác"
             : "Trưởng đơn vị phê duyệt kế hoạch công tác";
 
+        // Deduplicate: if step 0 and step 1 would have the same approver role, collapse to 1 step
+        const step1SameAsStep0 =
+          routing.approverRoleCode === "ROLE_RECTOR" && !routing.approverEmployeeId;
+
+        const steps: Array<{
+          instanceId: string;
+          stepIndex: number;
+          stepName: string;
+          approverRoleCode: string;
+          approverEmployeeId?: string | null;
+          status: string;
+        }> = [
+          {
+            instanceId: instance.id,
+            stepIndex: 0,
+            stepName: step0Name,
+            approverRoleCode: routing.approverRoleCode,
+            approverEmployeeId: routing.approverEmployeeId,
+            status: "WAITING",
+          },
+        ];
+
+        if (!step1SameAsStep0) {
+          steps.push({
+            instanceId: instance.id,
+            stepIndex: 1,
+            stepName: "Ban Giám hiệu phê duyệt quyết định cử đi công tác",
+            approverRoleCode: "ROLE_RECTOR",
+            status: "WAITING",
+          });
+        }
+
         await db.workflowStep.createMany({
-          data: [
-            {
-              instanceId: instance.id,
-              stepIndex: 0,
-              stepName: step0Name,
-              approverRoleCode: routing.approverRoleCode,
-              approverEmployeeId: routing.approverEmployeeId,
-              status: "WAITING",
-            },
-            {
-              instanceId: instance.id,
-              stepIndex: 1,
-              stepName: "Ban Giám hiệu phê duyệt quyết định cử đi công tác",
-              approverRoleCode: "ROLE_RECTOR",
-              status: "WAITING",
-            },
-          ],
+          data: steps.map((s) => ({
+            ...s,
+            status: s.status as any,
+          })),
         });
       }
 
@@ -537,18 +556,119 @@ export class WorkflowService {
         return Boolean(userEmployeeId && s.approverEmployeeId === userEmployeeId);
       });
 
-      return validSteps.slice(0, safeLimit).map((s) => ({
-        stepId: s.id,
-        instanceId: s.instanceId,
-        module: s.instance.module,
-        recordId: s.instance.recordId,
-        requesterName: s.instance.requesterEmployee.fullName,
-        requesterCode: s.instance.requesterEmployee.employeeCode,
-        stepName: s.stepName,
-        stepIndex: s.stepIndex,
-        summary: `Hồ sơ ${s.instance.module} từ ${s.instance.requesterEmployee.fullName}`,
-        createdAt: s.createdAt.toISOString(),
-      }));
+      const slicedSteps = validSteps.slice(0, safeLimit);
+
+      // Batch-fetch enriched metadata to avoid N+1
+      const leaveIds = slicedSteps.filter((s) => s.instance.module === "LEAVE").map((s) => s.instance.recordId);
+      const tripIds = slicedSteps.filter((s) => s.instance.module === "BUSINESS_TRIP").map((s) => s.instance.recordId);
+      const adjIds = slicedSteps.filter((s) => s.instance.module === "ATTENDANCE_ADJUSTMENT").map((s) => s.instance.recordId);
+
+      const [leaveRecords, tripRecords, adjRecords] = await Promise.all([
+        leaveIds.length > 0
+          ? prisma.leaveRequest.findMany({
+              where: { id: { in: leaveIds } },
+              select: {
+                id: true,
+                startDate: true,
+                endDate: true,
+                totalDays: true,
+                leaveType: true,
+                reason: true,
+                substituteEmployee: { select: { fullName: true } },
+                evidence: { select: { filename: true } },
+              },
+            })
+          : [],
+        tripIds.length > 0
+          ? prisma.businessTripRequest.findMany({
+              where: { id: { in: tripIds } },
+              select: {
+                id: true,
+                startDate: true,
+                endDate: true,
+                totalDays: true,
+                destination: true,
+                purpose: true,
+              },
+            })
+          : [],
+        adjIds.length > 0
+          ? prisma.attendanceAdjustmentRequest.findMany({
+              where: { id: { in: adjIds } },
+              select: {
+                id: true,
+                workDate: true,
+                adjustedCheckIn: true,
+                adjustedCheckOut: true,
+                reason: true,
+              },
+            })
+          : [],
+      ]);
+
+      const leaveMap = new Map(leaveRecords.map((r) => [r.id, r]));
+      const tripMap = new Map(tripRecords.map((r) => [r.id, r]));
+      const adjMap = new Map(adjRecords.map((r) => [r.id, r]));
+
+      return slicedSteps.map((s) => {
+        const base = {
+          stepId: s.id,
+          instanceId: s.instanceId,
+          module: s.instance.module,
+          recordId: s.instance.recordId,
+          requesterName: s.instance.requesterEmployee.fullName,
+          requesterCode: s.instance.requesterEmployee.employeeCode,
+          stepName: s.stepName,
+          stepIndex: s.stepIndex,
+          summary: `Hồ sơ ${s.instance.module} từ ${s.instance.requesterEmployee.fullName}`,
+          createdAt: s.createdAt.toISOString(),
+        };
+
+        if (s.instance.module === "LEAVE") {
+          const leave = leaveMap.get(s.instance.recordId);
+          if (leave) {
+            return {
+              ...base,
+              startDate: leave.startDate.toISOString().split("T")[0],
+              endDate: leave.endDate.toISOString().split("T")[0],
+              totalDays: Number(leave.totalDays),
+              leaveType: leave.leaveType as string,
+              reason: leave.reason,
+              substituteName: leave.substituteEmployee?.fullName ?? null,
+              hasEvidence: Boolean(leave.evidence),
+            };
+          }
+        }
+
+        if (s.instance.module === "BUSINESS_TRIP") {
+          const trip = tripMap.get(s.instance.recordId);
+          if (trip) {
+            return {
+              ...base,
+              startDate: trip.startDate.toISOString().split("T")[0],
+              endDate: trip.endDate.toISOString().split("T")[0],
+              totalDays: Number(trip.totalDays),
+              destination: trip.destination,
+              reason: trip.purpose,
+            };
+          }
+        }
+
+        if (s.instance.module === "ATTENDANCE_ADJUSTMENT") {
+          const adj = adjMap.get(s.instance.recordId);
+          if (adj) {
+            return {
+              ...base,
+              workDate: adj.workDate.toISOString().split("T")[0],
+              requestedCheckIn: adj.adjustedCheckIn ? adj.adjustedCheckIn.toISOString() : null,
+              requestedCheckOut: adj.adjustedCheckOut ? adj.adjustedCheckOut.toISOString() : null,
+              reason: adj.reason,
+            };
+          }
+        }
+
+        return base;
+      });
     } catch (err: any) {
       if (err instanceof AppError) throw err;
       if (isDbConnectionError(err)) {
@@ -588,7 +708,7 @@ export class WorkflowService {
       // Kiểm tra quyền hạn truy cập tiến trình phê duyệt (Chống IDOR)
       const isRequester = Boolean(currentUser.employeeId && currentUser.employeeId === instance.requesterEmployeeId);
       const isGlobalHR = currentUser.roles.some((r) =>
-        ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
+        ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)
       );
 
       let isRequesterUnitHead = false;
@@ -913,6 +1033,36 @@ export class WorkflowService {
               throw new AppError(409, "CONFLICT_STATE", "Đơn giải trình công đã được xử lý trước đó.");
             }
 
+            // Prevent double-counting: reject if an APPROVED leave/trip already covers this workDate
+            const [conflictLeave, conflictTrip] = await Promise.all([
+              tx.leaveRequest.findFirst({
+                where: {
+                  employeeId: adj.employeeId,
+                  status: "APPROVED",
+                  startDate: { lte: adj.workDate },
+                  endDate: { gte: adj.workDate },
+                },
+                select: { id: true },
+              }),
+              tx.businessTripRequest.findFirst({
+                where: {
+                  employeeId: adj.employeeId,
+                  status: "APPROVED",
+                  startDate: { lte: adj.workDate },
+                  endDate: { gte: adj.workDate },
+                },
+                select: { id: true },
+              }),
+            ]);
+
+            if (conflictLeave || conflictTrip) {
+              throw new AppError(
+                409,
+                "CONFLICT_WITH_APPROVED_ABSENCE",
+                "Ngày làm việc đã có đơn nghỉ phép/công tác được duyệt, vui lòng hủy đơn cũ trước khi giải trình công."
+              );
+            }
+
             const existingRecord = await tx.attendanceRecord.findUnique({
               where: {
                 employeeId_workDate: {
@@ -1108,7 +1258,7 @@ export class WorkflowService {
         }
 
         const isOwner = Boolean(currentUser.employeeId && currentUser.employeeId === instance.requesterEmployeeId);
-        const isHR = currentUser.roles.includes("ROLE_HR_OFFICER") || currentUser.roles.includes("ROLE_SYSADMIN");
+        const isHR = currentUser.roles.includes("ROLE_HR_OFFICER");
 
         if (!isOwner && !isHR) {
           throw new AppError(403, "FORBIDDEN", "Bạn không có quyền hủy đơn này.");

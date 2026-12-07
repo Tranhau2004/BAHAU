@@ -1,6 +1,6 @@
 "use client";
 
-import { getAuthHeaders } from "../../lib/security";
+import { authFetch, getAuthHeaders } from "../../lib/security";
 import React, { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, AlertTriangle, X } from "lucide-react";
 import { AuthGuard } from "../../components/AuthGuard";
@@ -45,10 +45,7 @@ export default function BusinessTripsPage() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetch("/api/v1/trips/requests/my", {
-        credentials: "include",
-        headers: getAuthHeaders(),
-      });
+      const res = await authFetch("/api/v1/trips/requests/my");
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success === false) {
         setTrips([]);
@@ -82,8 +79,8 @@ export default function BusinessTripsPage() {
     setTripDetailsError(null);
     const loadDetails = async () => {
       try {
-        const res = await fetch(`/api/v1/trips/requests/${selectedTripId}`, {
-          credentials: "include", headers: getAuthHeaders(), signal: controller.signal,
+        const res = await authFetch(`/api/v1/trips/requests/${selectedTripId}`, {
+          signal: controller.signal,
         });
         const json = await res.json();
         if (!res.ok || !json.success) throw new Error(json.error?.message || "Không thể tải tiến trình công tác.");
@@ -130,9 +127,8 @@ export default function BusinessTripsPage() {
 
     setSubmitting(true);
     try {
-      const res = await fetch("/api/v1/trips/requests", {
+      const res = await authFetch("/api/v1/trips/requests", {
         method: "POST",
-        credentials: "include",
         headers: getAuthHeaders(true),
         body: JSON.stringify({
           purpose: formData.purpose.trim(),
@@ -176,9 +172,8 @@ export default function BusinessTripsPage() {
     if (!confirm("Bạn có chắc chắn muốn hủy đăng ký chuyến công tác này?")) return;
     setErrorMsg(null);
     try {
-      const res = await fetch(`/api/v1/trips/requests/${id}/cancel`, {
+      const res = await authFetch(`/api/v1/trips/requests/${id}/cancel`, {
         method: "POST",
-        credentials: "include",
         headers: getAuthHeaders(true),
         body: JSON.stringify({}),
       });
@@ -465,7 +460,8 @@ export default function BusinessTripsPage() {
                   <input
                     id="trips-total-days"
                     type="number"
-                    min="1"
+                    min="0.5"
+                    step="0.5"
                     required
                     value={formData.totalDays}
                     onChange={(e) => setFormData({ ...formData, totalDays: e.target.value })}
@@ -531,9 +527,10 @@ export default function BusinessTripsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-blue-900 px-5 py-2 text-sm font-medium text-white shadow hover:bg-blue-800 transition"
+                  disabled={submitting}
+                  className="rounded-lg bg-blue-900 px-5 py-2 text-sm font-medium text-white shadow hover:bg-blue-800 transition disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Gửi tờ trình công tác
+                  {submitting ? "Đang gửi..." : "Gửi tờ trình công tác"}
                 </button>
               </div>
             </form>

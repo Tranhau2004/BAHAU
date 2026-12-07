@@ -61,7 +61,8 @@ async function runRewardsOvertimeTests() {
     // --------------------------------------------------------------------------
     const empSession = await loginAs(baseUrl, "employee@dau.edu.vn");
     const hrSession = await loginAs(baseUrl, "hrspecialist@dau.edu.vn");
-    const adminSession = await loginAs(baseUrl, "admin@dau.edu.vn");
+    // Reward approval is Rector-only (Wave1 stripped SYSADMIN from business approve paths)
+    const adminSession = await loginAs(baseUrl, "rector@dau.edu.vn");
     const targetEmployeeId = empSession.user?.employeeId;
     assert.ok(targetEmployeeId, "Employee must have employeeId");
     console.log(`   ✓ Logged in 3 roles (target employeeId: ${targetEmployeeId})`);
@@ -173,17 +174,32 @@ async function runRewardsOvertimeTests() {
     // TC-RO-04: Overtime Submission + Monthly 40h Cap Enforcement
     // --------------------------------------------------------------------------
     console.log("\n-> TC-RO-04: Overtime submission & monthly 40-hour statutory limit...");
+    // Keep OT inside Oct/2026 so TC-RO-05 payslip sync can observe the approval.
+    // Clear leftover rows for this employee/day first to avoid 409 on re-runs.
+    const uniqueOtDay = String(1 + (Date.now() % 28)).padStart(2, "0");
+    const uniqueOtDate = `2026-10-${uniqueOtDay}`;
+    try {
+      const { prisma } = await import("@bahau/database");
+      await prisma.overtimeRequest.deleteMany({
+        where: {
+          employeeId: targetEmployeeId,
+          workDate: new Date(`${uniqueOtDate}T00:00:00.000Z`),
+        },
+      });
+    } catch {
+      // ignore cleanup failures
+    }
     const otCreate = await httpRequest(
       `${baseUrl}/api/v1/overtime`,
       "POST",
       empSession.headers,
       {
-        workDate: "2026-10-17",
+        workDate: uniqueOtDate,
         startTime: "08:00",
         endTime: "13:00",
         hours: 5,
         dayType: "WEEKEND",
-        reason: "Chấm đồ án tốt nghiệp và tổng hợp điểm cuối tuần tháng 10.",
+        reason: `Chấm đồ án tốt nghiệp và tổng hợp điểm cuối tuần (${uniqueOtDate}).`,
       }
     );
     assert.strictEqual(
@@ -195,9 +211,12 @@ async function runRewardsOvertimeTests() {
     assert.strictEqual(createdOt.status, "PENDING");
     assert.strictEqual(createdOt.multiplier, 2);
 
-    // Test 40h monthly limit in month 11/2026 (create 3x12h = 36h, then 5h must fail with 422)
+    // Test 40h monthly limit in a unique future month (create 3x12h = 36h, then 5h must fail with 422)
+    const limitMonth = String(1 + ((Date.now() >> 3) % 12)).padStart(2, "0");
+    const limitYear = 2098;
+    const limitDays = [`${limitYear}-${limitMonth}-05`, `${limitYear}-${limitMonth}-12`, `${limitYear}-${limitMonth}-19`];
     const tempOtIds = [];
-    for (const day of ["2026-11-05", "2026-11-12", "2026-11-19"]) {
+    for (const day of limitDays) {
       const r = await httpRequest(
         `${baseUrl}/api/v1/overtime`,
         "POST",
@@ -208,10 +227,10 @@ async function runRewardsOvertimeTests() {
           endTime: "20:00",
           hours: 12,
           dayType: "WEEKDAY",
-          reason: "Kiểm thử giới hạn trần làm thêm giờ tháng 11",
+          reason: "Kiểm thử giới hạn trần làm thêm giờ tháng test",
         }
       );
-      assert.strictEqual(r.status, 201);
+      assert.strictEqual(r.status, 201, `OT create failed for ${day}: ${JSON.stringify(r.bodyJson)}`);
       tempOtIds.push(r.bodyJson.data.id);
     }
     const overLimitRes = await httpRequest(
@@ -219,12 +238,12 @@ async function runRewardsOvertimeTests() {
       "POST",
       empSession.headers,
       {
-        workDate: "2026-11-26",
+        workDate: `${limitYear}-${limitMonth}-26`,
         startTime: "17:30",
         endTime: "22:30",
         hours: 5,
         dayType: "WEEKDAY",
-        reason: "Vượt quá 40 giờ trong tháng 11",
+        reason: "Vượt quá 40 giờ trong tháng test",
       }
     );
     assert.strictEqual(overLimitRes.status, 422, "Exceeding 40h/month must return 422");

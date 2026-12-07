@@ -290,7 +290,7 @@ export function CreateEmployeeDialog({ onClose, onCreated }: {
                   <select {...props} defaultValue="NONE"><option value="NONE">Không có</option><option value="ASSOCIATE_PROFESSOR">Phó Giáo sư</option><option value="PROFESSOR">Giáo sư</option></select>
                 )}</Field>
                 <Field name="employmentStatus" label="Trạng thái công tác" error={fieldErrors.employmentStatus}>{(props) => (
-                  <select {...props} defaultValue="ACTIVE"><option value="ACTIVE">Đang công tác</option><option value="PROBATION">Đang thử việc</option><option value="ON_LEAVE">Đang nghỉ phép</option><option value="RESIGNED">Đã nghỉ việc</option><option value="RETIRED">Đã nghỉ hưu</option></select>
+                  <select {...props} defaultValue="ACTIVE"><option value="ACTIVE">Đang công tác</option><option value="PROBATION">Đang thử việc</option></select>
                 )}</Field>
               </div>
             </fieldset>

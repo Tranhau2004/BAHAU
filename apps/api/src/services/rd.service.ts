@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
+import { prisma } from "@bahau/database";
 import { AppError } from "../middlewares/error.middleware.js";
 import { PkiService } from "./pki.service.js";
 import { PayrollService } from "./payroll.service.js";
@@ -20,13 +21,82 @@ import {
 import { DomainEventBus, initEventSubscribers } from "../events/index.js";
 
 export class RdService {
-  // Kho lưu trữ trong bộ nhớ đảm bảo 100% tính sẵn sàng độc lập (Zero-crash Resilience)
+  // Cache after DB — Prisma RdProject is source of truth
   private static projects = new Map<string, RdProjectDto>();
+
+  private static isUuid(val?: string | null): boolean {
+    return Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+  }
+
+  private static async persistProject(project: RdProjectDto): Promise<void> {
+    this.projects.set(project.id, project);
+    try {
+      await prisma.rdProject.upsert({
+        where: { id: project.id },
+        create: {
+          id: project.id,
+          status: project.status,
+          payoutStatus: project.payoutStatus,
+          principalInvestigatorId: this.isUuid(project.principalInvestigatorId)
+            ? project.principalInvestigatorId
+            : null,
+          payload: project as any,
+        },
+        update: {
+          status: project.status,
+          payoutStatus: project.payoutStatus,
+          principalInvestigatorId: this.isUuid(project.principalInvestigatorId)
+            ? project.principalInvestigatorId
+            : null,
+          payload: project as any,
+        },
+      });
+    } catch {
+      throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể lưu đề tài NCKH vào cơ sở dữ liệu.");
+    }
+  }
+
+  private static async loadProject(id: string): Promise<RdProjectDto | null> {
+    const cached = this.projects.get(id);
+    if (cached) return cached;
+    try {
+      const row = await prisma.rdProject.findUnique({ where: { id } });
+      if (!row) return null;
+      const dto = {
+        ...(row.payload as RdProjectDto),
+        id: row.id,
+        status: row.status as any,
+        payoutStatus: row.payoutStatus as any,
+      };
+      this.projects.set(id, dto);
+      return dto;
+    } catch {
+      throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể tải đề tài NCKH.");
+    }
+  }
+
+  private static async loadAllProjects(): Promise<RdProjectDto[]> {
+    try {
+      const rows = await prisma.rdProject.findMany({ orderBy: { createdAt: "desc" } });
+      return rows.map((row) => {
+        const dto = {
+          ...(row.payload as RdProjectDto),
+          id: row.id,
+          status: row.status as any,
+          payoutStatus: row.payoutStatus as any,
+        };
+        this.projects.set(dto.id, dto);
+        return dto;
+      });
+    } catch {
+      throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể tải danh sách đề tài NCKH.");
+    }
+  }
 
   static {
     initEventSubscribers();
-    // Khởi tạo các đề tài & dự án tư vấn thiết kế mẫu chuẩn DAU
-    const sampleProjects: RdProjectDto[] = [
+    // Bootstrap demo fixtures into cache + Prisma (business string IDs)
+        const sampleProjects: RdProjectDto[] = [
       {
         id: "rd-dau-001",
         projectCode: "NCKH-BGD-2026-01",
@@ -181,13 +251,11 @@ export class RdService {
     ];
 
     for (const p of sampleProjects) {
-      this.projects.set(p.id, p);
-    }
+        this.projects.set(p.id, p);
+        void this.persistProject(p).catch(() => undefined);
+      }
   }
 
-  /**
-   * Lấy danh sách tất cả đề tài & dự án tư vấn thiết kế theo bộ lọc
-   */
   private static hasRdReadRole(roles: string[]): boolean {
     return roles.some((r) =>
       ["ROLE_RECTOR", "ROLE_HR_OFFICER", "ROLE_UNIT_HEAD", "ROLE_DEAN", "ROLE_COUNCIL_MEMBER"].includes(r)
@@ -208,8 +276,11 @@ export class RdService {
   /**
    * Lấy danh sách toàn bộ đề tài NCKH & dự án tư vấn thiết kế
    */
-  public static getAllProjects(filter?: RdProjectFilterQuery, currentUser?: any): RdProjectDto[] {
-    let list = Array.from(this.projects.values());
+  public static async getAllProjects(
+    filter?: RdProjectFilterQuery,
+    currentUser?: any
+  ): Promise<RdProjectDto[]> {
+    let list = await this.loadAllProjects();
 
     if (currentUser?.roles && !this.hasRdReadRole(currentUser.roles)) {
       if (!currentUser.roles.some((r: string) => ["ROLE_EMPLOYEE", "ROLE_LECTURER"].includes(r))) {
@@ -250,8 +321,8 @@ export class RdService {
   /**
    * Xem chi tiết đề tài / dự án theo ID
    */
-  public static getProjectById(id: string, currentUser?: any): RdProjectDto {
-    const project = this.projects.get(id);
+  public static async getProjectById(id: string, currentUser?: any): Promise<RdProjectDto> {
+    const project = await this.loadProject(id);
     if (!project) {
       throw new AppError(404, "NOT_FOUND", `Không tìm thấy đề tài / dự án với ID: ${id}`);
     }
@@ -271,7 +342,7 @@ export class RdService {
   /**
    * Đăng ký đề cương đề tài NCKH hoặc Hợp đồng tư vấn thiết kế mới
    */
-  public static createProject(input: CreateRdProjectInput, currentUser?: any): RdProjectDto {
+  public static async createProject(input: CreateRdProjectInput, currentUser?: any): Promise<RdProjectDto> {
     const start = new Date(input.startDate);
     const end = new Date(input.endDate);
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end.getTime() < start.getTime()) {
@@ -376,18 +447,18 @@ export class RdService {
       updatedAt: now,
     };
 
-    this.projects.set(id, newProject);
+    await this.persistProject(newProject);
     return newProject;
   }
 
   /**
    * Hội đồng khoa học đánh giá nghiệm thu đề tài / dự án (Rào chắn >= 70 điểm để ĐẠT)
    */
-  public static submitCouncilReview(
+  public static async submitCouncilReview(
     id: string,
     input: ReviewRdProjectInput,
     currentUser?: any
-  ): RdProjectDto {
+  ): Promise<RdProjectDto> {
     if (
       currentUser?.roles &&
       !currentUser.roles.some((r: string) =>
@@ -397,7 +468,23 @@ export class RdService {
       throw new AppError(403, "FORBIDDEN", "Bạn không có quyền đánh giá nghiệm thu đề tài NCKH.");
     }
 
-    const project = this.getProjectById(id);
+    const project = await this.getProjectById(id);
+
+    // Anti-Self-Review: PI and members cannot review their own project
+    if (currentUser) {
+      const empId = currentUser.employeeId;
+      const empCode = currentUser.employeeCode;
+      const isSelfReview =
+        (empId && (project.principalInvestigatorId === empId || project.members.some((m) => m.employeeId === empId))) ||
+        (empCode && (project.principalInvestigatorCode === empCode || project.members.some((m) => m.employeeCode === empCode)));
+      if (isSelfReview) {
+        throw new AppError(
+          403,
+          "FORBIDDEN",
+          "Thành viên hoặc Chủ nhiệm đề tài không được tự thẩm định/phân bổ nhuận bút cho đề tài của chính mình."
+        );
+      }
+    }
 
     if (
       project.status === "COMPLETED" ||
@@ -428,18 +515,18 @@ export class RdService {
       updatedAt: new Date().toISOString(),
     };
 
-    this.projects.set(id, updated);
+    await this.persistProject(updated);
     return updated;
   }
 
   /**
    * Phân bổ tỷ lệ nhuận bút tác giả và quy đổi giờ NCKH cho các thành viên nhóm đồ án
    */
-  public static allocateRoyalty(
+  public static async allocateRoyalty(
     id: string,
     input: AllocateRoyaltyInput,
     currentUser?: any
-  ): RdProjectDto {
+  ): Promise<RdProjectDto> {
     if (
       currentUser?.roles &&
       !currentUser.roles.some((r: string) =>
@@ -449,7 +536,23 @@ export class RdService {
       throw new AppError(403, "FORBIDDEN", "Bạn không có quyền phân bổ tỷ lệ nhuận bút.");
     }
 
-    const project = this.getProjectById(id);
+    const project = await this.getProjectById(id);
+
+    // Anti-Self-Review: PI and members cannot allocate royalty for their own project
+    if (currentUser) {
+      const empId = currentUser.employeeId;
+      const empCode = currentUser.employeeCode;
+      const isSelfAlloc =
+        (empId && (project.principalInvestigatorId === empId || project.members.some((m) => m.employeeId === empId))) ||
+        (empCode && (project.principalInvestigatorCode === empCode || project.members.some((m) => m.employeeCode === empCode)));
+      if (isSelfAlloc) {
+        throw new AppError(
+          403,
+          "FORBIDDEN",
+          "Thành viên hoặc Chủ nhiệm đề tài không được tự thẩm định/phân bổ nhuận bút cho đề tài của chính mình."
+        );
+      }
+    }
 
     if (
       project.status === "COMPLETED" ||
@@ -522,7 +625,7 @@ export class RdService {
       updatedAt: new Date().toISOString(),
     };
 
-    this.projects.set(id, updated);
+    await this.persistProject(updated);
     return updated;
   }
 
@@ -530,16 +633,16 @@ export class RdService {
    * Hiệu trưởng ký số PKI RSA-2048 ban hành Quyết định Nghiệm thu & Chi trả Nhuận bút
    * Kích hoạt Triple-Coupling: PayrollService, WorkloadService, KpiService
    */
-  public static approveAndSignWithPki(
+  public static async approveAndSignWithPki(
     id: string,
     input: ApproveRdWithPkiInput,
     _currentUser?: any
-  ): { project: RdProjectDto; pkiSignature: string; resolutionNumber: string; signedAt: string } {
+  ): Promise<{ project: RdProjectDto; pkiSignature: string; resolutionNumber: string; signedAt: string }> {
     if (_currentUser?.roles && !_currentUser.roles.includes("ROLE_RECTOR")) {
       throw new AppError(403, "FORBIDDEN", "Chỉ Hiệu trưởng mới có quyền ký số PKI phê duyệt nghiệm thu & chi trả nhuận bút.");
     }
 
-    const project = this.getProjectById(id);
+    const project = await this.getProjectById(id);
 
     if (!project.councilReview || !project.councilReview.isPassed) {
       throw new AppError(
@@ -569,7 +672,9 @@ export class RdService {
       );
     }
 
-    const resolutionNumber = input.resolutionNumber || `218/QĐ-ĐHKTĐN`;
+    const rdYear = new Date().getFullYear();
+    const rdSeq = this.projects.size + 1;
+    const resolutionNumber = input.resolutionNumber?.trim() || `NCKH-${project.projectCode}-${rdYear}-${rdSeq}`;
 
     // Chuỗi dữ liệu chuẩn hóa bảo mật băm SHA-256 ký số RSA-2048
     const canonicalData = [
@@ -595,7 +700,7 @@ export class RdService {
       updatedAt: new Date().toISOString(),
     };
 
-    this.projects.set(id, updated);
+    await this.persistProject(updated);
 
     // =========================================================================
     // DECOUPLED EVENT-DRIVEN ENGINE: Publish RD_PROJECT_APPROVED
@@ -647,7 +752,7 @@ export class RdService {
    * Xuất Quyết định Nghiệm thu & Phân bổ Nhuận bút tác giả chuẩn Nghị định 30/2020/NĐ-CP (PDF)
    */
   public static async exportResolutionPdf(id: string, currentUser?: any): Promise<Uint8Array> {
-    const project = this.getProjectById(id, currentUser);
+    const project = await this.getProjectById(id, currentUser);
 
     if (project.status !== "COMPLETED" || !project.pkiSignature) {
       throw new AppError(
@@ -720,7 +825,7 @@ export class RdService {
       font: fontBold,
       color: rgb(0.1, 0.2, 0.4),
     });
-    page.drawText(sanitize(`Số: ${project.resolutionNumber || "218/QĐ-ĐHKTĐN"}`), {
+    page.drawText(sanitize(`Số: ${project.resolutionNumber || `${new Date().getFullYear()}/QĐ-ĐHKTĐN`}`), {
       x: 45,
       y: height - 68,
       size: 8.5,

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
+import { prisma } from "@bahau/database";
 import { AppError } from "../middlewares/error.middleware.js";
 import { PkiService } from "./pki.service.js";
 import { PayrollService } from "./payroll.service.js";
@@ -21,13 +22,73 @@ import {
 import { DomainEventBus, initEventSubscribers } from "../events/index.js";
 
 export class PostgradService {
-  // Kho lưu trữ trong bộ nhớ đảm bảo 100% tính sẵn sàng độc lập (Zero-crash Resilience)
+  // Cache after DB — Prisma PostgradStudent is source of truth
   private static students = new Map<string, PostgradStudentDto>();
+
+  private static async persistStudent(student: PostgradStudentDto): Promise<void> {
+    this.students.set(student.id, student);
+    try {
+      await prisma.postgradStudent.upsert({
+        where: { id: student.id },
+        create: {
+          id: student.id,
+          employeeId: null,
+          status: student.status,
+          degreeLevel: student.degreeLevel,
+          payload: student as any,
+        },
+        update: {
+          status: student.status,
+          degreeLevel: student.degreeLevel,
+          payload: student as any,
+        },
+      });
+    } catch {
+      throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể lưu hồ sơ sau đại học vào cơ sở dữ liệu.");
+    }
+  }
+
+  private static async loadStudent(id: string): Promise<PostgradStudentDto | null> {
+    const cached = this.students.get(id);
+    if (cached) return cached;
+    try {
+      const row = await prisma.postgradStudent.findUnique({ where: { id } });
+      if (!row) return null;
+      const dto = {
+        ...(row.payload as PostgradStudentDto),
+        id: row.id,
+        status: row.status as any,
+        degreeLevel: row.degreeLevel as any,
+      };
+      this.students.set(id, dto);
+      return dto;
+    } catch {
+      throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể tải hồ sơ sau đại học.");
+    }
+  }
+
+  private static async loadAllStudents(): Promise<PostgradStudentDto[]> {
+    try {
+      const rows = await prisma.postgradStudent.findMany({ orderBy: { createdAt: "desc" } });
+      return rows.map((row) => {
+        const dto = {
+          ...(row.payload as PostgradStudentDto),
+          id: row.id,
+          status: row.status as any,
+          degreeLevel: row.degreeLevel as any,
+        };
+        this.students.set(dto.id, dto);
+        return dto;
+      });
+    } catch {
+      throw new AppError(503, "DATABASE_UNAVAILABLE", "Không thể tải danh sách học viên sau đại học.");
+    }
+  }
 
   static {
     initEventSubscribers();
-    // Khởi tạo các học viên cao học & nghiên cứu sinh mẫu chuẩn DAU
-    const sampleStudents: PostgradStudentDto[] = [
+    // Bootstrap demo fixtures into cache + Prisma (business string IDs)
+        const sampleStudents: PostgradStudentDto[] = [
       {
         id: "pg-dau-001",
         studentCode: "NCS2023-KT01",
@@ -173,8 +234,9 @@ export class PostgradService {
     ];
 
     for (const s of sampleStudents) {
-      this.students.set(s.id, s);
-    }
+        this.students.set(s.id, s);
+        void this.persistStudent(s).catch(() => undefined);
+      }
   }
 
   private static hasPostgradReadRole(roles: string[]): boolean {
@@ -197,14 +259,28 @@ export class PostgradService {
   /**
    * Lấy danh sách học viên Sau đại học theo bộ lọc
    */
-  public static getAllStudents(filter?: PostgradFilterQuery, currentUser?: any): PostgradStudentDto[] {
-    let list = Array.from(this.students.values());
+  public static async getAllStudents(
+    filter?: PostgradFilterQuery,
+    currentUser?: any
+  ): Promise<PostgradStudentDto[]> {
+    let list = await this.loadAllStudents();
 
     if (currentUser?.roles && !this.hasPostgradReadRole(currentUser.roles)) {
       if (!currentUser.roles.some((r: string) => ["ROLE_EMPLOYEE", "ROLE_LECTURER"].includes(r))) {
         throw new AppError(403, "FORBIDDEN", "Bạn không có quyền truy cập hồ sơ Sau đại học.");
       }
       list = list.filter((s) => this.isPostgradParticipant(s, currentUser));
+    } else if (
+      currentUser?.roles?.includes("ROLE_UNIT_HEAD") &&
+      !currentUser.roles.some((r: string) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r))
+    ) {
+      // Scope to unitsManaged for ROLE_UNIT_HEAD
+      const managedUnits: string[] = currentUser?.unitsManaged ?? [];
+      if (managedUnits.length > 0) {
+        list = list.filter((s) =>
+          managedUnits.some((u) => s.departmentName?.toLowerCase().includes(u.toLowerCase()) || u === s.departmentName)
+        );
+      }
     }
 
     if (filter?.degreeLevel) {
@@ -239,8 +315,8 @@ export class PostgradService {
   /**
    * Xem chi tiết hồ sơ học viên Sau đại học theo ID
    */
-  public static getStudentById(id: string, currentUser?: any): PostgradStudentDto {
-    const student = this.students.get(id);
+  public static async getStudentById(id: string, currentUser?: any): Promise<PostgradStudentDto> {
+    const student = await this.loadStudent(id);
     if (!student) {
       throw new AppError(404, "NOT_FOUND", `Không tìm thấy hồ sơ Sau đại học với ID: ${id}`);
     }
@@ -262,7 +338,7 @@ export class PostgradService {
   /**
    * Đăng ký đề tài luận văn/luận án và phân công cán bộ hướng dẫn khoa học
    */
-  public static createStudent(input: CreatePostgradStudentInput, currentUser?: any): PostgradStudentDto {
+  public static async createStudent(input: CreatePostgradStudentInput, currentUser?: any): Promise<PostgradStudentDto> {
     if (
       currentUser?.roles &&
       !currentUser.roles.some((r: string) =>
@@ -356,18 +432,18 @@ export class PostgradService {
       updatedAt: now,
     };
 
-    this.students.set(id, newStudent);
+    await this.persistStudent(newStudent);
     return newStudent;
   }
 
   /**
    * Thành lập Hội đồng đánh giá Luận văn Thạc sĩ / Luận án Tiến sĩ (5 thành viên)
    */
-  public static scheduleDefenseCouncil(
+  public static async scheduleDefenseCouncil(
     id: string,
     input: ScheduleDefenseCouncilInput,
     currentUser?: any
-  ): PostgradStudentDto {
+  ): Promise<PostgradStudentDto> {
     if (
       currentUser?.roles &&
       !currentUser.roles.some((r: string) =>
@@ -377,7 +453,7 @@ export class PostgradService {
       throw new AppError(403, "FORBIDDEN", "Bạn không có quyền thành lập Hội đồng đánh giá Sau đại học.");
     }
 
-    const student = this.getStudentById(id);
+    const student = await this.getStudentById(id);
 
     if (student.status === "PASSED" || student.status === "REJECTED" || student.status === "DEGREE_AWARDED") {
       throw new AppError(
@@ -452,7 +528,7 @@ export class PostgradService {
       updatedAt: new Date().toISOString(),
     };
 
-    this.students.set(id, updated);
+    await this.persistStudent(updated);
     return updated;
   }
 
@@ -460,11 +536,11 @@ export class PostgradService {
    * Chấm điểm và kết luận của Hội đồng đánh giá luận văn / luận án
    * Rào chắn: Điểm trung bình >= 70/100 (hoặc >= 7.0/10) và tối thiểu 4/5 thành viên Tán thành
    */
-  public static scoreThesisDefense(
+  public static async scoreThesisDefense(
     id: string,
     input: ScoreThesisDefenseInput,
     currentUser?: any
-  ): PostgradStudentDto {
+  ): Promise<PostgradStudentDto> {
     if (
       currentUser?.roles &&
       !currentUser.roles.some((r: string) =>
@@ -474,7 +550,7 @@ export class PostgradService {
       throw new AppError(403, "FORBIDDEN", "Bạn không có quyền chấm điểm Hội đồng bảo vệ luận văn/luận án.");
     }
 
-    const student = this.getStudentById(id);
+    const student = await this.getStudentById(id);
 
     if (student.status === "DEGREE_AWARDED" || student.status === "PASSED" || student.status === "REJECTED") {
       throw new AppError(
@@ -558,7 +634,7 @@ export class PostgradService {
       updatedAt: new Date().toISOString(),
     };
 
-    this.students.set(id, updated);
+    await this.persistStudent(updated);
     return updated;
   }
 
@@ -566,16 +642,16 @@ export class PostgradService {
    * Hiệu trưởng ký số PKI RSA-2048 ban hành Quyết định Công nhận học vị Thạc sĩ / Tiến sĩ
    * Kích hoạt Triple-Coupling: PayrollService, WorkloadService, KpiService
    */
-  public static awardDegreeWithPki(
+  public static async awardDegreeWithPki(
     id: string,
     input: AwardPostgradDegreeWithPkiInput,
     _currentUser?: any
-  ): { student: PostgradStudentDto; pkiSignature: string; resolutionNumber: string; signedAt: string } {
+  ): Promise<{ student: PostgradStudentDto; pkiSignature: string; resolutionNumber: string; signedAt: string }> {
     if (_currentUser?.roles && !_currentUser.roles.includes("ROLE_RECTOR")) {
       throw new AppError(403, "FORBIDDEN", "Chỉ Hiệu trưởng mới có quyền ký số PKI công nhận học vị Sau đại học.");
     }
 
-    const student = this.getStudentById(id);
+    const student = await this.getStudentById(id);
 
     if (!student.defenseResult || !student.defenseResult.isPassed) {
       throw new AppError(
@@ -593,7 +669,9 @@ export class PostgradService {
       );
     }
 
-    const resolutionNumber = input.resolutionNumber || `220/QĐ-ĐHKTĐN`;
+    const pgYear = new Date().getFullYear();
+    const pgSeq = this.students.size + 1;
+    const resolutionNumber = input.resolutionNumber?.trim() || `SDH-${student.studentCode}-${new Date().getFullYear()}`;
 
     // Chuỗi dữ liệu chuẩn hóa ký số RSA-2048
     const canonical = [
@@ -618,7 +696,7 @@ export class PostgradService {
       updatedAt: new Date().toISOString(),
     };
 
-    this.students.set(id, updated);
+    await this.persistStudent(updated);
 
     // =========================================================================
     // DECOUPLED EVENT-DRIVEN ENGINE: Publish POSTGRAD_DEGREE_AWARDED
@@ -670,7 +748,7 @@ export class PostgradService {
    * Xuất Quyết định Công nhận học vị Thạc sĩ / Tiến sĩ chuẩn Nghị định 30/2020/NĐ-CP (PDF)
    */
   public static async exportDegreeResolutionPdf(id: string, currentUser?: any): Promise<Uint8Array> {
-    const student = this.getStudentById(id, currentUser);
+    const student = await this.getStudentById(id, currentUser);
 
     if (student.status !== "DEGREE_AWARDED" || !student.pkiSignature) {
       throw new AppError(
@@ -741,7 +819,7 @@ export class PostgradService {
       font: fontBold,
       color: rgb(0.1, 0.2, 0.4),
     });
-    page.drawText(sanitize(`Số: ${student.degreeResolutionNumber || "220/QĐ-ĐHKTĐN"}`), {
+    page.drawText(sanitize(`Số: ${student.degreeResolutionNumber || `${new Date().getFullYear()}/QĐ-ĐHKTĐN`}`), {
       x: 45,
       y: height - 68,
       size: 8.5,
@@ -892,12 +970,12 @@ export class PostgradService {
     });
     currentY -= 15;
     page.drawText(
-      sanitize("- Quy đổi giờ chuẩn giảng dạy sau đại học vào WorkloadService và cộng điểm KPI cho Cán bộ hướng dẫn."),
+      sanitize("- Quy đổi giờ chuẩn giảng dạy sau đại học vào Hệ thống Khối lượng Công tác và cộng điểm KPI cho Cán bộ hướng dẫn."),
       { x: 65, y: currentY, size: 8.5, font: fontRegular, color: rgb(0.2, 0.2, 0.2) }
     );
     currentY -= 14;
     page.drawText(
-      sanitize("- Chi trả thù lao chấm bảo vệ cho các thành viên Hội đồng qua PayrollService theo Quy chế chi tiêu nội bộ DAU."),
+      sanitize("- Chi trả thù lao chấm bảo vệ cho các thành viên Hội đồng qua Hệ thống Tiền lương & Thù lao theo Quy chế chi tiêu nội bộ DAU."),
       { x: 65, y: currentY, size: 8.5, font: fontRegular, color: rgb(0.2, 0.2, 0.2) }
     );
 

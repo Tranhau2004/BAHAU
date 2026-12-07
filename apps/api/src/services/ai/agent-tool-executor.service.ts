@@ -15,7 +15,7 @@ import { PayrollService, DEFAULT_FACULTY_MEMBERS } from "../payroll.service.js";
 import { WorkflowService } from "../workflow.service.js";
 import { normalizeVietnamese, searchPoliciesLocalAndDb } from "./agent-fallback.js";
 import { sanitizeLeaveDraftReason } from "./supervisor-guardrail.js";
-import { isHrOrAdminUser } from "./agent-tool-registry.js";
+import { isHrOrAdminUser, isHrOrRectorUser } from "./agent-tool-registry.js";
 
 export interface AgentToolExecutionResult {
   summary: string;
@@ -36,6 +36,18 @@ const ALLOWED_NAVIGATION_PATHS = new Set<string>([
   "/approvals",
   "/profile",
   "/admin/system",
+  "/trips",
+  "/rewards",
+  "/workload",
+  "/kpi",
+  "/kpi/manage",
+  "/training",
+  "/training/manage",
+  "/units",
+  "/tenure",
+  "/recruitment",
+  "/rd",
+  "/postgraduate",
 ]);
 
 function getVnNowParts(): { dateStr: string; month: number; year: number } {
@@ -54,6 +66,27 @@ function addDaysToDateStr(dateStr: string, days: number): string {
   const base = new Date(`${dateStr}T00:00:00.000Z`);
   base.setUTCDate(base.getUTCDate() + days);
   return base.toISOString().split("T")[0];
+}
+
+/**
+ * Add `totalDays` WORKING days (Mon–Fri) starting from startDate (inclusive as day 1).
+ * E.g. 2 days starting Friday → Friday + Monday → endDate = Monday.
+ */
+function addWorkingDaysToDateStr(startDateStr: string, totalDays: number): string {
+  const wholeDays = Math.max(1, Math.ceil(totalDays));
+  const current = new Date(`${startDateStr}T00:00:00.000Z`);
+  const dow = current.getUTCDay();
+  // If start is a weekend, advance to Monday
+  if (dow === 0) current.setUTCDate(current.getUTCDate() + 1);
+  else if (dow === 6) current.setUTCDate(current.getUTCDate() + 2);
+
+  let counted = 1; // start date counts as day 1
+  while (counted < wholeDays) {
+    current.setUTCDate(current.getUTCDate() + 1);
+    const d = current.getUTCDay();
+    if (d !== 0 && d !== 6) counted++;
+  }
+  return current.toISOString().split("T")[0];
 }
 
 function isIsoDateStr(value: unknown): value is string {
@@ -413,10 +446,11 @@ export class AgentToolExecutorService {
           ? args["startDate"]
           : addDaysToDateStr(todayVn, 1);
 
-        const defaultEndDate = addDaysToDateStr(startDate, Math.max(0, Math.ceil(totalDays) - 1));
-        let endDate = isIsoDateStr(args["endDate"]) ? args["endDate"] : defaultEndDate;
+        // Calculate end date using WORKING days (skipping Sat & Sun)
+        const workingDayEndDate = addWorkingDaysToDateStr(startDate, totalDays);
+        let endDate = isIsoDateStr(args["endDate"]) ? args["endDate"] : workingDayEndDate;
         if (endDate < startDate) {
-          endDate = defaultEndDate;
+          endDate = workingDayEndDate;
         }
 
         const reason = sanitizeLeaveDraftReason(typeof args["reason"] === "string" ? args["reason"] : "");
@@ -439,12 +473,29 @@ export class AgentToolExecutorService {
           // Best-effort check
         }
 
+        // Check if the attendance period for the leave month is already locked
+        let periodLockedWarning: string | undefined;
+        try {
+          const leaveMonth = Number(startDate.slice(5, 7));
+          const leaveYear = Number(startDate.slice(0, 4));
+          const period = await prisma.attendancePeriod.findFirst({
+            where: { month: leaveMonth, year: leaveYear },
+            select: { isLocked: true },
+          });
+          if (period?.isLocked) {
+            periodLockedWarning = `Lưu ý: Kỳ chấm công tháng ${leaveMonth}/${leaveYear} đã được khóa. Đơn nghỉ phép có thể không được xử lý tự động cho kỳ này.`;
+          }
+        } catch {
+          // DB offline — skip warning, do not block draft creation
+        }
+
         return {
-          summary: `Đã lập dự thảo đơn nghỉ ${totalDays} ngày (${startDate} -> ${endDate})`,
+          summary: `Đã lập dự thảo đơn nghỉ ${totalDays} ngày (${startDate} -> ${endDate})${periodLockedWarning ? " ⚠️ Kỳ công đã khóa" : ""}`,
           output: {
             status: "CONFIRMATION_REQUIRED",
             payload,
             currentRemainingBalance,
+            periodLockedWarning,
           },
           draftProposal: {
             type: "LEAVE",
@@ -685,11 +736,12 @@ export class AgentToolExecutorService {
       }
 
       case "get_employee_payroll_attendance": {
-        if (!isHrOrAdminUser(authUser)) {
+        // SYSADMIN must NOT access payroll/PII data of individual employees via AI — HR & RECTOR only.
+        if (!isHrOrRectorUser(authUser)) {
           return {
             summary: "Không có quyền truy cập",
             output: {
-              error: "FORBIDDEN: Chỉ Phòng TCHC, Ban Giám hiệu hoặc Quản trị hệ thống mới có quyền tra cứu thông tin lương và công của nhân sự khác.",
+              error: "FORBIDDEN: Chỉ Phòng TCHC hoặc Ban Giám hiệu mới có quyền tra cứu thông tin lương và công của nhân sự khác.",
             },
           };
         }

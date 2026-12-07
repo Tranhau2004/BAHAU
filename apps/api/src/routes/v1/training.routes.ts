@@ -87,12 +87,12 @@ router.get(
   asyncHandler(getAllCertificates)
 );
 
-// Phòng TCHC thẩm định chứng chỉ (VERIFIED hoặc REJECTED)
+// Phòng TCHC / Hiệu trưởng thẩm định chứng chỉ (VERIFIED hoặc REJECTED)
 router.put(
   "/training/certificates/:id/verify",
   requireAuth,
   requirePermission("training:verify_certificate"),
-  requireRole(["ROLE_HR_OFFICER"]),
+  requireRole(["ROLE_HR_OFFICER", "ROLE_RECTOR"]),
   validateBody(VerifyCertificateSchema),
   asyncHandler(verifyCertificate)
 );

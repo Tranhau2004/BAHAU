@@ -1,6 +1,7 @@
 "use client";
 
-import { getAuthHeaders } from "../../../lib/security";
+import { getAuthHeaders, authFetch } from "../../../lib/security";
+import { useAuth } from "../../../context/AuthContext";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { FileText, CheckCircle2, XCircle, Clock, AlertTriangle, X, GraduationCap, Plus } from "lucide-react";
@@ -57,7 +58,10 @@ interface CertificateAdminItem {
 }
 
 export default function TrainingManagePage() {
+  const { user } = useAuth();
+  const isUnitHead = (user?.roles?.includes("ROLE_UNIT_HEAD") ?? false) && !(user?.roles?.some((r) => ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)) ?? false);
   const [certificates, setCertificates] = useState<CertificateAdminItem[]>([]);
+  const [employees, setEmployees] = useState<{ id: string; fullName: string; employeeCode: string }[]>([]);
   const [certLoadState, setCertLoadState] = useState<"loading" | "error" | "ready">("loading");
   const [certLoadError, setCertLoadError] = useState("");
   const [courseLoadState, setCourseLoadState] = useState<"loading" | "error" | "ready">("loading");
@@ -101,19 +105,23 @@ export default function TrainingManagePage() {
       setCourses([]);
       setSelectedCert(null);
 
-      const headers = getAuthHeaders();
-      const [certSettled, courseSettled] = await Promise.allSettled([
-        fetch("/api/v1/training/certificates", { headers, credentials: "include" }).then(async (res) => {
+      const [certSettled, courseSettled, empSettled] = await Promise.allSettled([
+        authFetch("/api/v1/training/certificates").then(async (res) => {
           if (!res.ok) throw new Error(await parseErrorMessage(res, "Không thể tải danh sách chứng chỉ"));
           const json = await res.json();
           if (!Array.isArray(json?.data)) throw new Error("Dữ liệu chứng chỉ trả về không hợp lệ.");
           return json.data as CertificateAdminItem[];
         }),
-        fetch("/api/v1/training/courses", { headers, credentials: "include" }).then(async (res) => {
+        authFetch("/api/v1/training/courses").then(async (res) => {
           if (!res.ok) throw new Error(await parseErrorMessage(res, "Không thể tải danh sách khóa học"));
           const json = await res.json();
           if (!Array.isArray(json?.data)) throw new Error("Dữ liệu khóa học trả về không hợp lệ.");
           return json.data as TrainingCourseAdminItem[];
+        }),
+        authFetch("/api/v1/employees?pageSize=100").then(async (res) => {
+          if (!res.ok) return [];
+          const json = await res.json();
+          return Array.isArray(json?.data?.employees) ? json.data.employees : (Array.isArray(json?.data) ? json.data : []);
         }),
       ]);
 
@@ -142,6 +150,10 @@ export default function TrainingManagePage() {
             : "Lỗi kết nối máy chủ khi tải khóa học."
         );
         setCourseLoadState("error");
+      }
+
+      if (empSettled.status === "fulfilled" && Array.isArray(empSettled.value)) {
+        setEmployees(empSettled.value);
       }
     }
     loadData();
@@ -187,10 +199,8 @@ export default function TrainingManagePage() {
     setIsSubmitting(true);
     setMessage(null);
     try {
-      const res = await fetch(`/api/v1/training/certificates/${selectedCert.id}/verify`, {
+      const res = await authFetch(`/api/v1/training/certificates/${selectedCert.id}/verify`, {
         method: "PUT",
-        headers: getAuthHeaders({ "Content-Type": "application/json" }),
-        credentials: "include",
         body: JSON.stringify({
           status: verifyDecision,
           rejectionReason: verifyDecision === "REJECTED" ? rejectionReason.trim() : undefined,
@@ -232,10 +242,8 @@ export default function TrainingManagePage() {
     setMessage(null);
     setIsSubmitting(true);
     try {
-      const res = await fetch("/api/v1/training/courses", {
+      const res = await authFetch("/api/v1/training/courses", {
         method: "POST",
-        headers: getAuthHeaders({ "Content-Type": "application/json" }),
-        credentials: "include",
         body: JSON.stringify({
           code: courseCode.trim(),
           name: courseName.trim(),
@@ -276,10 +284,8 @@ export default function TrainingManagePage() {
   ) => {
     setMessage(null);
     try {
-      const res = await fetch(`/api/v1/training/courses/${courseId}/status`, {
+      const res = await authFetch(`/api/v1/training/courses/${courseId}/status`, {
         method: "PATCH",
-        headers: getAuthHeaders({ "Content-Type": "application/json" }),
-        credentials: "include",
         body: JSON.stringify({ status }),
       });
       if (!res.ok) {
@@ -311,12 +317,10 @@ export default function TrainingManagePage() {
     setMessage(null);
     setIsSubmitting(true);
     try {
-      const res = await fetch(
+      const res = await authFetch(
         `/api/v1/training/courses/${participantCourseId}/participants/${encodeURIComponent(participantEmployeeId.trim())}`,
         {
           method: "PUT",
-          headers: getAuthHeaders({ "Content-Type": "application/json" }),
-          credentials: "include",
           body: JSON.stringify({
             status: participantStatus,
             grade: participantGrade.trim() || undefined,
@@ -649,14 +653,30 @@ export default function TrainingManagePage() {
                   </option>
                 ))}
               </select>
-              <input
-                type="text"
-                placeholder="Employee ID (UUID)"
-                aria-label="Mã nhân viên (UUID)"
+              {employees.length > 0 ? (
+                <select
+                  aria-label="Chọn học viên"
                   value={participantEmployeeId}
-                onChange={(e) => setParticipantEmployeeId(e.target.value)}
-                className="w-full text-xs border border-gray-300 rounded-lg px-3 py-2 font-mono"
-              />
+                  onChange={(e) => setParticipantEmployeeId(e.target.value)}
+                  className="w-full text-xs border border-gray-300 rounded-lg px-3 py-2"
+                >
+                  <option value="">-- Chọn học viên --</option>
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.fullName} ({emp.employeeCode})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  placeholder="Employee ID (UUID)"
+                  aria-label="Mã nhân viên (UUID)"
+                  value={participantEmployeeId}
+                  onChange={(e) => setParticipantEmployeeId(e.target.value)}
+                  className="w-full text-xs border border-gray-300 rounded-lg px-3 py-2 font-mono"
+                />
+              )}
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <select
                   aria-label="Trạng thái học viên"
@@ -815,16 +835,18 @@ export default function TrainingManagePage() {
                       )}
                     </td>
                     <td className="px-6 py-4 text-right">
-                      <button
-                        onClick={() => {
-                          setSelectedCert(cert);
-                          setVerifyDecision(cert.status === "VERIFIED" ? "VERIFIED" : "VERIFIED");
-                          setRejectionReason(cert.rejectionReason || "");
-                        }}
-                        className="inline-flex items-center px-3 py-1.5 text-xs font-semibold rounded-lg text-white bg-indigo-700 hover:bg-indigo-800 shadow-sm transition"
-                      >
-                        Thẩm định →
-                      </button>
+                      {!isUnitHead && (
+                        <button
+                          onClick={() => {
+                            setSelectedCert(cert);
+                            setVerifyDecision(cert.status === "VERIFIED" ? "VERIFIED" : "VERIFIED");
+                            setRejectionReason(cert.rejectionReason || "");
+                          }}
+                          className="inline-flex items-center px-3 py-1.5 text-xs font-semibold rounded-lg text-white bg-indigo-700 hover:bg-indigo-800 shadow-sm transition"
+                        >
+                          Thẩm định →
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))

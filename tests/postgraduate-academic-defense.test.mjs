@@ -51,7 +51,7 @@ async function runPostgraduateAcademicDefenseTests() {
     const { PostgradService } = await import("../apps/api/dist/services/postgrad.service.js");
 
     // 2A: Doctoral PhD student (50h Primary / 25h Co-supervisor)
-    const phdStudent = PostgradService.createStudent({
+    const phdStudent = await PostgradService.createStudent({
       studentCode: "NCS2026-KT99",
       fullName: "NCS. ThS. Lê Văn Sáng",
       degreeLevel: "DOCTORAL",
@@ -85,7 +85,7 @@ async function runPostgraduateAcademicDefenseTests() {
     console.log(`   ✓ PhD student registered: Primary=50h (20đ KPI), Co=25h (10đ KPI)`);
 
     // 2B: Master student (30h Primary supervisor)
-    const masterStudent = PostgradService.createStudent({
+    const masterStudent = await PostgradService.createStudent({
       studentCode: "CH2026-QH99",
       fullName: "HVCH. KTS. Hoàng Lan Anh",
       degreeLevel: "MASTER",
@@ -115,9 +115,8 @@ async function runPostgraduateAcademicDefenseTests() {
     console.log("\n-> TC-POSTGRAD-03: Schedule 5-member Defense Council & Honorarium structure...");
 
     // 3A: Council size guardrail
-    assert.throws(
-      () => {
-        PostgradService.scheduleDefenseCouncil(phdStudent.id, {
+    await assert.rejects(async () => {
+        await PostgradService.scheduleDefenseCouncil(phdStudent.id, {
           defenseDate: "2026-11-15",
           councilMembers: [
             { employeeId: "DAU260001-ID", employeeCode: "DAU260001", fullName: "GS.TS. Nguyễn Hiệu Trưởng", role: "PRESIDENT" },
@@ -135,9 +134,8 @@ async function runPostgraduateAcademicDefenseTests() {
     console.log("   ✓ Guardrail enforced: Council must consist of exactly 5 members");
 
     // 3B: Conflict of interest guardrail (supervisors barred from defense council)
-    assert.throws(
-      () => {
-        PostgradService.scheduleDefenseCouncil(phdStudent.id, {
+    await assert.rejects(async () => {
+        await PostgradService.scheduleDefenseCouncil(phdStudent.id, {
           defenseDate: "2026-11-15",
           councilMembers: [
             { employeeId: "DAU260001-ID", employeeCode: "DAU260001", fullName: "GS.TS. Nguyễn Hiệu Trưởng", role: "PRESIDENT" },
@@ -158,7 +156,7 @@ async function runPostgraduateAcademicDefenseTests() {
     console.log("   ✓ Guardrail enforced: Supervisors barred from Defense Council (COI)");
 
     // 3C: Valid 5 non-supervisor members schedule
-    const scheduled = PostgradService.scheduleDefenseCouncil(phdStudent.id, {
+    const scheduled = await PostgradService.scheduleDefenseCouncil(phdStudent.id, {
       defenseDate: "2026-11-15",
       councilMembers: [
         { employeeId: "DAU260006-ID", employeeCode: "DAU260006", fullName: "PGS.TS. Hoàng Minh Tuấn", role: "PRESIDENT" },
@@ -187,7 +185,7 @@ async function runPostgraduateAcademicDefenseTests() {
     console.log("\n-> TC-POSTGRAD-04: Council scoring & legal guardrails (>= 70 avg & >= 4/5 votes)...");
 
     // 4A: Fail case: Low score (< 70đ)
-    const failStudent = PostgradService.createStudent({
+    const failStudent = await PostgradService.createStudent({
       studentCode: "CH2026-FAIL",
       fullName: "HVCH. Nguyễn Văn Thử",
       degreeLevel: "MASTER",
@@ -200,7 +198,7 @@ async function runPostgraduateAcademicDefenseTests() {
       ],
     });
 
-    PostgradService.scheduleDefenseCouncil(failStudent.id, {
+    await PostgradService.scheduleDefenseCouncil(failStudent.id, {
       defenseDate: "2026-11-20",
       councilMembers: [
         { employeeId: "DAU260001-ID", employeeCode: "DAU260001", fullName: "GS.TS. Nguyễn Hiệu Trưởng", role: "PRESIDENT" },
@@ -211,7 +209,7 @@ async function runPostgraduateAcademicDefenseTests() {
       ],
     });
 
-    const scoredFail = PostgradService.scoreThesisDefense(failStudent.id, {
+    const scoredFail = await PostgradService.scoreThesisDefense(failStudent.id, {
       memberScores: [
         { employeeId: "DAU260001-ID", score: 60, isApproved: false },
         { employeeId: "DAU260002-ID", score: 65, isApproved: true },
@@ -227,9 +225,8 @@ async function runPostgraduateAcademicDefenseTests() {
     console.log(`   ✓ Low score & rejected votes: Avg=${scoredFail.defenseResult?.averageScore}đ, Votes=${scoredFail.defenseResult?.approvedVotes}/5 -> Status: REJECTED`);
 
     // 4B: Attempt to award degree on failed student
-    assert.throws(
-      () => {
-        PostgradService.awardDegreeWithPki(failStudent.id, {
+    await assert.rejects(async () => {
+        await PostgradService.awardDegreeWithPki(failStudent.id, {
           signerName: "GS.TS. Nguyễn Hiệu Trưởng",
         });
       },
@@ -243,7 +240,7 @@ async function runPostgraduateAcademicDefenseTests() {
     console.log("   ✓ Guardrail enforced: Cannot award degree without passing Defense Council");
 
     // 4C: Pass case for phdStudent (scores 92, 90, 88, 89, 91 -> avg 90, 5/5 votes)
-    const scoredPass = PostgradService.scoreThesisDefense(phdStudent.id, {
+    const scoredPass = await PostgradService.scoreThesisDefense(phdStudent.id, {
       memberScores: [
         { employeeId: "DAU260006-ID", score: 92, isApproved: true },
         { employeeId: "DAU260007-ID", score: 90, isApproved: true },
@@ -265,7 +262,7 @@ async function runPostgraduateAcademicDefenseTests() {
     // --------------------------------------------------------------------------
     console.log("\n-> TC-POSTGRAD-05: Rector PKI RSA-2048 Degree Awarding Resolution...");
 
-    const signResult = PostgradService.awardDegreeWithPki(phdStudent.id, {
+    const signResult = await PostgradService.awardDegreeWithPki(phdStudent.id, {
       signerName: "GS.TS. Nguyễn Hiệu Trưởng",
       resolutionNumber: "220/QĐ-ĐHKTĐN",
     });
@@ -303,7 +300,7 @@ async function runPostgraduateAcademicDefenseTests() {
     console.log(`   ✓ Payroll synced: DAU260006 received ${presHonorarium.toLocaleString("vi-VN")} VNĐ council honorarium`);
 
     // 7B: Workload Engine Coupling: PhD Primary Supervisor hours (50h)
-    const supHours = WorkloadService.getSupervisionHours("DAU260001");
+    const supHours = await WorkloadService.getSupervisionHours("DAU260001");
     assert.ok(supHours >= 50, `Supervisor DAU260001 must have >= 50 supervision hours (Actual: ${supHours})`);
     console.log(`   ✓ Workload synced: DAU260001 credited with ${supHours} supervision hours`);
 

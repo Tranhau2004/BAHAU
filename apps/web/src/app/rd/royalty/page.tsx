@@ -1,6 +1,6 @@
 "use client";
 
-import { getAuthHeaders } from "../../../lib/security";
+import { authFetch } from "../../../lib/security";
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -48,10 +48,7 @@ async function parseErrorMessage(res: Response, fallback: string): Promise<strin
 }
 
 async function downloadPdfBlob(url: string, filename: string): Promise<void> {
-  const res = await fetch(url, {
-    headers: getAuthHeaders(),
-    credentials: "include",
-  });
+  const res = await authFetch(url);
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res, "Không thể tải Quyết định PDF"));
   }
@@ -257,10 +254,7 @@ function RdRoyaltyContent() {
   useEffect(() => {
     async function fetchProjects() {
       try {
-        const res = await fetch("/api/v1/rd/projects", {
-          headers: getAuthHeaders(),
-          credentials: "include",
-        });
+        const res = await authFetch("/api/v1/rd/projects");
         if (!res.ok) {
           setAlertMsg({
             type: "error",
@@ -332,15 +326,11 @@ function RdRoyaltyContent() {
 
     setIsProcessing(true);
     try {
-      const res = await fetch(
-        `/api/v1/rd/projects/${activeProject.id}/review`,
-        {
-          method: "POST",
-          headers: getAuthHeaders({ "Content-Type": "application/json" }),
-          credentials: "include",
-          body: JSON.stringify(payload),
-        }
-      );
+      const res = await authFetch(`/api/v1/rd/projects/${activeProject.id}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
 
       if (!res.ok) {
         setAlertMsg({
@@ -401,15 +391,11 @@ function RdRoyaltyContent() {
 
     setIsProcessing(true);
     try {
-      const res = await fetch(
-        `/api/v1/rd/projects/${activeProject.id}/allocate`,
-        {
-          method: "POST",
-          headers: getAuthHeaders({ "Content-Type": "application/json" }),
-          credentials: "include",
-          body: JSON.stringify(payload),
-        }
-      );
+      const res = await authFetch(`/api/v1/rd/projects/${activeProject.id}/allocate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
 
       if (!res.ok) {
         setAlertMsg({
@@ -456,15 +442,11 @@ function RdRoyaltyContent() {
 
     setIsProcessing(true);
     try {
-      const res = await fetch(
-        `/api/v1/rd/projects/${activeProject.id}/approve`,
-        {
-          method: "POST",
-          headers: getAuthHeaders({ "Content-Type": "application/json" }),
-          credentials: "include",
-          body: JSON.stringify(payload),
-        }
-      );
+      const res = await authFetch(`/api/v1/rd/projects/${activeProject.id}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
 
       if (!res.ok) {
         setAlertMsg({

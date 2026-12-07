@@ -192,7 +192,24 @@ export function Contracts() {
     effectiveDate: getVnTodayStr(),
     expiryDate: '',
     salaryCoefficient: '3.00',
+    createAsDraft: false,
   })
+
+  // Edit DRAFT contract modal state
+  const [editTarget, setEditTarget] = useState<ContractDto | null>(null)
+  const [editForm, setEditForm] = useState({
+    contractNumber: '',
+    contractType: 'DEFINITE_TERM_36M' as ContractType,
+    signedDate: getVnTodayStr(),
+    effectiveDate: getVnTodayStr(),
+    expiryDate: '',
+    salaryCoefficient: '4.98',
+  })
+
+  // Terminate ACTIVE contract modal state
+  const [terminateTarget, setTerminateTarget] = useState<ContractDto | null>(null)
+  const [terminateReason, setTerminateReason] = useState('')
+  const [terminateDate, setTerminateDate] = useState(getVnTodayStr())
 
   useEffect(() => {
     if (!userId) return
@@ -402,6 +419,7 @@ export function Contracts() {
       effectiveDate: createForm.effectiveDate,
       expiryDate: createForm.contractType === 'INDEFINITE_TERM' ? null : createForm.expiryDate || null,
       salaryCoefficient: Number(createForm.salaryCoefficient),
+      status: createForm.createAsDraft ? 'DRAFT' : 'ACTIVE',
     }
 
     const res = await authFetchJson<ContractDto>('/api/v1/contracts', {
@@ -424,9 +442,87 @@ export function Contracts() {
       effectiveDate: getVnTodayStr(),
       expiryDate: '',
       salaryCoefficient: '4.98',
+      createAsDraft: false,
     })
-    setToastMessage(`Đã tạo mới hợp đồng ${payload.contractNumber}.`)
+    setToastMessage(`Đã tạo mới hợp đồng ${payload.contractNumber} (${createForm.createAsDraft ? 'Dự thảo' : 'Hiệu lực'}).`)
     fetchData()
+  }
+
+  async function handleEditSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!editTarget) return
+    setSubmitting(true)
+    setModalError(null)
+    const payload = {
+      contractNumber: editForm.contractNumber.trim(),
+      contractType: editForm.contractType,
+      signedDate: editForm.signedDate,
+      effectiveDate: editForm.effectiveDate,
+      expiryDate: editForm.contractType === 'INDEFINITE_TERM' ? null : editForm.expiryDate || null,
+      salaryCoefficient: Number(editForm.salaryCoefficient),
+    }
+    const res = await authFetchJson<ContractDto>(`/api/v1/contracts/${editTarget.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    })
+    setSubmitting(false)
+    if (!res.ok) {
+      setModalError(res.error || 'Không thể cập nhật hợp đồng.')
+      return
+    }
+    setEditTarget(null)
+    setToastMessage(`Đã cập nhật hợp đồng ${payload.contractNumber}.`)
+    fetchData()
+  }
+
+  async function handleSignContract(c: ContractDto) {
+    if (!window.confirm(`Xác nhận ký (kích hoạt) hợp đồng ${c.contractNumber}?`)) return
+    setSubmitting(true)
+    const res = await authFetchJson<ContractDto>(`/api/v1/contracts/${c.id}/sign`, {
+      method: 'POST',
+      body: JSON.stringify({ signedDate: c.signedDate || getVnTodayStr() }),
+    })
+    setSubmitting(false)
+    if (!res.ok) {
+      setToastMessage(`Lỗi ký hợp đồng: ${res.error || 'Không thể ký hợp đồng.'}`)
+      return
+    }
+    setToastMessage(`Đã ký (kích hoạt) hợp đồng ${c.contractNumber}.`)
+    fetchData()
+  }
+
+  async function handleTerminateSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!terminateTarget) return
+    setSubmitting(true)
+    setModalError(null)
+    const res = await authFetchJson<ContractDto>(`/api/v1/contracts/${terminateTarget.id}/terminate`, {
+      method: 'POST',
+      body: JSON.stringify({ effectiveDate: terminateDate, reason: terminateReason.trim() || undefined }),
+    })
+    setSubmitting(false)
+    if (!res.ok) {
+      setModalError(res.error || 'Không thể chấm dứt hợp đồng.')
+      return
+    }
+    setTerminateTarget(null)
+    setTerminateReason('')
+    setTerminateDate(getVnTodayStr())
+    setToastMessage(`Đã chấm dứt hợp đồng ${terminateTarget.contractNumber}.`)
+    fetchData()
+  }
+
+  function openEditModal(c: ContractDto) {
+    setEditTarget(c)
+    setEditForm({
+      contractNumber: c.contractNumber,
+      contractType: c.contractType,
+      signedDate: c.signedDate,
+      effectiveDate: c.effectiveDate,
+      expiryDate: c.expiryDate || '',
+      salaryCoefficient: String(c.salaryCoefficient),
+    })
+    setModalError(null)
   }
 
   const handleExportCsv = () => {
@@ -969,6 +1065,31 @@ export function Contracts() {
                           Chi tiết
                         </button>
 
+                        {canManageContracts && c.status === 'DRAFT' && (
+                          <>
+                            <button
+                              onClick={() => openEditModal(c)}
+                              className="rounded bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-700 transition-colors shadow-2xs"
+                            >
+                              Chỉnh sửa
+                            </button>
+                            <button
+                              onClick={() => handleSignContract(c)}
+                              disabled={submitting}
+                              className="rounded bg-brand-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-700 transition-colors shadow-2xs disabled:opacity-50"
+                            >
+                              Ký HĐ
+                            </button>
+                          </>
+                        )}
+                        {canManageContracts && c.status === 'ACTIVE' && (
+                          <button
+                            onClick={() => { setTerminateTarget(c); setTerminateReason(''); setTerminateDate(getVnTodayStr()); setModalError(null) }}
+                            className="rounded bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700 transition-colors shadow-2xs"
+                          >
+                            Chấm dứt
+                          </button>
+                        )}
                         {canManageContracts && canRenewContract(c) && (
                           <button
                             onClick={() => openRenewModal(c)}
@@ -1230,12 +1351,137 @@ export function Contracts() {
                   </div>
                 )}
               </div>
+              <div className="flex items-center gap-2">
+                <input
+                  id="create-as-draft"
+                  type="checkbox"
+                  checked={createForm.createAsDraft}
+                  onChange={(e) => setCreateForm({ ...createForm, createAsDraft: e.target.checked })}
+                  className="h-4 w-4 rounded border-gray-300 text-brand-600"
+                />
+                <label htmlFor="create-as-draft" className="font-semibold text-slate-700">Tạo ở trạng thái Dự thảo (DRAFT)</label>
+              </div>
               <div className="flex justify-end gap-2 pt-3 border-t border-line">
                 <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={() => setShowCreateModal(false)}>
                   Hủy
                 </Button>
                 <Button type="submit" size="sm" disabled={submitting || employeesLoading || !!employeesError}>
-                  {submitting ? 'Đang lưu...' : 'Tạo Hợp Đồng'}
+                  {submitting ? 'Đang lưu...' : createForm.createAsDraft ? 'Tạo Dự thảo' : 'Tạo Hợp Đồng'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </RecordDialog>
+      )}
+
+      {/* Edit DRAFT Contract Modal */}
+      {editTarget && (
+        <RecordDialog labelledBy="contract-edit-title" onClose={() => { if (!submitting) setEditTarget(null) }} className={MODAL_CLASS + ' max-w-lg'}>
+          <div className="space-y-4 p-6">
+            <div className="flex items-center justify-between border-b border-line pb-3">
+              <div>
+                <h3 id="contract-edit-title" className="text-base font-bold text-ink">Chỉnh Sửa Hợp Đồng Dự Thảo</h3>
+                <p className="text-xs text-muted">{editTarget.employeeName} ({editTarget.employeeCode}) · {editTarget.contractNumber}</p>
+              </div>
+              <button type="button" disabled={submitting} aria-label="Đóng chỉnh sửa hợp đồng" onClick={() => setEditTarget(null)} className="p-1 text-slate-400 hover:text-ink">
+                <X size={18} />
+              </button>
+            </div>
+            {modalError && (
+              <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{modalError}</div>
+            )}
+            <form onSubmit={handleEditSubmit} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700">Số hợp đồng *</label>
+                <input required minLength={3} aria-label="Số hợp đồng" value={editForm.contractNumber}
+                  onChange={(e) => setEditForm({ ...editForm, contractNumber: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-line px-3 py-2" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700">Loại hợp đồng *</label>
+                  <select aria-label="Loại hợp đồng" value={editForm.contractType}
+                    onChange={(e) => setEditForm({ ...editForm, contractType: e.target.value as ContractType })}
+                    className="mt-1 w-full rounded-lg border border-line px-3 py-2 bg-white">
+                    <option value="PROBATION">Thử việc</option>
+                    <option value="DEFINITE_TERM_12M">Xác định thời hạn 12 tháng</option>
+                    <option value="DEFINITE_TERM_36M">Xác định thời hạn 36 tháng</option>
+                    <option value="INDEFINITE_TERM">Không xác định thời hạn</option>
+                    <option value="VISITING_LECTURER">Giảng viên thỉnh giảng</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700">Hệ số lương *</label>
+                  <input type="number" step="0.01" min="0.1" required aria-label="Hệ số lương" value={editForm.salaryCoefficient}
+                    onChange={(e) => setEditForm({ ...editForm, salaryCoefficient: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-line px-3 py-2" />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700">Ngày ký *</label>
+                  <input type="date" required aria-label="Ngày ký" value={editForm.signedDate}
+                    onChange={(e) => setEditForm({ ...editForm, signedDate: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-line px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700">Ngày hiệu lực *</label>
+                  <input type="date" required aria-label="Ngày hiệu lực" value={editForm.effectiveDate}
+                    onChange={(e) => setEditForm({ ...editForm, effectiveDate: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-line px-3 py-2" />
+                </div>
+                {editForm.contractType !== 'INDEFINITE_TERM' && (
+                  <div>
+                    <label className="block font-semibold text-slate-700">Ngày hết hạn *</label>
+                    <input type="date" required aria-label="Ngày hết hạn" value={editForm.expiryDate}
+                      onChange={(e) => setEditForm({ ...editForm, expiryDate: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-line px-3 py-2" />
+                  </div>
+                )}
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-line">
+                <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={() => setEditTarget(null)}>Hủy</Button>
+                <Button type="submit" size="sm" disabled={submitting}>{submitting ? 'Đang lưu...' : 'Lưu Thay Đổi'}</Button>
+              </div>
+            </form>
+          </div>
+        </RecordDialog>
+      )}
+
+      {/* Terminate ACTIVE Contract Modal */}
+      {terminateTarget && (
+        <RecordDialog labelledBy="contract-terminate-title" onClose={() => { if (!submitting) setTerminateTarget(null) }} className={MODAL_CLASS + ' max-w-md'}>
+          <div className="space-y-4 p-6">
+            <div className="flex items-center justify-between border-b border-line pb-3">
+              <div>
+                <h3 id="contract-terminate-title" className="text-base font-bold text-rose-700">Chấm Dứt Hợp Đồng</h3>
+                <p className="text-xs text-muted">{terminateTarget.employeeName} ({terminateTarget.employeeCode}) · {terminateTarget.contractNumber}</p>
+              </div>
+              <button type="button" disabled={submitting} aria-label="Đóng chấm dứt hợp đồng" onClick={() => setTerminateTarget(null)} className="p-1 text-slate-400 hover:text-ink">
+                <X size={18} />
+              </button>
+            </div>
+            {modalError && (
+              <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{modalError}</div>
+            )}
+            <form onSubmit={handleTerminateSubmit} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700">Ngày chấm dứt *</label>
+                <input type="date" required aria-label="Ngày chấm dứt" value={terminateDate}
+                  onChange={(e) => setTerminateDate(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-line px-3 py-2" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700">Lý do</label>
+                <textarea rows={3} aria-label="Lý do chấm dứt" value={terminateReason}
+                  onChange={(e) => setTerminateReason(e.target.value)}
+                  placeholder="Mô tả lý do chấm dứt hợp đồng (tùy chọn)"
+                  className="mt-1 w-full rounded-lg border border-line px-3 py-2 resize-none" />
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-line">
+                <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={() => setTerminateTarget(null)}>Hủy</Button>
+                <Button type="submit" size="sm" disabled={submitting} className="bg-rose-600 hover:bg-rose-700 text-white">
+                  {submitting ? 'Đang xử lý...' : 'Xác nhận Chấm dứt'}
                 </Button>
               </div>
             </form>

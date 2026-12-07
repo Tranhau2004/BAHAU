@@ -55,7 +55,7 @@ export class DashboardService {
     }
 
     const isGlobal = roles.some((r) =>
-      ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)
+      ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r)
     );
 
     if (isGlobal) {
@@ -136,7 +136,6 @@ export class DashboardService {
     const now = new Date();
     now.setHours(0, 0, 0, 0);
     const in90Days = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
-    const in60Days = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);
 
     const [
       statusGroups,
@@ -181,7 +180,7 @@ export class DashboardService {
           status: "ACTIVE",
           expiryDate: {
             gte: now,
-            lte: in60Days,
+            lte: in90Days,
           },
           ...whereEmployeeRelation,
         },
@@ -211,6 +210,25 @@ export class DashboardService {
     const probationEmployees = statusCounts.get("PROBATION") ?? 0;
     const totalEmployees = activeEmployees + onLeaveEmployees + probationEmployees;
 
+    // Best-effort: count pending requests from additional tables (may not exist in all environments)
+    let extraPendingCount = 0;
+    try {
+      const whereEmpRel = whereEmployeeRelation;
+      const extraCounts = await Promise.allSettled([
+        (prisma as any).businessTripRequest?.count?.({ where: { status: "PENDING", ...whereEmpRel } }),
+        (prisma as any).attendanceAdjustmentRequest?.count?.({ where: { status: "PENDING", ...whereEmpRel } }),
+        (prisma as any).rewardRecord?.count?.({ where: { status: "PENDING", ...whereEmpRel } }),
+        (prisma as any).overtimeRequest?.count?.({ where: { status: "PENDING", ...whereEmpRel } }),
+      ]);
+      for (const r of extraCounts) {
+        if (r.status === "fulfilled" && typeof r.value === "number") {
+          extraPendingCount += r.value;
+        }
+      }
+    } catch {
+      // DB offline or tables don't exist — ignore
+    }
+
     return {
       totalEmployees,
       activeEmployees,
@@ -224,7 +242,7 @@ export class DashboardService {
       verifiedCertificatesCount,
       expiringCertificatesCount,
       expiringContractsCount,
-      pendingRequestsCount: pendingLeaves + pendingKpi + pendingCerts,
+      pendingRequestsCount: pendingLeaves + pendingKpi + pendingCerts + extraPendingCount,
     };
   }
 
@@ -462,14 +480,14 @@ export class DashboardService {
       },
     };
 
-    // 1. Cảnh báo Hợp đồng sắp hết hạn trong 60 ngày
-    const in60Days = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);
+    // 1. Cảnh báo Hợp đồng sắp hết hạn trong 90 ngày (nhất quán với /contracts)
+    const in90Days = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
     const contracts = await prisma.employmentContract.findMany({
       where: {
         status: "ACTIVE",
         expiryDate: {
           gte: now,
-          lte: in60Days,
+          lte: in90Days,
         },
         ...whereEmployeeRelation,
       },
@@ -505,7 +523,6 @@ export class DashboardService {
     });
 
     // 2. Cảnh báo Chứng chỉ sắp hết hạn trong 90 ngày hoặc đã hết hạn
-    const in90Days = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
     const certificates = await prisma.certificate.findMany({
       where: {
         status: "VERIFIED",

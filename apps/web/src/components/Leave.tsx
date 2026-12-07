@@ -128,15 +128,24 @@ interface PendingApprovalItem {
   substitute: string
   submittedAt: string
   status: 'DEAN_PENDING' | 'HR_PENDING' | 'RECTOR_PENDING'
+  // Enriched
+  leaveType?: string
+  destination?: string
+  workDate?: string
+  requestedCheckIn?: string | null
+  requestedCheckOut?: string | null
+  hasEvidence?: boolean
 }
 
 export function Leave() {
   const { user } = useAuth()
   const rawRoles = user?.roles ?? []
-  const role = rawRoles.includes('ROLE_SYSADMIN') ? 'SYSTEM_ADMIN'
-    : rawRoles.includes('ROLE_RECTOR') ? 'RECTOR'
+  // Prefer business roles over technical SysAdmin (SysAdmin is not a leave approver).
+  const role = rawRoles.includes('ROLE_RECTOR') ? 'RECTOR'
     : rawRoles.includes('ROLE_HR_OFFICER') ? 'HR_SPECIALIST'
-    : rawRoles.includes('ROLE_UNIT_HEAD') ? 'DEAN' : 'LECTURER'
+    : rawRoles.includes('ROLE_UNIT_HEAD') ? 'DEAN'
+    : rawRoles.includes('ROLE_SYSADMIN') ? 'SYSTEM_ADMIN'
+    : 'LECTURER'
 
   const [modal, setModal] = useState(false)
   const [detailId, setDetailId] = useState<string | null>(null)
@@ -149,7 +158,7 @@ export function Leave() {
   const [activeTab, setActiveTab] = useState<string>(() => {
     if (role === 'DEAN') return 'dept_approvals'
     if (role === 'HR_SPECIALIST') return 'hr_confirm'
-    if (role === 'RECTOR' || role === 'SYSTEM_ADMIN') return 'rector_approvals'
+    if (role === 'RECTOR') return 'rector_approvals'
     return 'my_requests'
   })
 
@@ -166,14 +175,15 @@ export function Leave() {
   const [errorToast, setErrorToast] = useState<string | null>(null)
 
   // Keep active tab in sync if user changes role via switcher
+  // SysAdmin is technical-only — stay on my_requests, never Rector approval tabs.
   useEffect(() => {
     if (role === 'DEAN' && activeTab === 'my_requests') {
       setActiveTab('dept_approvals')
     } else if (role === 'HR_SPECIALIST' && activeTab === 'my_requests') {
       setActiveTab('hr_confirm')
-    } else if ((role === 'RECTOR' || role === 'SYSTEM_ADMIN') && activeTab === 'my_requests') {
+    } else if (role === 'RECTOR' && activeTab === 'my_requests') {
       setActiveTab('rector_approvals')
-    } else if (role === 'LECTURER') {
+    } else if (role === 'LECTURER' || role === 'SYSTEM_ADMIN') {
       setActiveTab('my_requests')
     }
   }, [role])
@@ -185,7 +195,7 @@ export function Leave() {
       const [balRes, reqRes, pendingRes] = await Promise.allSettled([
         authFetchJson('/api/v1/leave/balance/my'),
         authFetchJson('/api/v1/leave/requests/my'),
-        role === 'DEAN' || role === 'HR_SPECIALIST' || role === 'RECTOR' || role === 'SYSTEM_ADMIN'
+        role === 'DEAN' || role === 'HR_SPECIALIST' || role === 'RECTOR'
           ? authFetchJson('/api/v1/workflow/pending')
           : Promise.resolve({ data: [] }),
       ])
@@ -228,7 +238,7 @@ export function Leave() {
 
       if (pendingRes.status === 'fulfilled' && Array.isArray(pendingRes.value?.data)) {
         const mappedPending: PendingApprovalItem[] = pendingRes.value.data
-          .filter((t: any) => t.module === 'LEAVE' || t.module === 'BUSINESS_TRIP')
+          .filter((t: any) => t.module === 'LEAVE' || t.module === 'BUSINESS_TRIP' || t.module === 'ATTENDANCE_ADJUSTMENT')
           .map((t: any) => ({
             id: String(t.recordId || t.stepId).slice(0, 8).toUpperCase(),
             recordId: t.recordId,
@@ -237,24 +247,30 @@ export function Leave() {
             requesterCode: t.requesterCode || '—',
             requesterName: t.requesterName || 'Cán bộ',
             position: t.stepName || 'CBGV',
-            unit: t.module === 'BUSINESS_TRIP' ? 'Công tác' : 'Nghỉ phép',
-            type: t.module === 'BUSINESS_TRIP' ? 'Công tác' : 'Nghỉ phép',
-            from: '—',
-            to: '—',
-            days: 0,
-            reason: t.summary || 'Đề xuất phê duyệt',
-            substitute: 'Theo hồ sơ đơn',
+            unit: t.module === 'BUSINESS_TRIP' ? 'Công tác' : t.module === 'ATTENDANCE_ADJUSTMENT' ? 'Giải trình công' : 'Nghỉ phép',
+            type: t.module === 'BUSINESS_TRIP' ? 'Công tác' : t.module === 'ATTENDANCE_ADJUSTMENT' ? 'Giải trình công' : (t.leaveType ? (LEAVE_TYPE_LABELS[t.leaveType] || t.leaveType) : 'Nghỉ phép'),
+            from: t.startDate || t.workDate || '—',
+            to: t.endDate || t.workDate || '—',
+            days: Number(t.totalDays ?? 0),
+            reason: t.reason || t.summary || 'Đề xuất phê duyệt',
+            substitute: t.substituteName || '—',
             submittedAt: formatVnDateTime(t.createdAt),
             status:
               role === 'HR_SPECIALIST'
                 ? 'HR_PENDING'
-                : role === 'RECTOR' || role === 'SYSTEM_ADMIN'
+                : role === 'RECTOR'
                 ? 'RECTOR_PENDING'
                 : 'DEAN_PENDING',
+            leaveType: t.leaveType,
+            destination: t.destination,
+            workDate: t.workDate,
+            requestedCheckIn: t.requestedCheckIn,
+            requestedCheckOut: t.requestedCheckOut,
+            hasEvidence: t.hasEvidence,
           }))
         if (role === 'DEAN') setDeanPending(mappedPending)
         if (role === 'HR_SPECIALIST') setHrPending(mappedPending)
-        if (role === 'RECTOR' || role === 'SYSTEM_ADMIN') setRectorPending(mappedPending)
+        if (role === 'RECTOR') setRectorPending(mappedPending)
       }
     } catch (e: any) {
       setLoadError(e?.message || 'Lỗi kết nối máy chủ.')
@@ -289,7 +305,7 @@ export function Leave() {
 
   const handleWorkflowStepAction = async (
     item: PendingApprovalItem,
-    action: 'approve' | 'return',
+    action: 'approve' | 'return' | 'reject',
     successMessage: string
   ) => {
     try {
@@ -301,14 +317,16 @@ export function Leave() {
           body: JSON.stringify({ comment: 'Đồng ý phê duyệt' }),
         })
       } else {
-        const reason = window.prompt(`Nhập nội dung yêu cầu ${item.requesterName} bổ sung (tối thiểu 3 ký tự):`)
+        const promptLabel = action === 'reject' ? 'từ chối' : 'yêu cầu bổ sung'
+        const reason = window.prompt(`Nhập lý do ${promptLabel} cho ${item.requesterName} (tối thiểu 3 ký tự):`)
         if (!reason || reason.trim().length < 3) {
           if (reason !== null) {
-            setErrorToast('Vui lòng nhập nội dung yêu cầu bổ sung tối thiểu 3 ký tự.')
+            setErrorToast(`Vui lòng nhập lý do ${promptLabel} tối thiểu 3 ký tự.`)
           }
           return
         }
-        await authFetchJson(`/api/v1/workflow/steps/${item.stepId}/return`, {
+        const endpoint = action === 'reject' ? 'reject' : 'return'
+        await authFetchJson(`/api/v1/workflow/steps/${item.stepId}/${endpoint}`, {
           method: 'POST',
           body: JSON.stringify({ reason: reason.trim() }),
         })
@@ -332,11 +350,18 @@ export function Leave() {
       `Đã phê duyệt đơn ${item.id} của ${item.requesterName}. Hồ sơ đã chuyển cấp tiếp theo.`
     )
 
-  const handleDeanReject = (item: PendingApprovalItem) =>
+  const handleDeanReturn = (item: PendingApprovalItem) =>
     handleWorkflowStepAction(
       item,
       'return',
       `Đã gửi yêu cầu bổ sung thông tin tới ${item.requesterName} (${item.id}).`
+    )
+
+  const handleDeanReject = (item: PendingApprovalItem) =>
+    handleWorkflowStepAction(
+      item,
+      'reject',
+      `Đã từ chối đơn ${item.id} của ${item.requesterName}.`
     )
 
   const handleHrConfirm = (item: PendingApprovalItem) =>
@@ -346,11 +371,39 @@ export function Leave() {
       `Đã xác nhận & ghi nhận vào Sổ cái nghỉ phép cho ${item.requesterName} (${item.id}).`
     )
 
+  const handleHrReturn = (item: PendingApprovalItem) =>
+    handleWorkflowStepAction(
+      item,
+      'return',
+      `Đã trả lại hồ sơ và yêu cầu ${item.requesterName} bổ sung (${item.id}).`
+    )
+
+  const handleHrReject = (item: PendingApprovalItem) =>
+    handleWorkflowStepAction(
+      item,
+      'reject',
+      `Đã từ chối đơn ${item.id} của ${item.requesterName}.`
+    )
+
   const handleRectorApprove = (item: PendingApprovalItem) =>
     handleWorkflowStepAction(
       item,
       'approve',
       `Hiệu trưởng đã phê duyệt hồ sơ của ${item.requesterName} (${item.id}).`
+    )
+
+  const handleRectorReturn = (item: PendingApprovalItem) =>
+    handleWorkflowStepAction(
+      item,
+      'return',
+      `Đã trả lại hồ sơ và yêu cầu ${item.requesterName} bổ sung (${item.id}).`
+    )
+
+  const handleRectorReject = (item: PendingApprovalItem) =>
+    handleWorkflowStepAction(
+      item,
+      'reject',
+      `Hiệu trưởng đã từ chối hồ sơ của ${item.requesterName} (${item.id}).`
     )
 
   return (
@@ -360,30 +413,30 @@ export function Leave() {
         <div>
           <div className="flex items-center gap-2">
             <span className="rounded bg-brand-50 px-2 py-0.5 text-xs font-bold uppercase tracking-wider text-brand-700 border border-brand-200">
-              {role === 'LECTURER' && 'Sổ Phép Viên Chức'}
+              {(role === 'LECTURER' || role === 'SYSTEM_ADMIN') && 'Sổ Phép Viên Chức'}
               {role === 'DEAN' && 'Phê Duyệt Cấp Khoa'}
               {role === 'HR_SPECIALIST' && 'Nghiệp Vụ Sổ Phép TCHC'}
-              {(role === 'RECTOR' || role === 'SYSTEM_ADMIN') && 'Ban Giám Hiệu Phê Duyệt'}
+              {role === 'RECTOR' && 'Ban Giám Hiệu Phê Duyệt'}
             </span>
             <span className="text-xs text-muted">
-              {role === 'LECTURER' && `${user?.fullName || 'ThS. Nguyễn Văn An'} · Khoa Kiến trúc`}
-              {role === 'DEAN' && `PGS.TS. Trần Thị Bình · Trưởng Khoa Kiến trúc`}
-              {role === 'HR_SPECIALIST' && `ThS. Lê Minh Cường · Phòng Tổ chức - Hành chính`}
-              {(role === 'RECTOR' || role === 'SYSTEM_ADMIN') && `${user?.fullName || 'GS.TS. Hoàng Đức Dũng'} · ${user?.roleLabel || 'Ban Giám Hiệu & Quản trị'}`}
+              {(role === 'LECTURER' || role === 'SYSTEM_ADMIN') && `${user?.fullName || user?.email || 'Cán bộ giảng viên'}`}
+              {role === 'DEAN' && `${user?.fullName || user?.email || 'Trưởng đơn vị'}`}
+              {role === 'HR_SPECIALIST' && `${user?.fullName || user?.email || 'Chuyên viên TCHC'}`}
+              {role === 'RECTOR' && `${user?.fullName || user?.email || 'Ban Giám Hiệu'}`}
             </span>
           </div>
 
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink">
-            {role === 'LECTURER' && 'Sổ Phép & Đăng Ký Nghỉ Cá Nhân'}
+            {(role === 'LECTURER' || role === 'SYSTEM_ADMIN') && 'Sổ Phép & Đăng Ký Nghỉ Cá Nhân'}
             {role === 'DEAN' && 'Quản Lý & Phê Duyệt Phép — Khoa Kiến Trúc'}
             {role === 'HR_SPECIALIST' && 'Trung Tâm Quản Lý Sổ Phép & Quyết Toán Nghỉ Toàn Trường'}
-            {(role === 'RECTOR' || role === 'SYSTEM_ADMIN') && 'Giám Sát Hiện Diện & Phê Duyệt Công Tác Ban Giám Hiệu'}
+            {role === 'RECTOR' && 'Giám Sát Hiện Diện & Phê Duyệt Công Tác Ban Giám Hiệu'}
           </h1>
           <p className="text-xs sm:text-sm text-muted">
-            {role === 'LECTURER' && 'Theo dõi số dư ngày phép, đăng ký nghỉ bù/phép năm và theo dõi luồng duyệt điện tử'}
+            {(role === 'LECTURER' || role === 'SYSTEM_ADMIN') && 'Theo dõi số dư ngày phép, đăng ký nghỉ bù/phép năm và theo dõi luồng duyệt điện tử'}
             {role === 'DEAN' && 'Thẩm định hồ sơ nghỉ phép, lịch dạy thay và cử công tác chuyên môn của CBGV Khoa Kiến trúc'}
             {role === 'HR_SPECIALIST' && 'Quyết toán trừ phép, tính công nghỉ không hưởng lương và lưu vết Sổ cái điện tử (Double-Entry Ledger)'}
-            {(role === 'RECTOR' || role === 'SYSTEM_ADMIN') && 'Phê duyệt các đoàn công tác nước ngoài, hội thảo quốc tế và đơn xin nghỉ của Trưởng đơn vị'}
+            {role === 'RECTOR' && 'Phê duyệt các đoàn công tác nước ngoài, hội thảo quốc tế và đơn xin nghỉ của Trưởng đơn vị'}
           </p>
         </div>
 
@@ -457,7 +510,7 @@ export function Leave() {
         />
       )}
 
-      {(role === 'RECTOR' || role === 'SYSTEM_ADMIN') && (
+      {role === 'RECTOR' && (
         <Tabs
           activeTab={activeTab}
           onChange={setActiveTab}
@@ -530,10 +583,18 @@ export function Leave() {
                     <Button
                       size="sm"
                       variant="outline"
+                      className="text-amber-600 hover:bg-amber-50 border-amber-200"
+                      onClick={() => handleDeanReturn(item)}
+                    >
+                      Trả lại (bổ sung)
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
                       className="text-rose-600 hover:bg-rose-50 border-rose-200"
                       onClick={() => handleDeanReject(item)}
                     >
-                      Yêu cầu bổ sung
+                      Từ chối
                     </Button>
                     {item.module === 'LEAVE' && <Button size="sm" variant="outline" onClick={() => setDetailId(item.recordId)}>Xem hồ sơ</Button>}
                   </div>
@@ -611,6 +672,22 @@ export function Leave() {
                     >
                       <CheckCircle2 size={14} /> Chốt Trừ Sổ Phép
                     </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-amber-600 hover:bg-amber-50 border-amber-200"
+                      onClick={() => handleHrReturn(item)}
+                    >
+                      Trả lại (bổ sung)
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-rose-600 hover:bg-rose-50 border-rose-200"
+                      onClick={() => handleHrReject(item)}
+                    >
+                      Từ chối
+                    </Button>
                     {item.module === 'LEAVE' && <Button size="sm" variant="outline" onClick={() => setDetailId(item.recordId)}>Xem hồ sơ</Button>}
                   </div>
                 </div>
@@ -630,7 +707,7 @@ export function Leave() {
       {role === 'HR_SPECIALIST' && activeTab === 'ledger_all' && <SchoolLeaveLedger />}
 
       {/* VIEW 4: RECTOR APPROVAL TAB */}
-      {(role === 'RECTOR' || role === 'SYSTEM_ADMIN') && activeTab === 'rector_approvals' && (
+      {role === 'RECTOR' && activeTab === 'rector_approvals' && (
         <Card className="p-6 space-y-4">
           <div className="flex items-center justify-between border-b border-line pb-3">
             <div>
@@ -687,6 +764,22 @@ export function Leave() {
                       onClick={() => handleRectorApprove(item)}
                     >
                       <ShieldCheck size={14} /> Phê duyệt hồ sơ
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-amber-600 hover:bg-amber-50 border-amber-200"
+                      onClick={() => handleRectorReturn(item)}
+                    >
+                      Trả lại (bổ sung)
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-rose-600 hover:bg-rose-50 border-rose-200"
+                      onClick={() => handleRectorReject(item)}
+                    >
+                      Từ chối
                     </Button>
                     {item.module === 'LEAVE' && <Button size="sm" variant="outline" onClick={() => setDetailId(item.recordId)}>Xem hồ sơ</Button>}
                   </div>
@@ -762,7 +855,7 @@ export function Leave() {
                       </span>
                     </div>
                     <Button size="sm" variant="outline" onClick={() => setDetailId(r.id)}>Xem hồ sơ</Button>
-                    {r.rawStatus === 'PENDING' && (
+                    {(r.rawStatus === 'PENDING' || r.rawStatus === 'APPROVED') && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -854,7 +947,7 @@ interface SchoolLedgerEntry {
 
 const LEDGER_ACTION_LABELS: Record<string, string> = {
   GRANT_ANNUAL: 'Cấp phép năm', CARRY_FORWARD: 'Chuyển phép', HOLD: 'Tạm giữ',
-  USE: 'Sử dụng', RESTORE: 'Hoàn lại', EXPIRE: 'Hết hạn',
+  USE: 'Sử dụng', RESTORE: 'Hoàn lại', REVERSAL: 'Hoàn trả (hủy đơn đã duyệt)', EXPIRE: 'Hết hạn',
 }
 
 function saveDownload(data: Blob, name: string) {

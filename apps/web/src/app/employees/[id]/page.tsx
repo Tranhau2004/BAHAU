@@ -22,6 +22,7 @@ interface EmployeeDetail {
   hireDate: string;
   primaryUnitName?: string | null;
   primaryPositionName?: string | null;
+  idCardNumber?: string | null;
   citizenId?: string | null;
   taxCode?: string | null;
   bankAccountNumber?: string | null;
@@ -236,10 +237,9 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
       setSubmitting(true);
       setFormMsg(null);
 
-      const res = await fetch(`/api/v1/employees/${employeeId}/events`, {
+      const res = await authFetch(`/api/v1/employees/${employeeId}/events`, {
         method: "POST",
-        headers: getAuthHeaders(true),
-        credentials: "include",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           employeeId,
           eventType: eventForm.eventType,
@@ -575,7 +575,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                   </div>
                   <div className="bg-slate-50 p-3.5 rounded-xl">
                     <span className="text-slate-500">Số CCCD / CMND:</span>
-                    <p className="font-mono font-bold text-slate-900 mt-1">{employee.citizenId || "—"}</p>
+                    <p className="font-mono font-bold text-slate-900 mt-1">{employee.idCardNumber || employee.citizenId || "—"}</p>
                   </div>
                   <div className="bg-slate-50 p-3.5 rounded-xl">
                     <span className="text-slate-500">Mã số thuế thu nhập cá nhân:</span>

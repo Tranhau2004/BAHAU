@@ -20,9 +20,18 @@ import { Badge, Button } from './ui'
 import { useAuth } from '../context/AuthContext'
 import { authFetch, getAuthHeaders } from '../lib/security'
 
+function getDotLabel(): string {
+  const now = new Date()
+  const month = now.getMonth() + 1 // 1-12
+  const year = now.getFullYear()
+  const quarter = month <= 6 ? 1 : 2
+  return `Đợt ${quarter}/${year}`
+}
+
 export function ExecutiveResolutionsModal({ onClose }: { onClose: () => void }) {
   const { user } = useAuth()
   const isRector = user?.roles.includes('ROLE_RECTOR') ?? false
+  const dotLabel = getDotLabel()
 
   const [candidates, setCandidates] = useState<any[]>([])
   const [loadingCandidates, setLoadingCandidates] = useState(true)
@@ -216,7 +225,7 @@ export function ExecutiveResolutionsModal({ onClose }: { onClose: () => void }) 
             <div className="flex items-center justify-between mb-3">
               <h4 className="text-[14px] font-bold text-ink flex items-center gap-2">
                 <Users size={16} className="text-brand-600" />
-                Danh sách Đề xuất Nâng bậc lương Tự động (Đợt 2/2026)
+                {`Danh sách Đề xuất Nâng bậc lương Tự động (${dotLabel})`}
               </h4>
               <Badge tone="info">{candidates.length} cán bộ đủ điều kiện</Badge>
             </div>
