@@ -74,6 +74,43 @@ function formatVnDateTime(iso?: string | null): string {
   }).format(d)
 }
 
+function formatYmd(value?: string | null): string {
+  if (!value) return ''
+  const day = String(value).slice(0, 10)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    const [y, m, d] = day.split('-')
+    return `${d}/${m}/${y}`
+  }
+  return formatVnDateTime(value)
+}
+
+function formatClock(value?: string | null): string {
+  if (!value) return ''
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return String(value)
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d)
+}
+
+function readPayloadField(source: any, keys: string[]): unknown {
+  const nests = [source, source?.payload, source?.record, source?.details, source?.metadata, source?.request]
+  for (const nest of nests) {
+    if (!nest || typeof nest !== 'object') continue
+    for (const key of keys) {
+      const value = nest[key]
+      if (value !== undefined && value !== null && value !== '') return value
+    }
+  }
+  return undefined
+}
+
+function isGenericWorkflowSummary(summary: unknown): boolean {
+  return typeof summary === 'string' && /^Hồ sơ\s+\S+\s+từ\s+/.test(summary)
+}
+
 async function authFetchJson(url: string, init: RequestInit = {}) {
   const headers = getAuthHeaders({
     ...(init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
@@ -109,6 +146,7 @@ function mapBackendLeaveStatus(status: string): LeaveRequest['status'] {
 
 interface LeaveItem extends LeaveRequest {
   rawStatus?: string
+  leaveType?: string
 }
 
 interface PendingApprovalItem {
@@ -135,6 +173,61 @@ interface PendingApprovalItem {
   requestedCheckIn?: string | null
   requestedCheckOut?: string | null
   hasEvidence?: boolean
+}
+
+function PendingFacts({ item }: { item: PendingApprovalItem }) {
+  const dateLabel =
+    item.module === 'ATTENDANCE_ADJUSTMENT'
+      ? 'Ngày công'
+      : item.module === 'BUSINESS_TRIP'
+      ? 'Thời gian công tác'
+      : 'Thời gian nghỉ'
+  const from = item.workDate || item.from
+  const to = item.module === 'ATTENDANCE_ADJUSTMENT' ? '' : item.to
+  const showRange = Boolean(from) && Boolean(to) && to !== from
+  const hoursIn = formatClock(item.requestedCheckIn)
+  const hoursOut = formatClock(item.requestedCheckOut)
+
+  return (
+    <div className="text-xs text-slate-600 space-y-1">
+      {(from || to) && (
+        <p>
+          <strong className="text-slate-800">{dateLabel}:</strong> {from}
+          {showRange ? ` → ${to}` : ''}
+          {item.days > 0 ? (
+            <>
+              {' '}(<span className="font-bold text-brand-700">{item.days} ngày</span>)
+            </>
+          ) : null}
+        </p>
+      )}
+      {item.reason ? (
+        <p>
+          <strong className="text-slate-800">{item.module === 'BUSINESS_TRIP' ? 'Mục đích:' : 'Lý do:'}</strong> {item.reason}
+        </p>
+      ) : null}
+      {item.destination ? (
+        <p>
+          <strong className="text-slate-800">Địa điểm:</strong> {item.destination}
+        </p>
+      ) : null}
+      {item.substitute ? (
+        <p className="rounded-lg bg-emerald-50/80 border border-emerald-200 px-3 py-1.5 text-emerald-800 font-medium">
+          <strong>Người thay thế:</strong> {item.substitute}
+        </p>
+      ) : null}
+      {(hoursIn || hoursOut) && (
+        <p>
+          <strong className="text-slate-800">Giờ đề xuất:</strong> {hoursIn || '—'} → {hoursOut || '—'}
+        </p>
+      )}
+      {item.hasEvidence ? (
+        <p>
+          <strong className="text-slate-800">Minh chứng:</strong> Có tệp đính kèm
+        </p>
+      ) : null}
+    </div>
+  )
 }
 
 export function Leave() {
@@ -215,15 +308,16 @@ export function Leave() {
       if (reqRes.status === 'fulfilled' && Array.isArray(reqRes.value?.data)) {
         const mapped: LeaveItem[] = reqRes.value.data.map((r: any) => ({
           id: r.id,
-          requester: r.employeeName || user?.fullName || 'Cá nhân',
-          position: user?.title || 'CBGV',
-          unit: user?.unitName || 'Đơn vị',
+          requester: r.employeeName || user?.fullName || user?.email || '—',
+          position: user?.title || '',
+          unit: user?.unitName || '',
           type: LEAVE_TYPE_LABELS[r.leaveType] || r.leaveType || 'Nghỉ phép',
-          from: r.startDate,
-          to: r.endDate,
+          leaveType: r.leaveType,
+          from: formatYmd(r.startDate),
+          to: formatYmd(r.endDate),
           days: Number(r.totalDays ?? 0),
           reason: r.reason || '',
-          substitute: r.substituteEmployeeName || '—',
+          substitute: r.substituteEmployeeName || '',
           substituteOk: Boolean(r.substituteEmployeeName),
           status: mapBackendLeaveStatus(r.status),
           rawStatus: r.status,
@@ -239,21 +333,35 @@ export function Leave() {
       if (pendingRes.status === 'fulfilled' && Array.isArray(pendingRes.value?.data)) {
         const mappedPending: PendingApprovalItem[] = pendingRes.value.data
           .filter((t: any) => t.module === 'LEAVE' || t.module === 'BUSINESS_TRIP' || t.module === 'ATTENDANCE_ADJUSTMENT')
-          .map((t: any) => ({
+          .map((t: any) => {
+            const leaveType = String(readPayloadField(t, ['leaveType']) || '')
+            const startRaw = readPayloadField(t, ['startDate', 'fromDate', 'from'])
+            const endRaw = readPayloadField(t, ['endDate', 'toDate', 'to'])
+            const workRaw = readPayloadField(t, ['workDate'])
+            const totalRaw = readPayloadField(t, ['totalDays', 'days'])
+            const reasonRaw = readPayloadField(t, ['reason', 'purpose'])
+            const substituteRaw = readPayloadField(t, ['substituteName', 'substituteEmployeeName', 'substitute'])
+            const summary = isGenericWorkflowSummary(t.summary) ? '' : String(t.summary || '')
+            const days = totalRaw === undefined ? Number.NaN : Number(totalRaw)
+            return {
             id: String(t.recordId || t.stepId).slice(0, 8).toUpperCase(),
             recordId: t.recordId,
             stepId: t.stepId,
             module: t.module,
-            requesterCode: t.requesterCode || '—',
-            requesterName: t.requesterName || 'Cán bộ',
-            position: t.stepName || 'CBGV',
-            unit: t.module === 'BUSINESS_TRIP' ? 'Công tác' : t.module === 'ATTENDANCE_ADJUSTMENT' ? 'Giải trình công' : 'Nghỉ phép',
-            type: t.module === 'BUSINESS_TRIP' ? 'Công tác' : t.module === 'ATTENDANCE_ADJUSTMENT' ? 'Giải trình công' : (t.leaveType ? (LEAVE_TYPE_LABELS[t.leaveType] || t.leaveType) : 'Nghỉ phép'),
-            from: t.startDate || t.workDate || '—',
-            to: t.endDate || t.workDate || '—',
-            days: Number(t.totalDays ?? 0),
-            reason: t.reason || t.summary || 'Đề xuất phê duyệt',
-            substitute: t.substituteName || '—',
+            requesterCode: String(readPayloadField(t, ['requesterCode', 'employeeCode']) || ''),
+            requesterName: String(readPayloadField(t, ['requesterName', 'employeeName', 'fullName']) || ''),
+            position: String(readPayloadField(t, ['position', 'title']) || ''),
+            unit: String(readPayloadField(t, ['unitName', 'unit']) || ''),
+            type: t.module === 'BUSINESS_TRIP'
+              ? 'Công tác'
+              : t.module === 'ATTENDANCE_ADJUSTMENT'
+              ? 'Giải trình công'
+              : (LEAVE_TYPE_LABELS[leaveType] || leaveType || 'Nghỉ phép'),
+            from: formatYmd(String(startRaw || workRaw || '')) ,
+            to: formatYmd(String(endRaw || workRaw || '')),
+            days: Number.isFinite(days) ? days : 0,
+            reason: String(reasonRaw || summary || ''),
+            substitute: substituteRaw ? String(substituteRaw) : '',
             submittedAt: formatVnDateTime(t.createdAt),
             status:
               role === 'HR_SPECIALIST'
@@ -261,13 +369,13 @@ export function Leave() {
                 : role === 'RECTOR'
                 ? 'RECTOR_PENDING'
                 : 'DEAN_PENDING',
-            leaveType: t.leaveType,
-            destination: t.destination,
-            workDate: t.workDate,
-            requestedCheckIn: t.requestedCheckIn,
-            requestedCheckOut: t.requestedCheckOut,
-            hasEvidence: t.hasEvidence,
-          }))
+            leaveType: leaveType || undefined,
+            destination: readPayloadField(t, ['destination']) ? String(readPayloadField(t, ['destination'])) : undefined,
+            workDate: workRaw ? formatYmd(String(workRaw)) : undefined,
+            requestedCheckIn: (readPayloadField(t, ['requestedCheckIn', 'adjustedCheckIn', 'checkIn']) as string | null) ?? null,
+            requestedCheckOut: (readPayloadField(t, ['requestedCheckOut', 'adjustedCheckOut', 'checkOut']) as string | null) ?? null,
+            hasEvidence: Boolean(readPayloadField(t, ['hasEvidence', 'evidence', 'evidenceFilename'])),
+          }})
         if (role === 'DEAN') setDeanPending(mappedPending)
         if (role === 'HR_SPECIALIST') setHrPending(mappedPending)
         if (role === 'RECTOR') setRectorPending(mappedPending)
@@ -554,28 +662,20 @@ export function Leave() {
                     </div>
 
                     <div className="flex items-baseline gap-2">
-                      <h4 className="text-base font-bold text-ink">{item.requesterName}</h4>
-                      <span className="text-xs text-muted">({item.requesterCode}) · {item.position}</span>
+                      <h4 className="text-base font-bold text-ink">{item.requesterName || '—'}</h4>
+                      <span className="text-xs text-muted">
+                        {item.requesterCode ? `(${item.requesterCode})` : ''}{item.position ? ` · ${item.position}` : ''}
+                      </span>
                     </div>
 
-                    <div className="text-xs text-slate-600 space-y-1">
-                      <p>
-                        <strong className="text-slate-800">Thời gian nghỉ:</strong> {item.from} → {item.to} (
-                        <span className="font-bold text-brand-700">{item.days} ngày</span>)
-                      </p>
-                      <p>
-                        <strong className="text-slate-800">Lý do:</strong> {item.reason}
-                      </p>
-                      <p className="rounded-lg bg-emerald-50/80 border border-emerald-200 px-3 py-1.5 text-emerald-800 font-medium">
-                        ✓ <strong>Bố trí dạy thay:</strong> {item.substitute}
-                      </p>
-                    </div>
+                    <PendingFacts item={item} />
                   </div>
 
                   <div className="flex sm:flex-col gap-2 shrink-0">
                     <Button
                       size="sm"
                       className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                      disabled={actionStepId !== null}
                       onClick={() => handleDeanApprove(item)}
                     >
                       <Check size={14} /> Duyệt chuyển TCHC
@@ -584,6 +684,7 @@ export function Leave() {
                       size="sm"
                       variant="outline"
                       className="text-amber-600 hover:bg-amber-50 border-amber-200"
+                      disabled={actionStepId !== null}
                       onClick={() => handleDeanReturn(item)}
                     >
                       Trả lại (bổ sung)
@@ -592,6 +693,7 @@ export function Leave() {
                       size="sm"
                       variant="outline"
                       className="text-rose-600 hover:bg-rose-50 border-rose-200"
+                      disabled={actionStepId !== null}
                       onClick={() => handleDeanReject(item)}
                     >
                       Từ chối
@@ -647,27 +749,20 @@ export function Leave() {
                     </div>
 
                     <div className="flex items-baseline gap-2">
-                      <h4 className="text-base font-bold text-ink">{item.requesterName}</h4>
-                      <span className="text-xs text-muted">({item.requesterCode}) · {item.position}</span>
+                      <h4 className="text-base font-bold text-ink">{item.requesterName || '—'}</h4>
+                      <span className="text-xs text-muted">
+                        {item.requesterCode ? `(${item.requesterCode})` : ''}{item.position ? ` · ${item.position}` : ''}
+                      </span>
                     </div>
 
-                    <div className="text-xs text-slate-600 space-y-1">
-                      <p>
-                        <strong className="text-slate-800">Loại phép:</strong> {item.type} ({item.days} ngày: {item.from} → {item.to})
-                      </p>
-                      <p>
-                        <strong className="text-slate-800">Lý do:</strong> {item.reason}
-                      </p>
-                      <p className="text-slate-500">
-                        <strong>Người thay thế:</strong> {item.substitute}
-                      </p>
-                    </div>
+                    <PendingFacts item={item} />
                   </div>
 
                   <div className="flex sm:flex-col gap-2 shrink-0">
                     <Button
                       size="sm"
                       className="bg-brand-600 hover:bg-brand-700 text-white"
+                      disabled={actionStepId !== null}
                       onClick={() => handleHrConfirm(item)}
                     >
                       <CheckCircle2 size={14} /> Chốt Trừ Sổ Phép
@@ -676,6 +771,7 @@ export function Leave() {
                       size="sm"
                       variant="outline"
                       className="text-amber-600 hover:bg-amber-50 border-amber-200"
+                      disabled={actionStepId !== null}
                       onClick={() => handleHrReturn(item)}
                     >
                       Trả lại (bổ sung)
@@ -684,6 +780,7 @@ export function Leave() {
                       size="sm"
                       variant="outline"
                       className="text-rose-600 hover:bg-rose-50 border-rose-200"
+                      disabled={actionStepId !== null}
                       onClick={() => handleHrReject(item)}
                     >
                       Từ chối
@@ -739,28 +836,22 @@ export function Leave() {
                     </div>
 
                     <div className="flex items-baseline gap-2">
-                      <h4 className="text-base font-bold text-ink">{item.requesterName}</h4>
-                      <span className="text-xs text-muted">({item.requesterCode}) · {item.position} · {item.unit}</span>
+                      <h4 className="text-base font-bold text-ink">{item.requesterName || '—'}</h4>
+                      <span className="text-xs text-muted">
+                        {item.requesterCode ? `(${item.requesterCode})` : ''}
+                        {item.position ? ` · ${item.position}` : ''}
+                        {item.unit ? ` · ${item.unit}` : ''}
+                      </span>
                     </div>
 
-                    <div className="text-xs text-slate-600 space-y-1">
-                      <p>
-                        <strong className="text-slate-800">Thời gian công tác:</strong> {item.from} → {item.to} (
-                        <span className="font-bold text-brand-700">{item.days} ngày</span>)
-                      </p>
-                      <p>
-                        <strong className="text-slate-800">Nội dung công tác:</strong> {item.reason}
-                      </p>
-                      <p className="text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded inline-block">
-                        <strong>Ủy quyền điều hành:</strong> {item.substitute}
-                      </p>
-                    </div>
+                    <PendingFacts item={item} />
                   </div>
 
                   <div className="flex sm:flex-col gap-2 shrink-0">
                     <Button
                       size="sm"
                       className="bg-brand-600 hover:bg-brand-700 text-white"
+                      disabled={actionStepId !== null}
                       onClick={() => handleRectorApprove(item)}
                     >
                       <ShieldCheck size={14} /> Phê duyệt hồ sơ
@@ -769,6 +860,7 @@ export function Leave() {
                       size="sm"
                       variant="outline"
                       className="text-amber-600 hover:bg-amber-50 border-amber-200"
+                      disabled={actionStepId !== null}
                       onClick={() => handleRectorReturn(item)}
                     >
                       Trả lại (bổ sung)
@@ -777,6 +869,7 @@ export function Leave() {
                       size="sm"
                       variant="outline"
                       className="text-rose-600 hover:bg-rose-50 border-rose-200"
+                      disabled={actionStepId !== null}
                       onClick={() => handleRectorReject(item)}
                     >
                       Từ chối
@@ -862,7 +955,7 @@ export function Leave() {
                         className="h-7 text-xs text-rose-600 border-rose-200 hover:bg-rose-50"
                         onClick={() => handleCancelMyRequest(r.id)}
                       >
-                        Hủy đơn
+                        {r.rawStatus === 'APPROVED' ? 'Hủy đơn đã duyệt' : 'Hủy đơn'}
                       </Button>
                     )}
                     {r.status === 'done' ? (

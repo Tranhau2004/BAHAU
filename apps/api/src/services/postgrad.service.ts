@@ -245,6 +245,58 @@ export class PostgradService {
     );
   }
 
+  private static isUuid(val?: string | null): boolean {
+    return Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+  }
+
+  private static isGlobalPostgradReader(roles: string[]): boolean {
+    return roles.some((r) => r === "ROLE_HR_OFFICER" || r === "ROLE_RECTOR");
+  }
+
+  private static async scopeLabels(unitsManaged: string[]): Promise<Set<string>> {
+    const labels = new Set<string>();
+    for (const raw of unitsManaged) {
+      const token = String(raw || "").trim();
+      if (!token || this.isUuid(token)) continue;
+      labels.add(token.toLowerCase());
+    }
+    const ids = unitsManaged.filter((u) => this.isUuid(u));
+    if (ids.length === 0) return labels;
+    try {
+      const units = await prisma.organizationalUnit.findMany({
+        where: { id: { in: ids } },
+        select: { name: true, code: true },
+      });
+      for (const unit of units) {
+        if (unit.name) labels.add(unit.name.toLowerCase());
+        if (unit.code) labels.add(unit.code.toLowerCase());
+      }
+    } catch {
+      // Unresolved unit ids do not grant university-wide access.
+    }
+    return labels;
+  }
+
+  private static textInLabels(value: string | undefined | null, labels: Set<string>): boolean {
+    const name = (value || "").trim().toLowerCase();
+    if (!name || labels.size === 0) return false;
+    for (const label of labels) {
+      if (label.length < 2) continue;
+      if (name === label || name.includes(label)) return true;
+    }
+    return false;
+  }
+
+  private static async assertPostgradUnitScope(student: PostgradStudentDto, currentUser: any): Promise<void> {
+    const roles: string[] = currentUser?.roles ?? [];
+    if (!roles.includes("ROLE_UNIT_HEAD") || this.isGlobalPostgradReader(roles)) return;
+    if (this.isPostgradParticipant(student, currentUser)) return;
+    const labels = await this.scopeLabels(currentUser?.unitsManaged ?? []);
+    if (!this.textInLabels(student.departmentName, labels)) {
+      throw new AppError(403, "FORBIDDEN", "Bạn chỉ được xem hồ sơ Sau đại học thuộc đơn vị mình quản lý.");
+    }
+  }
+
   private static isPostgradParticipant(student: PostgradStudentDto, currentUser: any): boolean {
     return Boolean(
       (currentUser?.employeeId &&
@@ -272,15 +324,12 @@ export class PostgradService {
       list = list.filter((s) => this.isPostgradParticipant(s, currentUser));
     } else if (
       currentUser?.roles?.includes("ROLE_UNIT_HEAD") &&
-      !currentUser.roles.some((r: string) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r))
+      !this.isGlobalPostgradReader(currentUser.roles)
     ) {
-      // Scope to unitsManaged for ROLE_UNIT_HEAD
-      const managedUnits: string[] = currentUser?.unitsManaged ?? [];
-      if (managedUnits.length > 0) {
-        list = list.filter((s) =>
-          managedUnits.some((u) => s.departmentName?.toLowerCase().includes(u.toLowerCase()) || u === s.departmentName)
-        );
-      }
+      const labels = await this.scopeLabels(currentUser?.unitsManaged ?? []);
+      list = list.filter(
+        (s) => this.isPostgradParticipant(s, currentUser) || this.textInLabels(s.departmentName, labels)
+      );
     }
 
     if (filter?.degreeLevel) {
@@ -329,6 +378,9 @@ export class PostgradService {
       )
     ) {
       throw new AppError(403, "FORBIDDEN", "Bạn không có quyền xem hồ sơ học viên Sau đại học này.");
+    }
+    if (currentUser) {
+      await this.assertPostgradUnitScope(student, currentUser);
     }
     return student;
   }
@@ -794,8 +846,12 @@ export class PostgradService {
     }
 
     const sanitize = (text: string) => {
-      if (isUnicode) return text;
-      return text
+      const redacted = (text || "")
+        .replace(/WorkloadService/g, "khối lượng công tác")
+        .replace(/PayrollService/g, "tiền lương")
+        .replace(/KpiService/g, "đánh giá thi đua");
+      if (isUnicode) return redacted;
+      return redacted
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .replace(/đ/g, "d")
@@ -819,7 +875,11 @@ export class PostgradService {
       font: fontBold,
       color: rgb(0.1, 0.2, 0.4),
     });
-    page.drawText(sanitize(`Số: ${student.degreeResolutionNumber || `${new Date().getFullYear()}/QĐ-ĐHKTĐN`}`), {
+    page.drawText(
+      sanitize(
+        `Số: ${student.degreeResolutionNumber || `SDH-${student.studentCode}-${new Date().getFullYear()}`}`
+      ),
+      {
       x: 45,
       y: height - 68,
       size: 8.5,

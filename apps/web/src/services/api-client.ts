@@ -1020,6 +1020,8 @@ class ApiClient {
       hours: number
       dayType: 'WEEKDAY' | 'WEEKEND' | 'HOLIDAY'
       customHourlyRate?: number
+      month?: number
+      year?: number
     }) => {
       return await this.request('/api/v1/overtime/estimate', {
         method: 'POST',

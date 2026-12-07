@@ -61,6 +61,17 @@ function getVnMonthYear(): { month: number; year: number } {
   return { month: m, year: y }
 }
 
+function incompleteDayLabel(
+  checkIn?: string | null,
+  checkOut?: string | null
+): string {
+  const hasIn = Boolean(checkIn)
+  const hasOut = Boolean(checkOut)
+  if (hasIn && !hasOut) return 'Thiếu giờ ra (0 công)'
+  if (!hasIn && hasOut) return 'Thiếu giờ vào (0 công)'
+  return 'Ngày chưa hoàn tất (0 công)'
+}
+
 function getVnDateStr(): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Ho_Chi_Minh',
@@ -308,30 +319,28 @@ export default function AttendanceManagePage() {
   const totalLate = filteredItems.reduce((acc, it) => acc + it.lateCount, 0)
 
   const renderDailyStatusBadge = (rec: AttendanceRecordDto) => {
-    const isTodayInShift =
-      rec.workDate === todayVn && Boolean(rec.checkInTime) && !Boolean(rec.checkOutTime)
-    const isMissingPunch =
-      rec.workDate !== todayVn && Boolean(rec.checkInTime) !== Boolean(rec.checkOutTime)
+    const hasIn = Boolean(rec.checkInTime)
+    const hasOut = Boolean(rec.checkOutTime)
+    const inShiftToday = rec.workDate === todayVn && hasIn && !hasOut
+    const dayComplete = hasIn && hasOut
+    const excused =
+      rec.status === 'ON_LEAVE' ||
+      rec.status === 'BUSINESS_TRIP' ||
+      rec.status === 'HOLIDAY' ||
+      rec.status === 'WEEKEND'
 
-    if (isTodayInShift) {
+    if (inShiftToday) {
       return (
         <span className="inline-flex items-center rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-inset ring-blue-600/20">
           Đang trong ca
         </span>
       )
     }
-    // Past day with check-in but no check-out → missing punch-out, 0 payable hours
-    if (isMissingPunch && Boolean(rec.checkInTime) && !Boolean(rec.checkOutTime)) {
+    // Single punch is 0 payable days (isSinglePunch), including when status is still PRESENT.
+    if (!excused && !dayComplete && !(rec.status === 'ABSENT' && !hasIn && !hasOut)) {
       return (
         <span className="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-600/20">
-          Thiếu giờ ra (0 công)
-        </span>
-      )
-    }
-    if (isMissingPunch && rec.status === 'ABSENT') {
-      return (
-        <span className="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-600/20">
-          Thiếu lượt chấm
+          {incompleteDayLabel(rec.checkInTime, rec.checkOutTime)}
         </span>
       )
     }

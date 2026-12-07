@@ -166,6 +166,7 @@ function UpdateContactForm({ profile, onUpdated }: { profile: EmployeeProfileDat
 
 // --- Self-service: Change Password ---
 function ChangePasswordForm() {
+  const { logout } = useAuth()
   const [form, setForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' })
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
@@ -176,8 +177,12 @@ function ChangePasswordForm() {
       setMsg({ type: 'error', text: 'Xác nhận mật khẩu mới không khớp.' })
       return
     }
-    if (form.newPassword.length < 8) {
-      setMsg({ type: 'error', text: 'Mật khẩu mới tối thiểu 8 ký tự.' })
+    if (form.newPassword === form.currentPassword) {
+      setMsg({ type: 'error', text: 'Mật khẩu mới phải khác mật khẩu hiện tại.' })
+      return
+    }
+    if (form.newPassword.length < 8 || !/[A-Za-z]/.test(form.newPassword) || !/\d/.test(form.newPassword)) {
+      setMsg({ type: 'error', text: 'Mật khẩu mới tối thiểu 8 ký tự và phải gồm cả chữ cái lẫn chữ số.' })
       return
     }
     setSaving(true)
@@ -195,6 +200,7 @@ function ChangePasswordForm() {
       if (res.ok && json?.success) {
         setMsg({ type: 'success', text: 'Đổi mật khẩu thành công. Vui lòng đăng nhập lại.' })
         setForm({ currentPassword: '', newPassword: '', confirmPassword: '' })
+        await logout()
       } else {
         setMsg({ type: 'error', text: json?.error?.message || `Đổi mật khẩu thất bại (HTTP ${res.status}).` })
       }
@@ -430,13 +436,10 @@ export function Profile({ role: _role }: { role?: Role }) {
             </Card>
           </div>
 
-          {/* Self-Service Actions */}
-          {profile && (
-            <div className="grid gap-6 lg:grid-cols-2">
-              <UpdateContactForm profile={profile} onUpdated={loadProfile} />
-              <ChangePasswordForm />
-            </div>
-          )}
+          <div className="mt-6 grid gap-6 lg:grid-cols-2">
+            {profile ? <UpdateContactForm profile={profile} onUpdated={loadProfile} /> : null}
+            {isAuthenticated ? <ChangePasswordForm /> : null}
+          </div>
         </>
       )}
     </div>

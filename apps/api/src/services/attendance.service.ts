@@ -4,6 +4,7 @@ import { prisma, AttendanceStatus, Prisma } from "@bahau/database";
 import { AppError } from "../middlewares/error.middleware.js";
 import { UnitService } from "./unit.service.js";
 import { WorkflowService } from "./workflow.service.js";
+import { PayrollService } from "./payroll.service.js";
 import {
   AttendancePolicyService,
   computeCanonicalPunchPayloadHash,
@@ -102,6 +103,15 @@ function formatWorkDateStr(workDate: Date | string): string {
     return workDate.slice(0, 10);
   }
   return workDate.toISOString().split("T")[0]!;
+}
+
+/** Bộ luật Lao động — ngày lễ dương lịch cố định (MM-DD). Khớp lịch nghỉ ở leave.service. */
+const FIXED_VN_HOLIDAYS = new Set(["01-01", "04-30", "05-01", "09-02"]);
+
+const PROTECTED_PUNCH_STATUSES = ["ON_LEAVE", "HOLIDAY", "BUSINESS_TRIP"] as const;
+
+function isProtectedPunchStatus(status: string | null | undefined): boolean {
+  return PROTECTED_PUNCH_STATUSES.includes(status as (typeof PROTECTED_PUNCH_STATUSES)[number]);
 }
 
 type RecordWithPunchEvents = {
@@ -298,6 +308,27 @@ export class AttendanceService {
       }
     }
     return outVn.hour < 17;
+  }
+
+  /** Ngày lễ cố định (workDate UTC midnight = ngày lịch VN). */
+  private static isFixedVnHoliday(workDate: Date): boolean {
+    const monthDay = `${String(workDate.getUTCMonth() + 1).padStart(2, "0")}-${String(workDate.getUTCDate()).padStart(2, "0")}`;
+    return FIXED_VN_HOLIDAYS.has(monthDay);
+  }
+
+  /** Parent unit plus every descendant. Always keeps the requested id even if the lookup omits the root. */
+  private static async expandUnitScope(unitId: string): Promise<string[]> {
+    const descendants = await UnitService.getDescendantUnitIds(unitId);
+    if (descendants.includes(unitId)) return descendants;
+    return [unitId, ...descendants];
+  }
+
+  /**
+   * Attendance changed a payable month. Drop the draft payroll snapshot after the attendance transaction commits.
+   * Failure here must not roll back the attendance write.
+   */
+  private static schedulePayrollDraftInvalidation(month: number, year: number): void {
+    void PayrollService.invalidateDraftPeriod(month, year).catch(() => {});
   }
 
   private static getMonthBoundaries(month: number, year: number): {
@@ -692,6 +723,11 @@ export class AttendanceService {
           }
           break;
         case "ABSENT":
+          // One-sided punch is an incomplete day (0 payable), same as PRESENT/LATE/EARLY_LEAVE isSinglePunch.
+          // A full absence (no punches) still counts as unpaid.
+          if (isSinglePunch) {
+            break;
+          }
           if (!this.isDateInRanges(rec.workDate, unpaidLeaveRanges)) {
             unpaidLeaveDays += 1;
           }
@@ -919,7 +955,7 @@ export class AttendanceService {
             throw new AppError(403, "FORBIDDEN", "Bạn không có quyền truy cập bảng công đơn vị này.");
           }
         }
-        targetUnitIds = [unitId];
+        targetUnitIds = await this.expandUnitScope(unitId);
       } else {
         const allUnits = new Set<string>();
         for (const managedId of currentUser.unitsManaged) {
@@ -930,8 +966,8 @@ export class AttendanceService {
         targetUnitIds = Array.from(allUnits);
       }
     } else if (unitId) {
-      // Global HR / Rector: expand descendants so sub-units are included
-      targetUnitIds = Array.from(await UnitService.getDescendantUnitIds(unitId));
+      // Global HR / Rector: parent unitId includes every descendant, same expansion as unit heads.
+      targetUnitIds = await this.expandUnitScope(unitId);
     }
 
     try {
@@ -1233,7 +1269,7 @@ export class AttendanceService {
     const batchId = input.batchId || `BATCH_${Date.now()}`;
 
     try {
-      return await withConcurrencyRetry(() =>
+      const imported = await withConcurrencyRetry(() =>
         prisma.$transaction(async (tx) => {
           // Level 1 lock: Period FOR SHARE
           const period = await this.getOrCreatePeriod(input.month, input.year, tx, "SHARE");
@@ -1370,15 +1406,11 @@ export class AttendanceService {
             },
           });
 
-          // Best-effort: invalidate DRAFT payroll snapshots for this period
-          (prisma as any).payrollPeriod?.updateMany?.({
-            where: { month: input.month, year: input.year, status: { in: ["DRAFT", "CALCULATED"] } },
-            data: { snapshot: Prisma.DbNull, revision: { increment: 1 } },
-          }).catch(() => {});
-
           return { importedCount, batchId };
         })
       );
+      this.schedulePayrollDraftInvalidation(input.month, input.year);
+      return imported;
     } catch (err: any) {
       if (err instanceof AppError) throw err;
       if (isDbConnectionError(err)) {
@@ -1405,7 +1437,7 @@ export class AttendanceService {
     }
 
     try {
-      return await withConcurrencyRetry(() =>
+      const locked = await withConcurrencyRetry(() =>
         prisma.$transaction(async (tx) => {
           // Level 1 exclusive lock: waits for all in-flight punch/import/adjustment transactions to finish
           const period = await this.getOrCreatePeriod(input.month, input.year, tx, "UPDATE");
@@ -1455,15 +1487,11 @@ export class AttendanceService {
             },
           });
 
-          // Best-effort: invalidate DRAFT payroll snapshots for this period
-          (prisma as any).payrollPeriod?.updateMany?.({
-            where: { month: input.month, year: input.year, status: { in: ["DRAFT", "CALCULATED"] } },
-            data: { snapshot: Prisma.DbNull, revision: { increment: 1 } },
-          }).catch(() => {});
-
           return this.mapPeriodDto(updated);
         })
       );
+      this.schedulePayrollDraftInvalidation(input.month, input.year);
+      return locked;
     } catch (err: any) {
       if (err instanceof AppError) throw err;
       if (isDbConnectionError(err)) {
@@ -1725,7 +1753,7 @@ export class AttendanceService {
       } else if (periodWithFlag.isLocked) {
         reasonCode = "PERIOD_LOCKED";
         reasonMessage = `Kỳ công tháng ${month}/${year} đã khóa, không thể chấm công mới.`;
-      } else if (todayRecord?.status === "HOLIDAY") {
+      } else if (todayRecord?.status === "HOLIDAY" || this.isFixedVnHoliday(workDateUtc)) {
         reasonCode = "HOLIDAY";
         reasonMessage = "Hôm nay là ngày nghỉ lễ theo quy định.";
       } else if (todayRecord?.status === "ON_LEAVE" || approvedLeave) {
@@ -1885,7 +1913,7 @@ export class AttendanceService {
         this.getVnDateParts(serverNow);
 
       // 5. Atomic transaction with canonical locking & bounded concurrency retry
-      return await withConcurrencyRetry(
+      const punchResult = await withConcurrencyRetry(
         () =>
           prisma.$transaction(async (tx) => {
             // Level 1 lock: Period FOR SHARE
@@ -1993,11 +2021,9 @@ export class AttendanceService {
               }),
             ]);
 
-            const hasExistingProtectedStatus =
-              existing !== null &&
-              ["ON_LEAVE", "HOLIDAY", "BUSINESS_TRIP"].includes(existing.status);
-
-            if (hasExistingProtectedStatus) {
+            // Leave / trip / holiday reject with the same 409 whether or not a row already exists.
+            // Do not return ALREADY_RECORDED — that looked like a successful punch.
+            if (existing !== null && isProtectedPunchStatus(existing.status)) {
               throw new AppError(
                 409,
                 "RESOURCE_CONFLICT",
@@ -2019,16 +2045,27 @@ export class AttendanceService {
                 "Bạn đang có lịch công tác đã được phê duyệt trong ngày hôm nay nên không thể chấm công mới."
               );
             }
+            if (this.isFixedVnHoliday(workDate)) {
+              throw new AppError(
+                409,
+                "RESOURCE_CONFLICT",
+                "Hôm nay là ngày nghỉ lễ theo quy định, không thể chấm công."
+              );
+            }
 
             const receiptId = randomUUID();
 
             // --- ACTION: IN ---
             if (input.action === "IN") {
-              const isProtectedStatus =
-                existing !== null &&
-                ["ON_LEAVE", "HOLIDAY", "BUSINESS_TRIP"].includes(existing.status);
+              if (existing && isProtectedPunchStatus(existing.status)) {
+                throw new AppError(
+                  409,
+                  "RESOURCE_CONFLICT",
+                  "Ngày làm việc này đã được ghi nhận là nghỉ phép/công tác/ngày lễ, không thể chấm công."
+                );
+              }
 
-              if (existing && (isProtectedStatus || existing.checkInTime)) {
+              if (existing && existing.checkInTime) {
                 const existingInEvent = existing.punchEvents.find((e) => e.action === "IN") ?? null;
                 const source = existing.deviceSource || "LEGACY";
                 const responsePayload: AttendancePunchResponseDto = {
@@ -2067,9 +2104,12 @@ export class AttendanceService {
                 return responsePayload;
               }
 
-              const initialStatus = this.isLateTime(serverNow)
-                ? ("LATE" as AttendanceStatus)
-                : ("PRESENT" as AttendanceStatus);
+              // Checkout is still missing, so this is not a completed PRESENT/LATE day.
+              // classifyAttendanceStatus → ABSENT + missingPunch (0h). A later OUT reclassifies.
+              const openPunch = this.classifyAttendanceStatus(
+                serverNow,
+                existing?.checkOutTime ?? null
+              );
 
               const record = existing
                 ? await tx.attendanceRecord.update({
@@ -2077,7 +2117,8 @@ export class AttendanceService {
                     data: {
                       periodId: period.id,
                       checkInTime: serverNow,
-                      status: initialStatus,
+                      status: openPunch.status,
+                      rawWorkingHours: new Prisma.Decimal(openPunch.hours),
                       deviceSource: "WEB_IP_GEO",
                     },
                   })
@@ -2087,9 +2128,9 @@ export class AttendanceService {
                       periodId: period.id,
                       workDate,
                       checkInTime: serverNow,
-                      status: initialStatus,
+                      status: openPunch.status,
                       deviceSource: "WEB_IP_GEO",
-                      rawWorkingHours: new Prisma.Decimal(0),
+                      rawWorkingHours: new Prisma.Decimal(openPunch.hours),
                     },
                   });
 
@@ -2171,10 +2212,14 @@ export class AttendanceService {
               );
             }
 
-            const isProtectedStatus = ["ON_LEAVE", "HOLIDAY", "BUSINESS_TRIP"].includes(
-              existing.status
-            );
-            if (isProtectedStatus || existing.checkOutTime) {
+            if (isProtectedPunchStatus(existing.status)) {
+              throw new AppError(
+                409,
+                "RESOURCE_CONFLICT",
+                "Ngày làm việc này đã được ghi nhận là nghỉ phép/công tác/ngày lễ, không thể chấm công."
+              );
+            }
+            if (existing.checkOutTime) {
               const existingOutEvent = existing.punchEvents.find((e) => e.action === "OUT") ?? null;
               const source = existing.deviceSource || "LEGACY";
               const responsePayload: AttendancePunchResponseDto = {
@@ -2293,16 +2338,14 @@ export class AttendanceService {
               },
             });
 
-            // Best-effort: invalidate DRAFT payroll snapshots for this period
-            (prisma as any).payrollPeriod?.updateMany?.({
-              where: { month, year, status: { in: ["DRAFT", "CALCULATED"] } },
-              data: { snapshot: Prisma.DbNull, revision: { increment: 1 } },
-            }).catch(() => {});
-
             return responsePayload;
           }),
         { maxAttempts: 3, retryOnUniqueConflict: true }
       );
+      if (punchResult.outcome === "RECORDED") {
+        this.schedulePayrollDraftInvalidation(month, year);
+      }
+      return punchResult;
     } catch (err: any) {
       if (err instanceof AppError) throw err;
       if (isDbConnectionError(err)) {

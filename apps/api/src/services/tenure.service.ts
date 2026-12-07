@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
-import { prisma } from "@bahau/database";
+import { prisma, EmploymentEventType } from "@bahau/database";
 import { AppError } from "../middlewares/error.middleware.js";
 import { PkiService } from "./pki.service.js";
 import { PayrollService, DEFAULT_FACULTY_MEMBERS } from "./payroll.service.js";
@@ -454,6 +454,55 @@ export class TenureService {
     );
   }
 
+  private static isGlobalTenureReader(roles: string[]): boolean {
+    return roles.some((r) => r === "ROLE_HR_OFFICER" || r === "ROLE_RECTOR");
+  }
+
+  /** Resolve unitsManaged (UUID or name) to labels. UUID-only scope stays closed if the directory cannot be read. */
+  private static async scopeLabels(unitsManaged: string[]): Promise<Set<string>> {
+    const labels = new Set<string>();
+    for (const raw of unitsManaged) {
+      const token = String(raw || "").trim();
+      if (!token || this.isUuid(token)) continue;
+      labels.add(token.toLowerCase());
+    }
+    const ids = unitsManaged.filter((u) => this.isUuid(u));
+    if (ids.length === 0) return labels;
+    try {
+      const units = await prisma.organizationalUnit.findMany({
+        where: { id: { in: ids } },
+        select: { name: true, code: true },
+      });
+      for (const unit of units) {
+        if (unit.name) labels.add(unit.name.toLowerCase());
+        if (unit.code) labels.add(unit.code.toLowerCase());
+      }
+    } catch {
+      // Fail closed: unresolved UUIDs are not treated as "all units".
+    }
+    return labels;
+  }
+
+  private static textInLabels(value: string | undefined | null, labels: Set<string>): boolean {
+    const name = (value || "").trim().toLowerCase();
+    if (!name || labels.size === 0) return false;
+    for (const label of labels) {
+      if (label.length < 2) continue;
+      if (name === label || name.includes(label)) return true;
+    }
+    return false;
+  }
+
+  private static async assertTenureUnitScope(app: TenureApplicationDto, currentUser: any): Promise<void> {
+    const roles = this.getUserRoles(currentUser);
+    if (!roles.includes("ROLE_UNIT_HEAD") || this.isGlobalTenureReader(roles)) return;
+    if (this.isTenureOwner(app, currentUser)) return;
+    const labels = await this.scopeLabels(currentUser?.unitsManaged ?? []);
+    if (!this.textInLabels(app.unitName, labels)) {
+      throw new AppError(403, "FORBIDDEN", "Bạn chỉ được xem hồ sơ xét chức danh thuộc đơn vị mình quản lý.");
+    }
+  }
+
   /**
    * Lấy danh sách hồ sơ xét chức danh có bộ lọc và phân trang an toàn
    */
@@ -470,30 +519,9 @@ export class TenureService {
           throw new AppError(403, "FORBIDDEN", "Bạn không có quyền truy cập danh sách hồ sơ xét chức danh.");
         }
         list = list.filter((a) => this.isTenureOwner(a, currentUser));
-      } else if (roles.includes("ROLE_UNIT_HEAD") && !roles.some((r) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r))) {
-        // Scope to unitsManaged for ROLE_UNIT_HEAD (match unit name or id)
-        const managedUnits: string[] = currentUser?.unitsManaged ?? [];
-        if (managedUnits.length > 0) {
-          list = list.filter((a) =>
-            managedUnits.some(
-              (uid) =>
-                a.unitName?.toLowerCase().includes(uid.toLowerCase()) ||
-                a.employeeId?.includes(uid) ||
-                uid === a.employeeId
-            )
-          );
-          // Also filter by unit name if unitsManaged contains names (simple heuristic: check if uuid)
-          const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-          const unitIds = managedUnits.filter((u) => UUID_REGEX.test(u));
-          const unitNames = managedUnits.filter((u) => !UUID_REGEX.test(u));
-          if (unitIds.length > 0 || unitNames.length > 0) {
-            list = list.filter((a) => {
-              if (unitNames.some((name) => a.unitName?.toLowerCase().includes(name.toLowerCase()))) return true;
-              // For unitIds: in-memory we can only match by unitName; leave open if no names known
-              return unitIds.length > 0;
-            });
-          }
-        }
+      } else if (roles.includes("ROLE_UNIT_HEAD") && !this.isGlobalTenureReader(roles)) {
+        const labels = await this.scopeLabels(currentUser?.unitsManaged ?? []);
+        list = list.filter((a) => this.isTenureOwner(a, currentUser) || this.textInLabels(a.unitName, labels));
       }
     }
 
@@ -542,6 +570,7 @@ export class TenureService {
       if (roles.length > 0 && !this.hasTenureReadRole(roles) && !this.isTenureOwner(app, currentUser)) {
         throw new AppError(403, "FORBIDDEN", "Bạn chỉ được phép xem hồ sơ xét chức danh của chính mình.");
       }
+      await this.assertTenureUnitScope(app, currentUser);
     }
     return app;
   }
@@ -796,6 +825,8 @@ export class TenureService {
       if (!app) {
         throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ xét chức danh.");
       }
+
+      await this.assertTenureUnitScope(app, _currentUser);
 
       if (this.isTenureOwner(app, _currentUser)) {
         throw new AppError(403, "FORBIDDEN", "Không được phép tự biểu quyết cho hồ sơ xét chức danh của chính mình.");
@@ -1063,28 +1094,35 @@ export class TenureService {
             data: { salaryCoefficient: newSalaryCoeff },
           });
 
-          await tx.employmentEvent.create({
-            data: {
-              employeeId: dbEmployee.id,
-              eventType: "PROMOTED",
-              decisionNumber: resolutionNumber,
-              decisionDate: new Date(),
-              effectiveDate: new Date(),
-              note: `Bổ nhiệm chức danh ${app.targetCareerClass} theo QĐ ${resolutionNumber} ký bởi ${signerName}`,
-            },
-          });
+          if (EmploymentEventType?.PROMOTED) {
+            await tx.employmentEvent.create({
+              data: {
+                employeeId: dbEmployee.id,
+                eventType: EmploymentEventType.PROMOTED,
+                decisionNumber: resolutionNumber,
+                decisionDate: new Date(),
+                effectiveDate: new Date(),
+                note: `Bổ nhiệm chức danh ${app.targetCareerClass} theo QĐ ${resolutionNumber} ký bởi ${signerName}`,
+              },
+            });
+          }
         });
-
-        // Invalidate payroll draft (best-effort)
-        const vnNow2 = new Date(Date.now() + 7 * 60 * 60 * 1000);
-        try {
-          await (PayrollService as any).invalidateDraftPeriod?.(vnNow2.getUTCMonth() + 1, vnNow2.getUTCFullYear());
-        } catch { /* ignore */ }
       } catch (err) {
-        console.warn(
-          "[TenureService] Prisma sync skipped (DB unreachable or offline):",
-          (err as Error)?.message
+        if (err instanceof AppError) throw err;
+        throw new AppError(
+          503,
+          "DATABASE_UNAVAILABLE",
+          "Không thể ghi nhận quyết định bổ nhiệm vào hồ sơ nhân sự. Thao tác đã dừng để tránh trạng thái thành công giả."
         );
+      }
+
+      const vnNow2 = new Date(Date.now() + 7 * 60 * 60 * 1000);
+      if (typeof PayrollService.invalidateDraftPeriod === "function") {
+        try {
+          await PayrollService.invalidateDraftPeriod(vnNow2.getUTCMonth() + 1, vnNow2.getUTCFullYear());
+        } catch {
+          // Draft invalidation is best-effort; the appointment record itself already persisted or will fail closed below.
+        }
       }
 
       const appointedApp: TenureApplicationDto = {
@@ -1149,6 +1187,7 @@ export class TenureService {
       ) {
         throw new AppError(403, "FORBIDDEN", "Bạn không có quyền tải Quyết định bổ nhiệm của cán bộ khác.");
       }
+      await this.assertTenureUnitScope(app, currentUser);
     }
 
     if (app.status !== "APPOINTED" || !app.pkiSignature) {

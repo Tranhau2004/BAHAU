@@ -209,13 +209,33 @@ async function runPayrollEngineTests() {
     assert.ok(payrollFixture, "An unused sample payroll period is required");
     const { month, year } = payrollFixture;
 
-    // 6.1 Calculate full period -> DRAFT
+    // 6.1 Calculate while attendance is still unlocked so missing timesheets use standard days.
     const periodDetail = await PayrollService.calculateFullPeriod(month, year, true);
     assert.strictEqual(periodDetail.status, "DRAFT");
     assert.ok(periodDetail.totalEmployees >= 5);
     assert.ok(periodDetail.totalGrossPayout > 50000000);
     assert.ok(periodDetail.totalNetPayout > 40000000);
     console.log(`   ✓ Full period calculated (DRAFT): ${periodDetail.totalEmployees} employees, Net Payout: ${periodDetail.totalNetPayout.toLocaleString("vi-VN")}đ`);
+
+    const monthStart = new Date(Date.UTC(year, month - 1, 1));
+    const monthEnd = new Date(Date.UTC(year, month, 0));
+    await prisma.attendancePeriod.upsert({
+      where: { year_month: { year, month } },
+      create: {
+        month,
+        year,
+        startDate: monthStart,
+        endDate: monthEnd,
+        standardWorkingDays: 22,
+        isLocked: true,
+        lockedAt: new Date(),
+        note: "Test fixture: attendance locked after snapshot, before submit",
+      },
+      update: {
+        isLocked: true,
+        lockedAt: new Date(),
+      },
+    });
 
     // 6.2 Submit period -> SUBMITTED
     const submitted = await PayrollService.submitPeriod(month, year, "Trưởng phòng KHTC");

@@ -133,6 +133,8 @@ export const EstimateOvertimeInputSchema = z.object({
   hours: z.coerce.number().min(0.5, "Tối thiểu 0.5 giờ tăng ca").max(12, "Tối đa 12 giờ tăng ca mỗi phiếu"),
   dayType: OvertimeDayTypeEnum.default("WEEKDAY"),
   customHourlyRate: z.coerce.number().positive().max(2_000_000).optional(),
+  month: z.coerce.number().int().min(1).max(12).optional(),
+  year: z.coerce.number().int().min(2000).max(2100).optional(),
 });
 export type EstimateOvertimeInput = z.infer<typeof EstimateOvertimeInputSchema>;
 

@@ -131,10 +131,13 @@ function ManagementDashboard({ role, rawRoles }: { role: string; rawRoles: strin
     )}
     {(role === "SYSTEM_ADMIN" || isRector) && (
       <Card className="p-5">
-        <p className="text-sm text-muted">
-          Để xem chi tiết quỹ lương tổng hợp, vui lòng truy cập{' '}
-          <Link href="/payroll" className="font-semibold text-brand-600 hover:underline">Tính lương &amp; BHXH</Link>.
+        <h3 className="text-sm font-bold text-ink">Quỹ lương tổng hợp</h3>
+        <p className="mt-2 text-sm text-muted">
+          Bàn làm việc chưa có số liệu quỹ lương cho kỳ này.
         </p>
+        <Link href="/payroll" className="mt-3 inline-flex text-sm font-semibold text-brand-600 hover:underline">
+          Mở Tính lương &amp; BHXH
+        </Link>
       </Card>
     )}
     <Navigation links={links} />

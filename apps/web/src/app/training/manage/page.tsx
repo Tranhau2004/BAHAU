@@ -59,7 +59,6 @@ interface CertificateAdminItem {
 
 export default function TrainingManagePage() {
   const { user } = useAuth();
-  const isUnitHead = (user?.roles?.includes("ROLE_UNIT_HEAD") ?? false) && !(user?.roles?.some((r) => ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"].includes(r)) ?? false);
   const [certificates, setCertificates] = useState<CertificateAdminItem[]>([]);
   const [employees, setEmployees] = useState<{ id: string; fullName: string; employeeCode: string }[]>([]);
   const [certLoadState, setCertLoadState] = useState<"loading" | "error" | "ready">("loading");
@@ -89,6 +88,10 @@ export default function TrainingManagePage() {
   const [courseProvider, setCourseProvider] = useState("Trường Đại học Kiến trúc Đà Nẵng");
   const [courseStartDate, setCourseStartDate] = useState(() => getVnTodayDate());
   const [courseEndDate, setCourseEndDate] = useState(() => getVnTodayDate());
+  const [courseMaxParticipants, setCourseMaxParticipants] = useState("");
+  const [courseCommitmentMonths, setCourseCommitmentMonths] = useState("");
+  const canVerifyCertificate =
+    user?.roles?.some((r) => r === "ROLE_HR_OFFICER" || r === "ROLE_RECTOR") ?? false;
   const [participantCourseId, setParticipantCourseId] = useState("");
   const [participantEmployeeId, setParticipantEmployeeId] = useState("");
   const [participantStatus, setParticipantStatus] = useState<"REGISTERED" | "APPROVED" | "IN_PROGRESS" | "COMPLETED" | "FAILED" | "DROPPED">("COMPLETED");
@@ -240,8 +243,14 @@ export default function TrainingManagePage() {
   const handleCreateCourse = async (e: React.FormEvent) => {
     e.preventDefault();
     setMessage(null);
+    if (courseEndDate < courseStartDate) {
+      setMessage({ type: "error", text: "Ngày kết thúc phải bằng hoặc sau ngày bắt đầu." });
+      return;
+    }
     setIsSubmitting(true);
     try {
+      const maxParticipants = courseMaxParticipants.trim() ? Number(courseMaxParticipants) : undefined;
+      const commitmentMonths = courseCommitmentMonths.trim() ? Number(courseCommitmentMonths) : undefined;
       const res = await authFetch("/api/v1/training/courses", {
         method: "POST",
         body: JSON.stringify({
@@ -251,6 +260,8 @@ export default function TrainingManagePage() {
           provider: courseProvider.trim(),
           startDate: courseStartDate,
           endDate: courseEndDate,
+          ...(maxParticipants != null && Number.isInteger(maxParticipants) ? { maxParticipants } : {}),
+          ...(commitmentMonths != null && Number.isInteger(commitmentMonths) ? { commitmentMonths } : {}),
         }),
       });
       if (!res.ok) {
@@ -625,8 +636,31 @@ export default function TrainingManagePage() {
                 <input
                   type="date"
                   aria-label="Ngày kết thúc khóa học"
+                  min={courseStartDate}
                   value={courseEndDate}
                   onChange={(e) => setCourseEndDate(e.target.value)}
+                  className="border border-gray-300 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <input
+                  type="number"
+                  min={1}
+                  max={1000}
+                  placeholder="Sĩ số tối đa"
+                  aria-label="Sĩ số tối đa"
+                  value={courseMaxParticipants}
+                  onChange={(e) => setCourseMaxParticipants(e.target.value)}
+                  className="border border-gray-300 rounded-lg px-3 py-2"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  max={120}
+                  placeholder="Tháng cam kết"
+                  aria-label="Số tháng cam kết"
+                  value={courseCommitmentMonths}
+                  onChange={(e) => setCourseCommitmentMonths(e.target.value)}
                   className="border border-gray-300 rounded-lg px-3 py-2"
                 />
               </div>
@@ -835,7 +869,7 @@ export default function TrainingManagePage() {
                       )}
                     </td>
                     <td className="px-6 py-4 text-right">
-                      {!isUnitHead && (
+                      {canVerifyCertificate && (
                         <button
                           onClick={() => {
                             setSelectedCert(cert);

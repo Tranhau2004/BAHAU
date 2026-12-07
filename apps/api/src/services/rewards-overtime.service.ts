@@ -83,6 +83,21 @@ async function resolveAllowedUnitIds(currentUser: AuthUser): Promise<string[] | 
   return [];
 }
 
+function currentVnMonthYear(): { month: number; year: number } {
+  const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  return { month: vnNow.getUTCMonth() + 1, year: vnNow.getUTCFullYear() };
+}
+
+function resolveEstimatePeriod(month?: number, year?: number): { month: number; year: number } {
+  const current = currentVnMonthYear();
+  const resolvedMonth = Number(month);
+  const resolvedYear = Number(year);
+  return {
+    month: Number.isInteger(resolvedMonth) && resolvedMonth >= 1 && resolvedMonth <= 12 ? resolvedMonth : current.month,
+    year: Number.isInteger(resolvedYear) && resolvedYear >= 2000 && resolvedYear <= 2100 ? resolvedYear : current.year,
+  };
+}
+
 function parseDateParts(isoDate?: string): { date: Date; month: number; year: number; ymd: string } {
   if (isoDate) {
     const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate.trim());
@@ -1102,13 +1117,7 @@ export class RewardsOvertimeService {
     }
 
     const emp = await this.resolveEmployee(targetId);
-    // Dùng múi giờ Việt Nam (UTC+7) để xác định tháng/năm hiện tại
-    const now = new Date();
-    const vnNow = new Date(now.getTime() + 7 * 60 * 60 * 1000);
-    const currentVnMonth = vnNow.getUTCMonth() + 1;
-    const currentVnYear = vnNow.getUTCFullYear();
-    const month = input.month ?? currentVnMonth;
-    const year = input.year ?? currentVnYear;
+    const { month, year } = resolveEstimatePeriod(input.month, input.year);
     const usedHours = await this.getMonthlyUsedOvertimeHours(emp.id, emp.employeeCode, month, year);
     const calc = computeOvertimeNumbers({
       salaryCoefficient: emp.salaryCoefficient,

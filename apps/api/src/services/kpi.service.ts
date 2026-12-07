@@ -1518,7 +1518,12 @@ export class KpiService {
     const unitNames = new Set<string>();
 
     for (const rootUnitId of unitsManaged) {
-      unitIds.add(rootUnitId);
+      const token = String(rootUnitId || "").trim();
+      if (!token) continue;
+      unitIds.add(token);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token)) {
+        unitNames.add(token);
+      }
       try {
         const descendants = await UnitService.getDescendantUnitIds(rootUnitId);
         for (const id of descendants) {
@@ -1529,10 +1534,13 @@ export class KpiService {
       }
     }
 
-    if (unitIds.size > 0) {
+    const uuidIds = Array.from(unitIds).filter((id) =>
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+    );
+    if (uuidIds.length > 0) {
       try {
         const units = await prisma.organizationalUnit.findMany({
-          where: { id: { in: Array.from(unitIds) } },
+          where: { id: { in: uuidIds } },
           select: { id: true, name: true },
         });
         for (const u of units) {
@@ -1584,12 +1592,19 @@ export class KpiService {
       // Fallback to unitName matching if DB is unavailable
     }
 
+    const nameLabels = new Set(Array.from(unitNames).map((name) => name.toLowerCase()));
     return evaluations.filter((e) => {
       const assignedUnitIds = employeeUnitMap.get(e.employeeId);
       if (assignedUnitIds && assignedUnitIds.length > 0) {
         return assignedUnitIds.some((uid) => unitIds.has(uid));
       }
-      return Boolean(e.unitName && unitNames.has(e.unitName));
+      const unitName = (e.unitName || "").trim().toLowerCase();
+      if (!unitName || nameLabels.size === 0) return false;
+      for (const label of nameLabels) {
+        if (label.length < 2) continue;
+        if (unitName === label || unitName.includes(label)) return true;
+      }
+      return false;
     });
   }
 
@@ -2259,6 +2274,17 @@ export class KpiService {
         unitsManaged: [],
       } as AuthUser);
     let allFaculty = await this.getUnitEvaluations({ periodId } as KpiFilterQuery, actor);
+    if (_currentUser) {
+      const roles = _currentUser.roles ?? [];
+      const isGlobal = roles.some((r) => r === "ROLE_HR_OFFICER" || r === "ROLE_RECTOR");
+      const isUnitHead = roles.includes("ROLE_UNIT_HEAD") && !isGlobal;
+      if (isUnitHead) {
+        const managed = _currentUser.unitsManaged ?? [];
+        allFaculty = managed.length
+          ? await this.filterEvaluationsByManagedUnits(allFaculty, managed)
+          : [];
+      }
+    }
 
     const pkiInfo = this.inMemoryPeriodSigned.get(periodId);
     let memPeriod = this.inMemoryPeriods.get(periodId);
@@ -2315,8 +2341,11 @@ export class KpiService {
 
     return {
       periodId,
-      periodName: memPeriod?.name || "Đánh giá & Xếp loại Cán bộ, Giảng viên Năm học 2025-2026",
-      academicYear: memPeriod?.academicYear || "2025-2026",
+      periodName: memPeriod?.name || "Đánh giá & Xếp loại Cán bộ, Giảng viên",
+      academicYear:
+        memPeriod?.academicYear ||
+        allFaculty.find((item) => item.academicYear)?.academicYear ||
+        "",
       totalFaculty: allFaculty.length,
       excellentCount,
       goodCount,
@@ -2448,7 +2477,8 @@ export class KpiService {
       font: fontBold,
       color: rgb(0.08, 0.2, 0.45),
     });
-    page.drawText(sanitize(`NĂM HỌC ${summary.academicYear || "2025-2026"} (THEO NGHỊ ĐỊNH 90/2020/NĐ-CP & TT 20/2020/TT-BGDĐT)`), {
+    const academicYearLabel = summary.academicYear?.trim();
+    page.drawText(sanitize(academicYearLabel ? `NĂM HỌC ${academicYearLabel} (THEO NGHỊ ĐỊNH 90/2020/NĐ-CP & TT 20/2020/TT-BGDĐT)` : "THEO NGHỊ ĐỊNH 90/2020/NĐ-CP & TT 20/2020/TT-BGDĐT"), {
       x: 95,
       y: height - 122,
       size: 9.5,

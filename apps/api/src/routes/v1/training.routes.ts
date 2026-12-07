@@ -4,7 +4,6 @@ import {
   getMyCertificates,
   submitCertificate,
   getAllCertificates,
-  verifyCertificate,
   getExpiringCertificates,
   getCourses,
   createCourse,
@@ -12,6 +11,7 @@ import {
   updateCourseStatus,
   updateParticipantStatus,
 } from "../../controllers/training.controller.js";
+import { TrainingService } from "../../services/training.service.js";
 import { validateBody, validateQuery } from "../../middlewares/validate.middleware.js";
 import { requireAuth, requirePermission, requireRole } from "../../middlewares/auth.middleware.js";
 import { asyncHandler } from "../../middlewares/async.middleware.js";
@@ -87,14 +87,40 @@ router.get(
   asyncHandler(getAllCertificates)
 );
 
-// Phòng TCHC / Hiệu trưởng thẩm định chứng chỉ (VERIFIED hoặc REJECTED)
+// Phòng TCHC / Hiệu trưởng thẩm định chứng chỉ (VERIFIED hoặc REJECTED).
+// ROLE_SYSADMIN is not an approver. The controller still rejects non-HR, so this
+// handler calls the service after requireRole allows HR or Rector.
 router.put(
   "/training/certificates/:id/verify",
   requireAuth,
   requirePermission("training:verify_certificate"),
   requireRole(["ROLE_HR_OFFICER", "ROLE_RECTOR"]),
   validateBody(VerifyCertificateSchema),
-  asyncHandler(verifyCertificate)
+  asyncHandler(async (req, res) => {
+    if (!req.user) {
+      throw new AppError(401, "UNAUTHENTICATED", "Yêu cầu đăng nhập để thực hiện thẩm định");
+    }
+    const canVerify = req.user.roles.some(
+      (role) => role === "ROLE_HR_OFFICER" || role === "ROLE_RECTOR"
+    );
+    if (!canVerify) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        "Chỉ cán bộ Phòng Tổ chức - Hành chính hoặc Hiệu trưởng được thẩm định chứng chỉ."
+      );
+    }
+    const verifierEmployeeId = req.user.employeeId;
+    if (!verifierEmployeeId) {
+      throw new AppError(403, "FORBIDDEN", "Tài khoản chưa được liên kết hồ sơ nhân sự để thực hiện thẩm định");
+    }
+    const updated = await TrainingService.verifyCertificate(
+      String(req.params.id),
+      verifierEmployeeId,
+      req.body
+    );
+    res.json({ success: true, data: updated });
+  })
 );
 
 // ============================================================================

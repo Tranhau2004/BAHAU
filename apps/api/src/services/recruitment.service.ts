@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
+import { hash } from "@node-rs/argon2";
 import { prisma } from "@bahau/database";
 import { AppError } from "../middlewares/error.middleware.js";
 import { PkiService } from "./pki.service.js";
@@ -204,6 +205,103 @@ export class RecruitmentService {
     );
   }
 
+  private static isUuid(val?: string | null): boolean {
+    return Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+  }
+
+  private static isGlobalRecruitmentReader(roles: string[]): boolean {
+    return roles.some((r) => r === "ROLE_HR_OFFICER" || r === "ROLE_RECTOR");
+  }
+
+  private static async scopeLabels(unitsManaged: string[]): Promise<Set<string>> {
+    const labels = new Set<string>();
+    for (const raw of unitsManaged) {
+      const token = String(raw || "").trim();
+      if (!token || this.isUuid(token)) continue;
+      labels.add(token.toLowerCase());
+    }
+    const ids = unitsManaged.filter((u) => this.isUuid(u));
+    if (ids.length === 0) return labels;
+    try {
+      const units = await prisma.organizationalUnit.findMany({
+        where: { id: { in: ids } },
+        select: { name: true, code: true },
+      });
+      for (const unit of units) {
+        if (unit.name) labels.add(unit.name.toLowerCase());
+        if (unit.code) labels.add(unit.code.toLowerCase());
+      }
+    } catch {
+      // Unresolved unit ids do not grant university-wide access.
+    }
+    return labels;
+  }
+
+  private static textInLabels(value: string | undefined | null, labels: Set<string>): boolean {
+    const name = (value || "").trim().toLowerCase();
+    if (!name || labels.size === 0) return false;
+    for (const label of labels) {
+      if (label.length < 2) continue;
+      if (name === label || name.includes(label)) return true;
+    }
+    return false;
+  }
+
+  private static async assertRecruitmentUnitScope(
+    candidate: RecruitmentCandidateDto,
+    currentUser: any
+  ): Promise<void> {
+    const roles: string[] = currentUser?.roles ?? [];
+    if (!roles.includes("ROLE_UNIT_HEAD") || this.isGlobalRecruitmentReader(roles)) return;
+    const labels = await this.scopeLabels(currentUser?.unitsManaged ?? []);
+    if (!this.textInLabels(candidate.targetDepartment, labels)) {
+      throw new AppError(403, "FORBIDDEN", "Bạn chỉ được xem hồ sơ tuyển dụng thuộc đơn vị mình quản lý.");
+    }
+  }
+
+  private static isSelfReview(candidate: RecruitmentCandidateDto, currentUser: any): boolean {
+    if (!currentUser) return false;
+    const email = String(currentUser.email || "").trim().toLowerCase();
+    if (email && email === candidate.email.trim().toLowerCase()) return true;
+    const name = String(currentUser.fullName || "").trim().toLowerCase();
+    if (name && name === candidate.fullName.trim().toLowerCase()) return true;
+    const code = String(currentUser.employeeCode || "");
+    if (code && candidate.appointedEmployeeCode && code === candidate.appointedEmployeeCode) return true;
+    return false;
+  }
+
+  private static async nextCandidateCode(): Promise<string> {
+    const year = new Date().getFullYear();
+    const prefix = `TD${year}-`;
+    const used = new Set<string>();
+    for (const existing of this.candidates.values()) {
+      if (existing.candidateCode) used.add(existing.candidateCode);
+    }
+    try {
+      const rows = await prisma.recruitmentCandidate.findMany({ select: { payload: true } });
+      for (const row of rows) {
+        const code = (row.payload as { candidateCode?: string } | null)?.candidateCode;
+        if (code) used.add(code);
+      }
+    } catch {
+      // Memory set still prevents collisions inside this process.
+    }
+    let max = 0;
+    for (const code of used) {
+      if (!code.startsWith(prefix)) continue;
+      const n = Number(code.slice(prefix.length));
+      if (Number.isInteger(n) && n > max) max = n;
+    }
+    let seq = Math.max(max, this.candidateCodeSeq) + 1;
+    let candidateCode = `${prefix}${String(seq).padStart(4, "0")}`;
+    while (used.has(candidateCode)) {
+      seq += 1;
+      candidateCode = `${prefix}${String(seq).padStart(4, "0")}`;
+    }
+    this.candidateCodeSeq = seq;
+    return candidateCode;
+  }
+
   /**
    * Lấy danh sách ứng viên tuyển dụng có bộ lọc
    */
@@ -217,17 +315,12 @@ export class RecruitmentService {
 
     let list = await this.loadAllCandidates();
 
-    // Scope to unitsManaged for ROLE_UNIT_HEAD (not global roles)
     if (
       currentUser?.roles?.includes("ROLE_UNIT_HEAD") &&
-      !currentUser.roles.some((r: string) => ["ROLE_HR_OFFICER", "ROLE_RECTOR"].includes(r))
+      !this.isGlobalRecruitmentReader(currentUser.roles)
     ) {
-      const managedUnits: string[] = currentUser?.unitsManaged ?? [];
-      if (managedUnits.length > 0) {
-        list = list.filter((c) =>
-          managedUnits.some((u) => c.targetDepartment?.toLowerCase().includes(u.toLowerCase()) || u === c.targetDepartment)
-        );
-      }
+      const labels = await this.scopeLabels(currentUser?.unitsManaged ?? []);
+      list = list.filter((c) => this.textInLabels(c.targetDepartment, labels));
     }
 
     if (query?.status) {
@@ -264,6 +357,9 @@ export class RecruitmentService {
     if (!candidate) {
       throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ ứng viên tuyển dụng.");
     }
+    if (currentUser) {
+      await this.assertRecruitmentUnitScope(candidate, currentUser);
+    }
     return candidate;
   }
 
@@ -278,15 +374,7 @@ export class RecruitmentService {
     _currentUser?: any
   ): Promise<RecruitmentCandidateDto> {
     const candidateId = `cand-dau-${Date.now()}`;
-    const year = new Date().getFullYear();
-    this.candidateCodeSeq += 1;
-    const seq = String(this.candidateCodeSeq).padStart(4, "0");
-    let candidateCode = `TD${year}-${seq}`;
-    // Ensure uniqueness against existing codes
-    while (Array.from(this.candidates.values()).some((c) => c.candidateCode === candidateCode)) {
-      this.candidateCodeSeq += 1;
-      candidateCode = `TD${year}-${String(this.candidateCodeSeq).padStart(4, "0")}`;
-    }
+    const candidateCode = await this.nextCandidateCode();
 
     const newCandidate: RecruitmentCandidateDto = {
       id: candidateId,
@@ -340,6 +428,10 @@ export class RecruitmentService {
     if (!candidate) {
       throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ ứng viên tuyển dụng.");
     }
+    if (this.isSelfReview(candidate, currentUser)) {
+      throw new AppError(403, "FORBIDDEN", "Không được tự chấm thẩm định Vòng 1 cho hồ sơ của chính mình.");
+    }
+    await this.assertRecruitmentUnitScope(candidate, currentUser);
 
     if (candidate.status === "APPOINTED_PROBATION") {
       throw new AppError(409, "CONFLICT_STATE", "Ứng viên đã được bổ nhiệm tập sự, không thể chấm lại Vòng 1.");
@@ -403,6 +495,10 @@ export class RecruitmentService {
     if (!candidate) {
       throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ ứng viên tuyển dụng.");
     }
+    if (this.isSelfReview(candidate, currentUser)) {
+      throw new AppError(403, "FORBIDDEN", "Không được tự chấm giảng thử Vòng 2 cho hồ sơ của chính mình.");
+    }
+    await this.assertRecruitmentUnitScope(candidate, currentUser);
 
     if (candidate.status === "APPOINTED_PROBATION") {
       throw new AppError(409, "CONFLICT_STATE", "Ứng viên đã được bổ nhiệm tập sự, không thể chấm lại Vòng 2.");
@@ -526,9 +622,17 @@ export class RecruitmentService {
     const hireDate = Number.isNaN(effectiveDate.getTime()) ? new Date() : effectiveDate;
     const probationExpiry = new Date(hireDate);
     probationExpiry.setFullYear(probationExpiry.getFullYear() + 1);
+    const normalizedEmail = candidate.email.trim().toLowerCase();
+    const passwordHash = await hash(crypto.randomBytes(24).toString("base64url"), {
+      memoryCost: 65536,
+      timeCost: 3,
+      parallelism: 4,
+    });
 
+    let provisionNotes = "";
     try {
-      await prisma.$transaction(async (tx) => {
+      provisionNotes = await prisma.$transaction(async (tx) => {
+        const skipReasons: string[] = [];
         const existingDbEmployee = await tx.employee.findUnique({
           where: { employeeCode: appointedEmployeeCode },
           select: { id: true },
@@ -541,6 +645,48 @@ export class RecruitmentService {
           );
         }
 
+        const emailOwner = await tx.employee.findFirst({
+          where: { workEmail: { equals: normalizedEmail, mode: "insensitive" } },
+          select: { employeeCode: true },
+        });
+        if (emailOwner) {
+          skipReasons.push(
+            `SKIP_EMPLOYEE: email ${normalizedEmail} đã thuộc hồ sơ ${emailOwner.employeeCode}, không tạo hồ sơ trùng`
+          );
+          return skipReasons.join("; ");
+        }
+
+        let linkedUserId: string | null = null;
+        const existingUser = await tx.user.findUnique({ where: { email: normalizedEmail } });
+        if (existingUser) {
+          const linked = await tx.employee.findFirst({
+            where: { userId: existingUser.id },
+            select: { employeeCode: true },
+          });
+          if (linked) {
+            skipReasons.push(
+              `SKIP_USER: email ${normalizedEmail} đã liên kết hồ sơ ${linked.employeeCode}, không tạo tài khoản giả`
+            );
+          } else {
+            linkedUserId = existingUser.id;
+          }
+        } else {
+          const employeeRole = await tx.role.findUnique({ where: { code: "ROLE_EMPLOYEE" } });
+          if (!employeeRole) {
+            skipReasons.push(
+              "SKIP_USER: hệ thống chưa cấu hình vai trò ROLE_EMPLOYEE, bỏ qua tạo tài khoản (không tạo user giả)"
+            );
+          } else {
+            const createdUser = await tx.user.create({
+              data: { email: normalizedEmail, passwordHash, status: "ACTIVE" },
+            });
+            await tx.roleAssignment.create({
+              data: { userId: createdUser.id, roleId: employeeRole.id, validFrom: new Date() },
+            });
+            linkedUserId = createdUser.id;
+          }
+        }
+
         const createdEmployee = await tx.employee.create({
           data: {
             employeeCode: appointedEmployeeCode,
@@ -548,12 +694,13 @@ export class RecruitmentService {
             gender: "OTHER",
             dateOfBirth: new Date(`${candidate.birthYear}-01-01`),
             idCardNumber: `REC-${appointedEmployeeCode}`.slice(0, 20),
-            workEmail: candidate.email,
+            workEmail: normalizedEmail,
             phoneNumber: candidate.phone,
             academicTitle: "NONE",
             academicDegree: candidate.degree === "DOCTOR" ? "DOCTOR" : "MASTER",
             employmentStatus: "PROBATION",
             hireDate,
+            userId: linkedUserId,
           },
         });
 
@@ -570,6 +717,44 @@ export class RecruitmentService {
           },
         });
 
+        const dept = candidate.targetDepartment.trim();
+        const matchingUnit = await tx.organizationalUnit.findFirst({
+          where: {
+            isActive: true,
+            OR: [
+              { name: { equals: dept, mode: "insensitive" } },
+              { code: { equals: dept, mode: "insensitive" } },
+              { name: { contains: dept, mode: "insensitive" } },
+            ],
+          },
+          select: { id: true, name: true },
+        });
+        const lecturerPosition =
+          (await tx.position.findFirst({
+            where: { isActive: true, code: "GIANG_VIEN" },
+            select: { id: true },
+          })) ||
+          (await tx.position.findFirst({
+            where: { isActive: true, positionType: "ACADEMIC" },
+            select: { id: true },
+          }));
+        if (matchingUnit && lecturerPosition) {
+          await tx.employmentAssignment.create({
+            data: {
+              employeeId: createdEmployee.id,
+              unitId: matchingUnit.id,
+              positionId: lecturerPosition.id,
+              assignmentType: "PRIMARY",
+              status: "ACTIVE",
+              startDate: hireDate,
+            },
+          });
+        } else if (!matchingUnit) {
+          skipReasons.push(`SKIP_ASSIGNMENT: không tìm thấy đơn vị khớp '${dept}'`);
+        } else {
+          skipReasons.push("SKIP_ASSIGNMENT: không tìm thấy chức danh giảng viên (GIANG_VIEN)");
+        }
+
         await tx.employmentEvent.create({
           data: {
             employeeId: createdEmployee.id,
@@ -577,55 +762,32 @@ export class RecruitmentService {
             decisionNumber: resolutionNumber,
             decisionDate: new Date(),
             effectiveDate: hireDate,
-            note: `Tuyển dụng tập sự tại ${candidate.targetDepartment} theo QĐ ${resolutionNumber}`,
+            toUnitId: matchingUnit?.id,
+            toPositionId: lecturerPosition?.id,
+            note: [
+              `Tuyển dụng tập sự tại ${candidate.targetDepartment} theo QĐ ${resolutionNumber}`,
+              ...skipReasons,
+            ].join(" | "),
           },
         });
 
-        // Resolve unit by targetDepartment name and create EmploymentAssignment so lecturer is not orphaned
-        try {
-          const matchingUnit = await tx.organizationalUnit.findFirst({
-            where: {
-              name: { contains: candidate.targetDepartment, mode: "insensitive" },
-              isActive: true,
-            },
-            select: { id: true },
-          });
-          const lecturerPosition = await tx.position.findFirst({
-            where: {
-              OR: [
-                { code: "GIANG_VIEN" },
-                { positionType: "ACADEMIC" },
-              ],
-            },
-            select: { id: true },
-          });
-          if (matchingUnit && lecturerPosition) {
-            await tx.employmentAssignment.create({
-              data: {
-                employeeId: createdEmployee.id,
-                unitId: matchingUnit.id,
-                positionId: lecturerPosition.id,
-                assignmentType: "PRIMARY",
-                status: "ACTIVE",
-                startDate: hireDate,
-              },
-            });
-          }
-        } catch {
-          // Unit/Position lookup failed — skip assignment, don't block hire
-        }
+        return skipReasons.join("; ");
       });
     } catch (err) {
       if (err instanceof AppError) {
         throw err;
       }
-      console.warn(
-        "[RecruitmentService] Prisma sync skipped (DB unreachable or offline):",
-        (err as Error)?.message
+      throw new AppError(
+        503,
+        "DATABASE_UNAVAILABLE",
+        "Không thể ghi nhận tuyển dụng vào hồ sơ nhân sự. Thao tác đã dừng để tránh trạng thái thành công giả."
       );
     }
 
     candidate.status = "APPOINTED_PROBATION";
+    if (provisionNotes) {
+      Object.assign(candidate, { provisionNotes });
+    }
     candidate.appointmentResolutionNumber = resolutionNumber;
     candidate.appointedEmployeeCode = appointedEmployeeCode;
     candidate.probationSalaryCoeff = probationSalaryCoeff;
@@ -674,6 +836,9 @@ export class RecruitmentService {
     const candidate = await this.loadCandidate(id);
     if (!candidate) {
       throw new AppError(404, "NOT_FOUND", "Không tìm thấy hồ sơ ứng viên tuyển dụng.");
+    }
+    if (currentUser) {
+      await this.assertRecruitmentUnitScope(candidate, currentUser);
     }
 
     if (candidate.status !== "APPOINTED_PROBATION" || !candidate.pkiSignature) {

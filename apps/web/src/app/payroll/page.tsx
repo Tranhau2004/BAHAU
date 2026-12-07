@@ -52,9 +52,9 @@ async function authFetchJson(url: string, init: RequestInit = {}) {
   return json
 }
 
-function formatBhxhCode(employeeCode?: string) {
-  const digits = (employeeCode || '').replace(/\D/g, '')
-  return digits ? `4820${digits.padStart(6, '0')}` : '4820000000'
+function positionLabel(item: { positionName?: string | null }) {
+  const position = item.positionName?.trim()
+  return position || '—'
 }
 
 function computeInsuranceBreakdown(item: PayslipDto) {
@@ -324,7 +324,8 @@ export default function PayrollPage() {
       ? (myPayslip.baseSalary || 0) +
         (myPayslip.pedagogicalAllowance || 0) +
         (myPayslip.seniorityAllowance || 0) +
-        (myPayslip.leadershipAllowance || 0)
+        (myPayslip.leadershipAllowance || 0) -
+        (myPayslip.workDaysDeduction || 0)
       : 0
     const autonomyIncomeTotal = myPayslip
       ? (myPayslip.overtimeTeachingPay || 0) +
@@ -536,6 +537,12 @@ export default function PayrollPage() {
                             <strong className="text-ink">{formatVnd(myPayslip.leadershipAllowance)}</strong>
                           </div>
                         )}
+                        {(myPayslip.workDaysDeduction || 0) > 0 && (
+                          <div className="flex justify-between py-1 border-b border-slate-200 text-rose-700">
+                            <span>Khấu trừ ngày công ({myPayslip.unpaidLeaveDays} ngày nghỉ không lương)</span>
+                            <strong>- {formatVnd(myPayslip.workDaysDeduction)}</strong>
+                          </div>
+                        )}
                         <div className="flex justify-between py-1 pt-2 border-t border-slate-300 font-bold text-brand-700">
                           <span>Tổng thành phần 1</span>
                           <span>{formatVnd(stateIncomeTotal)}</span>
@@ -584,12 +591,6 @@ export default function PayrollPage() {
                           <div className="flex justify-between py-1 border-b border-slate-200 text-indigo-700">
                             <span>Thù lao hướng dẫn Sau đại học</span>
                             <strong>+ {formatVnd(myPayslip.postgradHonorarium || 0)}</strong>
-                          </div>
-                        )}
-                        {(myPayslip.workDaysDeduction || 0) > 0 && (
-                          <div className="flex justify-between py-1 border-b border-slate-200 text-rose-700">
-                            <span>Khấu trừ nghỉ không lương ({myPayslip.unpaidLeaveDays} ngày)</span>
-                            <strong>- {formatVnd(myPayslip.workDaysDeduction)}</strong>
                           </div>
                         )}
                         <div className="flex justify-between py-1 pt-2 border-t border-slate-300 font-bold text-blue-700">
@@ -969,11 +970,12 @@ export default function PayrollPage() {
                       orgInsTotal,
                     } = computeInsuranceBreakdown(item)
 
-                    const actorRoleLabel = item.departmentName?.includes('Giám hiệu')
-                      ? 'Role 3: Quản trị & Phê duyệt'
-                      : item.departmentName?.includes('Tổ chức') || item.departmentName?.includes('TCHC')
-                      ? 'Role 2: Quản lý NS - Tiền lương'
-                      : 'Role 1: Nhân sự / Giảng viên'
+                    const actorRoleLabel = positionLabel(item)
+                    const variablePay =
+                      (item.achievementBonus || 0) +
+                      (item.overtimeWorkPay || 0) +
+                      (item.royaltyPayment || 0) +
+                      (item.postgradHonorarium || 0)
 
                     return (
                       <tr key={item.id || item.employeeId || idx} className="hover:bg-slate-50/80 transition-colors">
@@ -990,16 +992,16 @@ export default function PayrollPage() {
                           </span>
                         </td>
                         <td className="px-4 py-3.5">
-                          <div className="font-bold text-ink">{formatVnd((item.baseSalary || 0) + totalAllowances)}</div>
+                          <div className="font-bold text-ink">{formatVnd((item.baseSalary || 0) + totalAllowances - (item.workDaysDeduction || 0))}</div>
                           <div className="font-mono text-[10px] text-muted">
                             HS: {item.salaryCoefficient} &bull; Lương đóng BH: {formatVnd(insuranceBase)}
                           </div>
                         </td>
                         <td className="px-4 py-3.5">
-                          {(item.achievementBonus || 0) > 0 || (item.overtimeWorkPay || 0) > 0 ? (
+                          {variablePay > 0 ? (
                             <div className="space-y-0.5">
                               <div className="font-bold text-amber-700">
-                                + {formatVnd((item.achievementBonus || 0) + (item.overtimeWorkPay || 0))}
+                                + {formatVnd(variablePay)}
                               </div>
                               <div className="text-[10px] text-slate-500 leading-snug">
                                 {(item.achievementBonus || 0) > 0 && (
@@ -1009,6 +1011,12 @@ export default function PayrollPage() {
                                   <div>
                                     OT ({item.overtimeWorkHours || 0}h): {formatVnd(item.overtimeWorkPay || 0)}
                                   </div>
+                                )}
+                                {(item.royaltyPayment || 0) > 0 && (
+                                  <div>Nhuận bút: {formatVnd(item.royaltyPayment || 0)}</div>
+                                )}
+                                {(item.postgradHonorarium || 0) > 0 && (
+                                  <div>Thù lao SĐH: {formatVnd(item.postgradHonorarium || 0)}</div>
                                 )}
                               </div>
                             </div>
@@ -1125,16 +1133,12 @@ export default function PayrollPage() {
                     } = computeInsuranceBreakdown(item)
                     const grandTotal = empInsTotal + orgInsTotal
 
-                    const actorRoleLabel = item.departmentName?.includes('Giám hiệu')
-                      ? 'Quản trị & Phê duyệt'
-                      : item.departmentName?.includes('Tổ chức') || item.departmentName?.includes('TCHC')
-                      ? 'Quản lý NS - Tiền lương'
-                      : 'Nhân sự / Giảng viên'
+                    const actorRoleLabel = positionLabel(item)
 
                     return (
                       <tr key={`bhxh-${item.id || item.employeeId || idx}`} className="hover:bg-slate-50">
-                        <td className="px-3 py-2.5 font-mono font-bold text-brand-700">
-                          {formatBhxhCode(item.employeeCode)}
+                        <td className="px-3 py-2.5 font-mono text-muted" title="Hồ sơ chưa có mã sổ BHXH">
+                          —
                         </td>
                         <td className="px-3 py-2.5 font-bold text-ink">{item.employeeName}</td>
                         <td className="px-3 py-2.5">

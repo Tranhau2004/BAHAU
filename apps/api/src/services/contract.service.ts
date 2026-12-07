@@ -16,7 +16,7 @@ import type {
 } from "@bahau/contracts";
 
 export class ContractService {
-  private static readonly MANAGE_ROLES = ["ROLE_HR_OFFICER", "ROLE_RECTOR", "ROLE_SYSADMIN"];
+  private static readonly MANAGE_ROLES = ["ROLE_HR_OFFICER", "ROLE_RECTOR"];
 
   private static assertAuthenticated(currentUser?: AuthUser): AuthUser {
     if (!currentUser) {
@@ -1292,12 +1292,19 @@ export class ContractService {
         );
       }
 
-      // Validate: ngày hiệu lực hợp đồng gia hạn không được trước ngày hiệu lực HĐ gốc
+      // Ngày hiệu lực HĐ mới phải nằm sau ngày hiệu lực và sau ngày hết hạn của HĐ gốc.
       if (effectiveDateObj < parent.effectiveDate) {
         throw new AppError(
           422,
           "VALIDATION_FAILED",
           `Ngày hiệu lực hợp đồng gia hạn (${input.effectiveDate}) không được trước ngày hiệu lực hợp đồng gốc (${parent.effectiveDate.toISOString().split("T")[0]}).`
+        );
+      }
+      if (parent.expiryDate && effectiveDateObj <= parent.expiryDate) {
+        throw new AppError(
+          422,
+          "VALIDATION_FAILED",
+          `Ngày hiệu lực hợp đồng gia hạn (${input.effectiveDate}) phải sau ngày hết hạn hợp đồng gốc (${parent.expiryDate.toISOString().split("T")[0]}).`
         );
       }
       if (expiryDateObj && expiryDateObj <= effectiveDateObj) {

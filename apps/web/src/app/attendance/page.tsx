@@ -79,6 +79,17 @@ function formatVnTime(iso?: string | null): string {
   })
 }
 
+function incompleteDayLabel(
+  checkIn?: string | null,
+  checkOut?: string | null
+): string {
+  const hasIn = Boolean(checkIn)
+  const hasOut = Boolean(checkOut)
+  if (hasIn && !hasOut) return 'Thiếu giờ ra (0 công)'
+  if (!hasIn && hasOut) return 'Thiếu giờ vào (0 công)'
+  return 'Ngày chưa hoàn tất (0 công)'
+}
+
 function formatSourceAndSite(r: AttendanceRecordDto): { label: string; sublabel?: string } {
   const sites = Array.from(
     new Set([r.checkInSiteName, r.checkOutSiteName, r.siteName].filter(Boolean))
@@ -234,12 +245,17 @@ export default function AttendancePersonalPage() {
   }
 
   const renderRecordStatusBadge = (r: AttendanceRecordDto) => {
-    const isTodayInShift =
-      r.workDate === serverWorkDate && Boolean(r.checkInTime) && !Boolean(r.checkOutTime)
-    const isMissingPunch =
-      r.workDate !== serverWorkDate && Boolean(r.checkInTime) !== Boolean(r.checkOutTime)
+    const hasIn = Boolean(r.checkInTime)
+    const hasOut = Boolean(r.checkOutTime)
+    const inShiftToday = r.workDate === serverWorkDate && hasIn && !hasOut
+    const dayComplete = hasIn && hasOut
+    const excused =
+      r.status === 'ON_LEAVE' ||
+      r.status === 'BUSINESS_TRIP' ||
+      r.status === 'HOLIDAY' ||
+      r.status === 'WEEKEND'
 
-    if (isTodayInShift) {
+    if (inShiftToday) {
       return (
         <span className="inline-flex items-center rounded-md bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700 ring-1 ring-inset ring-blue-600/20">
           Đang trong ca
@@ -247,19 +263,12 @@ export default function AttendancePersonalPage() {
       )
     }
 
-    // Past day with check-in but no check-out → missing punch-out, 0 payable hours
-    if (isMissingPunch && Boolean(r.checkInTime) && !Boolean(r.checkOutTime)) {
+    // Single punch (or a working status with no pair) is 0 payable days — never "Đúng giờ".
+    // Matches computeMonthlySummaryValues isSinglePunch.
+    if (!excused && !dayComplete && !(r.status === 'ABSENT' && !hasIn && !hasOut)) {
       return (
         <span className="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-600/20">
-          Thiếu giờ ra (0 công)
-        </span>
-      )
-    }
-
-    if (isMissingPunch && r.status === 'ABSENT') {
-      return (
-        <span className="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-600/20">
-          Thiếu lượt chấm
+          {incompleteDayLabel(r.checkInTime, r.checkOutTime)}
         </span>
       )
     }
@@ -584,14 +593,16 @@ export default function AttendancePersonalPage() {
                       'Thứ Sáu',
                       'Thứ Bảy',
                     ][dateObj.getUTCDay()]
-                    const isMissingPunch =
-                      r.workDate !== serverWorkDate &&
-                      Boolean(r.checkInTime) !== Boolean(r.checkOutTime)
+                    const hasIn = Boolean(r.checkInTime)
+                    const hasOut = Boolean(r.checkOutTime)
+                    const inShiftToday = r.workDate === serverWorkDate && hasIn && !hasOut
+                    const incompleteDay = hasIn !== hasOut
                     const needsAdjustment =
-                      r.status === 'LATE' ||
-                      r.status === 'EARLY_LEAVE' ||
-                      r.status === 'ABSENT' ||
-                      isMissingPunch
+                      !inShiftToday &&
+                      (r.status === 'LATE' ||
+                        r.status === 'EARLY_LEAVE' ||
+                        r.status === 'ABSENT' ||
+                        incompleteDay)
                     const sourceInfo = formatSourceAndSite(r)
 
                     return (

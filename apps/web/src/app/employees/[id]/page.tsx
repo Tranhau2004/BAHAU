@@ -23,10 +23,9 @@ interface EmployeeDetail {
   primaryUnitName?: string | null;
   primaryPositionName?: string | null;
   idCardNumber?: string | null;
-  citizenId?: string | null;
+  idCardIssueDate?: string | null;
+  idCardIssuePlace?: string | null;
   taxCode?: string | null;
-  bankAccountNumber?: string | null;
-  bankName?: string | null;
 }
 
 interface ContractItem {
@@ -575,17 +574,19 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                   </div>
                   <div className="bg-slate-50 p-3.5 rounded-xl">
                     <span className="text-slate-500">Số CCCD / CMND:</span>
-                    <p className="font-mono font-bold text-slate-900 mt-1">{employee.idCardNumber || employee.citizenId || "—"}</p>
+                    <p className="font-mono font-bold text-slate-900 mt-1">{employee.idCardNumber || "—"}</p>
+                  </div>
+                  <div className="bg-slate-50 p-3.5 rounded-xl">
+                    <span className="text-slate-500">Ngày cấp CCCD:</span>
+                    <p className="font-mono font-bold text-slate-900 mt-1">{employee.idCardIssueDate || "—"}</p>
+                  </div>
+                  <div className="bg-slate-50 p-3.5 rounded-xl">
+                    <span className="text-slate-500">Nơi cấp CCCD:</span>
+                    <p className="font-bold text-slate-900 mt-1">{employee.idCardIssuePlace || "—"}</p>
                   </div>
                   <div className="bg-slate-50 p-3.5 rounded-xl">
                     <span className="text-slate-500">Mã số thuế thu nhập cá nhân:</span>
                     <p className="font-mono font-bold text-slate-900 mt-1">{employee.taxCode || "—"}</p>
-                  </div>
-                  <div className="bg-slate-50 p-3.5 rounded-xl">
-                    <span className="text-slate-500">Tài khoản ngân hàng:</span>
-                    <p className="font-bold text-slate-900 mt-1">
-                      {employee.bankAccountNumber ? `${employee.bankAccountNumber} (${employee.bankName || ""})` : "—"}
-                    </p>
                   </div>
                 </div>
               </div>

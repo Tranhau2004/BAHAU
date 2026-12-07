@@ -16,9 +16,118 @@ import { AppError } from "../middlewares/error.middleware.js";
 import { UnitService } from "./unit.service.js";
 
 export class TrainingService {
-  private static courseMaxParticipants = new Map<string, number>();
-  private static courseCommitmentMonths = new Map<string, number>();
   private static courseLocks = new Map<string, Promise<void>>();
+  private static readonly COURSE_META_RE = /<!--bahau-course-meta:([\s\S]*?)-->/;
+  private static readonly VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+  /** Persist capacity/commitment on the course row. Prisma TrainingCourse has no columns for them. */
+  private static packCourseDescription(
+    description: string | null | undefined,
+    meta: { maxParticipants?: number | null; commitmentMonths?: number | null }
+  ): string | null {
+    const clean = (description ?? "")
+      .replace(/\n?<!--bahau-course-meta:[\s\S]*?-->/g, "")
+      .trim();
+    const payload: { maxParticipants?: number; commitmentMonths?: number } = {};
+    if (meta.maxParticipants != null) payload.maxParticipants = meta.maxParticipants;
+    if (meta.commitmentMonths != null) payload.commitmentMonths = meta.commitmentMonths;
+    if (Object.keys(payload).length === 0) return clean || null;
+    const marker = `<!--bahau-course-meta:${JSON.stringify(payload)}-->`;
+    return clean ? `${clean}\n${marker}` : marker;
+  }
+
+  private static readCourseMeta(description: string | null | undefined): {
+    description: string | null;
+    maxParticipants: number | null;
+    commitmentMonths: number | null;
+  } {
+    if (!description) {
+      return { description: null, maxParticipants: null, commitmentMonths: null };
+    }
+    const match = description.match(this.COURSE_META_RE);
+    let maxParticipants: number | null = null;
+    let commitmentMonths: number | null = null;
+    if (match) {
+      try {
+        const parsed = JSON.parse(match[1]) as {
+          maxParticipants?: unknown;
+          commitmentMonths?: unknown;
+        };
+        if (typeof parsed.maxParticipants === "number" && Number.isInteger(parsed.maxParticipants)) {
+          maxParticipants = parsed.maxParticipants;
+        }
+        if (typeof parsed.commitmentMonths === "number" && Number.isInteger(parsed.commitmentMonths)) {
+          commitmentMonths = parsed.commitmentMonths;
+        }
+      } catch {
+        // Corrupt marker is ignored; the visible description is still returned.
+      }
+    }
+    const clean = description.replace(/\n?<!--bahau-course-meta:[\s\S]*?-->/g, "").trim();
+    return { description: clean || null, maxParticipants, commitmentMonths };
+  }
+
+  private static vnTodayYmd(now: Date = new Date()): string {
+    const vn = new Date(now.getTime() + this.VN_OFFSET_MS);
+    const month = String(vn.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(vn.getUTCDate()).padStart(2, "0");
+    return `${vn.getUTCFullYear()}-${month}-${day}`;
+  }
+
+  private static dateOnlyYmd(value: Date | string): string {
+    if (value instanceof Date) return value.toISOString().slice(0, 10);
+    return String(value).slice(0, 10);
+  }
+
+  private static toCourseDto(
+    course: {
+      id: string;
+      code: string;
+      name: string;
+      category: TrainingCourseDto["category"];
+      provider: string;
+      startDate: Date;
+      endDate: Date;
+      location: string | null;
+      budget: { toString(): string } | number | null;
+      status: TrainingCourseDto["status"];
+      description: string | null;
+      createdAt: Date;
+      updatedAt: Date;
+      participants: { employeeId: string; status: string }[];
+    },
+    currentEmployeeId?: string
+  ): TrainingCourseDto {
+    const meta = this.readCourseMeta(course.description);
+    const myParticipation = currentEmployeeId
+      ? course.participants.find((p) => p.employeeId === currentEmployeeId)
+      : undefined;
+    const activeParticipation =
+      myParticipation && myParticipation.status !== "DROPPED" ? myParticipation : null;
+
+    return {
+      id: course.id,
+      code: course.code,
+      name: course.name,
+      category: course.category,
+      provider: course.provider,
+      startDate: this.dateOnlyYmd(course.startDate),
+      endDate: this.dateOnlyYmd(course.endDate),
+      location: course.location,
+      budget: course.budget ? Number(course.budget) : 0,
+      maxParticipants: meta.maxParticipants,
+      commitmentMonths: meta.commitmentMonths,
+      status: course.status,
+      description: meta.description,
+      participantCount: course.participants.filter((p) => p.status !== "DROPPED").length,
+      isRegisteredByMe: !!activeParticipation,
+      myParticipantStatus: (activeParticipation?.status ??
+        myParticipation?.status ??
+        null) as TrainingCourseDto["myParticipantStatus"],
+      createdAt: course.createdAt.toISOString(),
+      updatedAt: course.updatedAt.toISOString(),
+    };
+  }
 
   private static async withCourseLock<T>(courseId: string, fn: () => Promise<T>): Promise<T> {
     const previous = this.courseLocks.get(courseId) || Promise.resolve();
@@ -557,96 +666,54 @@ export class TrainingService {
       orderBy: { startDate: "desc" },
     });
 
-    return courses.map((c) => {
-      const myParticipation = currentEmployeeId
-        ? c.participants.find((p) => p.employeeId === currentEmployeeId)
-        : null;
-
-      return {
-        id: c.id,
-        code: c.code,
-        name: c.name,
-        category: c.category,
-        provider: c.provider,
-        startDate: c.startDate.toISOString().split("T")[0],
-        endDate: c.endDate.toISOString().split("T")[0],
-        location: c.location,
-        budget: c.budget ? Number(c.budget) : 0,
-        status: c.status,
-        description: c.description,
-        // Exclude DROPPED to match updateCourseStatus behaviour
-        participantCount: c.participants.filter((p) => p.status !== "DROPPED").length,
-        isRegisteredByMe: !!myParticipation,
-        myParticipantStatus: myParticipation?.status || null,
-        createdAt: c.createdAt.toISOString(),
-        updatedAt: c.updatedAt.toISOString(),
-      };
-    });
+    return courses.map((c) => this.toCourseDto(c, currentEmployeeId));
   }
 
   /**
    * 7. Mở khóa đào tạo bồi dưỡng mới (Phòng TCHC)
    */
   static async createCourse(input: CreateTrainingCourseInput): Promise<TrainingCourseDto> {
-    // Validate endDate >= startDate
-    const startDateObj = new Date(input.startDate);
-    const endDateObj = new Date(input.endDate);
-    if (
-      !Number.isNaN(startDateObj.getTime()) &&
-      !Number.isNaN(endDateObj.getTime()) &&
-      endDateObj < startDateObj
-    ) {
-      throw new AppError(
-        422,
-        "VALIDATION_FAILED",
-        "Ngày kết thúc khóa đào tạo phải lớn hơn hoặc bằng ngày bắt đầu."
-      );
-    }
+    const code = input.code.trim();
+    return this.withCourseLock(`code:${code}`, async () => {
+      if (input.endDate < input.startDate) {
+        throw new AppError(
+          422,
+          "VALIDATION_FAILED",
+          "Ngày kết thúc khóa đào tạo phải lớn hơn hoặc bằng ngày bắt đầu."
+        );
+      }
 
-    const existing = await prisma.trainingCourse.findUnique({
-      where: { code: input.code.trim() },
+      const existing = await prisma.trainingCourse.findUnique({
+        where: { code },
+      });
+
+      if (existing) {
+        throw new AppError(409, "DUPLICATE_ENTRY", `Mã khóa đào tạo '${input.code}' đã tồn tại trong hệ thống`);
+      }
+
+      const course = await prisma.trainingCourse.create({
+        data: {
+          code,
+          name: input.name.trim(),
+          category: input.category,
+          provider: input.provider.trim(),
+          startDate: new Date(`${input.startDate}T00:00:00.000Z`),
+          endDate: new Date(`${input.endDate}T00:00:00.000Z`),
+          location: input.location ? input.location.trim() : null,
+          budget: input.budget ? input.budget : 0,
+          description: this.packCourseDescription(input.description, {
+            maxParticipants: input.maxParticipants ?? null,
+            commitmentMonths: input.commitmentMonths ?? null,
+          }),
+          status: "PLANNING",
+        },
+        include: {
+          participants: true,
+        },
+      });
+
+      return this.toCourseDto(course);
     });
-
-    if (existing) {
-      throw new AppError(409, "DUPLICATE_ENTRY", `Mã khóa đào tạo '${input.code}' đã tồn tại trong hệ thống`);
-    }
-
-    const course = await prisma.trainingCourse.create({
-      data: {
-        code: input.code.trim(),
-        name: input.name.trim(),
-        category: input.category,
-        provider: input.provider.trim(),
-        startDate: new Date(input.startDate),
-        endDate: new Date(input.endDate),
-        location: input.location ? input.location.trim() : null,
-        budget: input.budget ? input.budget : 0,
-        description: input.description ? input.description.trim() : null,
-        status: "PLANNING",
-      },
-      include: {
-        participants: true,
-      },
-    });
-
-    return {
-      id: course.id,
-      code: course.code,
-      name: course.name,
-      category: course.category,
-      provider: course.provider,
-      startDate: course.startDate.toISOString().split("T")[0],
-      endDate: course.endDate.toISOString().split("T")[0],
-      location: course.location,
-      budget: course.budget ? Number(course.budget) : 0,
-      status: course.status,
-      description: course.description,
-      participantCount: 0,
-      isRegisteredByMe: false,
-      myParticipantStatus: null,
-      createdAt: course.createdAt.toISOString(),
-      updatedAt: course.updatedAt.toISOString(),
-    };
   }
 
   /**
@@ -676,15 +743,14 @@ export class TrainingService {
       throw new AppError(400, "INVALID_STATE", "Khóa đào tạo đã kết thúc hoặc bị hủy, không thể đăng ký");
     }
 
-    // So sánh chuỗi ngày VN để tránh lỗi múi giờ lúc 07:00 VN vào ngày khai giảng
-    const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
-    const nowVn = new Date(Date.now() + VN_OFFSET_MS);
-    const todayVn = `${nowVn.getUTCFullYear()}-${String(nowVn.getUTCMonth() + 1).padStart(2, "0")}-${String(nowVn.getUTCDate()).padStart(2, "0")}`;
-    const courseEndDate = course.endDate instanceof Date
-      ? course.endDate.toISOString().split("T")[0]
-      : String(course.endDate).split("T")[0];
-
-    if (todayVn > courseEndDate) {
+    // Date-only in UTC+7. A UTC-midnight timestamp would close the VN morning of the start day.
+    const todayVn = this.vnTodayYmd();
+    const courseStartDate = this.dateOnlyYmd(course.startDate);
+    const courseEndDate = this.dateOnlyYmd(course.endDate);
+    // Calendar dates in UTC+7. todayVn === courseStartDate stays open, including
+    // after 07:00 VN, when Date.now() is already past that date's UTC midnight.
+    const lastOpenDay = courseEndDate > courseStartDate ? courseEndDate : courseStartDate;
+    if (todayVn > lastOpenDay) {
       throw new AppError(
         409,
         "REGISTRATION_CLOSED",
@@ -692,8 +758,8 @@ export class TrainingService {
       );
     }
 
-    const maxParticipants = this.courseMaxParticipants.get(courseId);
-    if (maxParticipants !== undefined && course.participants.length >= maxParticipants) {
+    const { maxParticipants, commitmentMonths } = this.readCourseMeta(course.description);
+    if (maxParticipants !== null && course.participants.length >= maxParticipants) {
       throw new AppError(
         409,
         "COURSE_FULL",
@@ -770,6 +836,7 @@ export class TrainingService {
       grade: participant.grade,
       certificateIssued: participant.certificateIssued,
       note: participant.note,
+      commitmentMonths,
       createdAt: participant.createdAt.toISOString(),
       updatedAt: participant.updatedAt.toISOString(),
     };
@@ -783,6 +850,7 @@ export class TrainingService {
     courseId: string,
     nextStatus: "PLANNING" | "ONGOING" | "COMPLETED" | "CANCELLED"
   ): Promise<TrainingCourseDto> {
+    return this.withCourseLock(courseId, async () => {
     const course = await prisma.trainingCourse.findUnique({
       where: { id: courseId },
       include: { participants: true },
@@ -814,24 +882,8 @@ export class TrainingService {
       include: { participants: true },
     });
 
-    return {
-      id: updated.id,
-      code: updated.code,
-      name: updated.name,
-      category: updated.category,
-      provider: updated.provider,
-      startDate: updated.startDate.toISOString().split("T")[0],
-      endDate: updated.endDate.toISOString().split("T")[0],
-      location: updated.location,
-      budget: updated.budget ? Number(updated.budget) : 0,
-      status: updated.status,
-      description: updated.description,
-      participantCount: updated.participants.filter((p) => p.status !== "DROPPED").length,
-      isRegisteredByMe: false,
-      myParticipantStatus: null,
-      createdAt: updated.createdAt.toISOString(),
-      updatedAt: updated.updatedAt.toISOString(),
-    };
+    return this.toCourseDto(updated);
+    });
   }
 
   /**
@@ -842,6 +894,7 @@ export class TrainingService {
     employeeId: string,
     input: UpdateParticipantStatusInput
   ): Promise<TrainingParticipantDto> {
+    return this.withCourseLock(courseId, async () => {
     const existing = await prisma.trainingParticipant.findUnique({
       where: {
         courseId_employeeId: {
@@ -859,28 +912,26 @@ export class TrainingService {
       );
     }
 
-    // Reject issuing certificate to DROPPED/FAILED participants or on CANCELLED course
-    if (input.certificateIssued === true) {
-      const targetStatus = input.status ?? existing.status;
-      if (targetStatus === "DROPPED" || targetStatus === "FAILED") {
-        throw new AppError(
-          422,
-          "VALIDATION_FAILED",
-          "Không thể cấp chứng nhận hoàn thành cho học viên đã bỏ học hoặc không đạt."
-        );
-      }
-      // Also check course status
-      const parentCourse = await prisma.trainingCourse.findUnique({
-        where: { id: courseId },
-        select: { status: true },
-      });
-      if (parentCourse?.status === "CANCELLED") {
-        throw new AppError(
-          422,
-          "VALIDATION_FAILED",
-          "Không thể cấp chứng nhận cho học viên thuộc khóa đào tạo đã bị hủy."
-        );
-      }
+    const nextStatus = input.status ?? existing.status;
+    const nextCertificateIssued =
+      input.certificateIssued !== undefined ? input.certificateIssued : existing.certificateIssued;
+    const parentCourse = await prisma.trainingCourse.findUnique({
+      where: { id: courseId },
+      select: { status: true, description: true },
+    });
+    if (nextCertificateIssued === true && (nextStatus === "DROPPED" || nextStatus === "FAILED")) {
+      throw new AppError(
+        422,
+        "VALIDATION_FAILED",
+        "Không thể cấp chứng nhận hoàn thành cho học viên đã bỏ học hoặc không đạt."
+      );
+    }
+    if (nextCertificateIssued === true && parentCourse?.status === "CANCELLED") {
+      throw new AppError(
+        422,
+        "VALIDATION_FAILED",
+        "Không thể cấp chứng nhận cho học viên thuộc khóa đào tạo đã bị hủy."
+      );
     }
 
     const updated = await prisma.trainingParticipant.update({
@@ -922,8 +973,10 @@ export class TrainingService {
       grade: updated.grade,
       certificateIssued: updated.certificateIssued,
       note: updated.note,
+      commitmentMonths: this.readCourseMeta(parentCourse?.description).commitmentMonths,
       createdAt: updated.createdAt.toISOString(),
       updatedAt: updated.updatedAt.toISOString(),
     };
+    });
   }
 }

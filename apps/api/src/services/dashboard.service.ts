@@ -22,6 +22,25 @@ export class DashboardService {
     "ON_LEAVE",
   ] as const;
 
+  /** Calendar today in UTC+7, stored as a UTC midnight — same boundary as /contracts. */
+  private static vnTodayUtc(now: Date = new Date()): Date {
+    const vnNow = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+    return new Date(Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate()));
+  }
+
+  private static addUtcDays(utcDate: Date, days: number): Date {
+    return new Date(utcDate.getTime() + days * 24 * 60 * 60 * 1000);
+  }
+
+  /** Active definite-term contracts expiring within 90 VN calendar days (expiringInDays=90). */
+  private static expiringContractWhere(todayUtc: Date, in90Days: Date) {
+    return {
+      status: "ACTIVE" as const,
+      contractType: { not: "INDEFINITE_TERM" as const },
+      expiryDate: { not: null, gte: todayUtc, lte: in90Days },
+    };
+  }
+
   private static buildWhereActiveEmployee(allowedUnitIds: string[] | null) {
     return {
       employmentStatus: { in: [...this.ACTIVE_EMPLOYMENT_STATUSES] },
@@ -133,9 +152,8 @@ export class DashboardService {
     const whereEmployee = this.buildWhereActiveEmployee(allowedUnitIds);
     const whereEmployeeRelation = { employee: whereEmployee };
 
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-    const in90Days = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
+    const todayUtc = this.vnTodayUtc();
+    const in90Days = this.addUtcDays(todayUtc, 90);
 
     const [
       statusGroups,
@@ -147,6 +165,10 @@ export class DashboardService {
       pendingLeaves,
       pendingKpi,
       pendingCerts,
+      pendingTrips,
+      pendingAdjustments,
+      pendingRewards,
+      pendingOvertime,
     ] = await Promise.all([
       prisma.employee.groupBy({
         by: ["employmentStatus"],
@@ -177,11 +199,7 @@ export class DashboardService {
       }),
       prisma.employmentContract.count({
         where: {
-          status: "ACTIVE",
-          expiryDate: {
-            gte: now,
-            lte: in90Days,
-          },
+          ...this.expiringContractWhere(todayUtc, in90Days),
           ...whereEmployeeRelation,
         },
       }),
@@ -199,6 +217,18 @@ export class DashboardService {
       prisma.certificate.count({
         where: { status: "PENDING", ...whereEmployeeRelation },
       }),
+      prisma.businessTripRequest.count({
+        where: { status: "PENDING", ...whereEmployeeRelation },
+      }),
+      prisma.attendanceAdjustmentRequest.count({
+        where: { status: "PENDING", ...whereEmployeeRelation },
+      }),
+      prisma.rewardRecord.count({
+        where: { status: "PENDING", ...whereEmployeeRelation },
+      }),
+      prisma.overtimeRequest.count({
+        where: { status: "PENDING", ...whereEmployeeRelation },
+      }),
     ]);
 
     const statusCounts = new Map(statusGroups.map((g) => [g.employmentStatus, g._count._all]));
@@ -209,25 +239,6 @@ export class DashboardService {
     const onLeaveEmployees = statusCounts.get("ON_LEAVE") ?? 0;
     const probationEmployees = statusCounts.get("PROBATION") ?? 0;
     const totalEmployees = activeEmployees + onLeaveEmployees + probationEmployees;
-
-    // Best-effort: count pending requests from additional tables (may not exist in all environments)
-    let extraPendingCount = 0;
-    try {
-      const whereEmpRel = whereEmployeeRelation;
-      const extraCounts = await Promise.allSettled([
-        (prisma as any).businessTripRequest?.count?.({ where: { status: "PENDING", ...whereEmpRel } }),
-        (prisma as any).attendanceAdjustmentRequest?.count?.({ where: { status: "PENDING", ...whereEmpRel } }),
-        (prisma as any).rewardRecord?.count?.({ where: { status: "PENDING", ...whereEmpRel } }),
-        (prisma as any).overtimeRequest?.count?.({ where: { status: "PENDING", ...whereEmpRel } }),
-      ]);
-      for (const r of extraCounts) {
-        if (r.status === "fulfilled" && typeof r.value === "number") {
-          extraPendingCount += r.value;
-        }
-      }
-    } catch {
-      // DB offline or tables don't exist — ignore
-    }
 
     return {
       totalEmployees,
@@ -242,7 +253,14 @@ export class DashboardService {
       verifiedCertificatesCount,
       expiringCertificatesCount,
       expiringContractsCount,
-      pendingRequestsCount: pendingLeaves + pendingKpi + pendingCerts + extraPendingCount,
+      pendingRequestsCount:
+        pendingLeaves +
+        pendingKpi +
+        pendingCerts +
+        pendingTrips +
+        pendingAdjustments +
+        pendingRewards +
+        pendingOvertime,
     };
   }
 
@@ -459,8 +477,8 @@ export class DashboardService {
       employee: this.buildWhereActiveEmployee(allowedUnitIds),
     };
 
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
+    const todayUtc = this.vnTodayUtc();
+    const in90Days = this.addUtcDays(todayUtc, 90);
 
     const employeeAlertSelect = {
       employeeCode: true,
@@ -480,15 +498,10 @@ export class DashboardService {
       },
     };
 
-    // 1. Cảnh báo Hợp đồng sắp hết hạn trong 90 ngày (nhất quán với /contracts)
-    const in90Days = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
+    // 1. Cảnh báo Hợp đồng sắp hết hạn trong 90 ngày (cùng cửa sổ với /contracts)
     const contracts = await prisma.employmentContract.findMany({
       where: {
-        status: "ACTIVE",
-        expiryDate: {
-          gte: now,
-          lte: in90Days,
-        },
+        ...this.expiringContractWhere(todayUtc, in90Days),
         ...whereEmployeeRelation,
       },
       select: {
@@ -505,9 +518,10 @@ export class DashboardService {
     });
 
     const expiringContracts = contracts.map((c) => {
-      const exp = new Date(c.expiryDate!);
-      exp.setHours(0, 0, 0, 0);
-      const daysRemaining = Math.ceil((exp.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+      const exp = new Date(
+        Date.UTC(c.expiryDate!.getUTCFullYear(), c.expiryDate!.getUTCMonth(), c.expiryDate!.getUTCDate())
+      );
+      const daysRemaining = Math.round((exp.getTime() - todayUtc.getTime()) / (1000 * 60 * 60 * 24));
       const primaryUnit = c.employee.assignments[0]?.unit?.name;
 
       return {
@@ -549,9 +563,14 @@ export class DashboardService {
       let alertLevel = "VALID";
 
       if (cert.expiryDate) {
-        const exp = new Date(cert.expiryDate);
-        exp.setHours(0, 0, 0, 0);
-        daysRemaining = Math.ceil((exp.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+        const exp = new Date(
+          Date.UTC(
+            cert.expiryDate.getUTCFullYear(),
+            cert.expiryDate.getUTCMonth(),
+            cert.expiryDate.getUTCDate()
+          )
+        );
+        daysRemaining = Math.round((exp.getTime() - todayUtc.getTime()) / (1000 * 60 * 60 * 24));
 
         if (daysRemaining < 0) {
           alertLevel = "EXPIRED";

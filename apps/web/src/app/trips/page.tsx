@@ -1,7 +1,7 @@
 "use client";
 
 import { authFetch, getAuthHeaders } from "../../lib/security";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, AlertTriangle, X } from "lucide-react";
 import { AuthGuard } from "../../components/AuthGuard";
 import type { BusinessTripDto, BusinessTripDetailDto } from "@bahau/contracts";
@@ -21,6 +21,7 @@ export default function BusinessTripsPage() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   const [showModal, setShowModal] = useState(false);
   const [selectedTrip, setSelectedTrip] = useState<BusinessTripDetailDto | null>(null);
@@ -99,19 +100,28 @@ export default function BusinessTripsPage() {
     if (formData.startDate && formData.endDate && formData.endDate >= formData.startDate) {
       const diffDays = diffVnCalendarDays(formData.startDate, formData.endDate);
       if (diffDays > 0) {
-        setFormData((prev) => ({ ...prev, totalDays: String(diffDays) }));
+        setFormData((prev) => {
+          if (diffDays === 1 && prev.totalDays === "0.5") return prev;
+          if (prev.totalDays === String(diffDays)) return prev;
+          return { ...prev, totalDays: String(diffDays) };
+        });
       }
     }
   }, [formData.startDate, formData.endDate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setFormError(null);
     setFormSuccess(null);
 
     const days = parseFloat(formData.totalDays);
-    if (isNaN(days) || days <= 0) {
-      setFormError("Số ngày công tác phải lớn hơn 0.");
+    if (isNaN(days) || days < 0.5 || Math.abs(days * 2 - Math.round(days * 2)) > 1e-9) {
+      setFormError("Số ngày công tác phải từ 0.5 và là bội số của 0.5.");
+      return;
+    }
+    if (days === 0.5 && formData.startDate !== formData.endDate) {
+      setFormError("Công tác nửa ngày (0.5 ngày) phải nằm trong cùng một ngày.");
       return;
     }
 
@@ -125,6 +135,7 @@ export default function BusinessTripsPage() {
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const res = await authFetch("/api/v1/trips/requests", {
@@ -164,6 +175,7 @@ export default function BusinessTripsPage() {
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Lỗi kết nối máy chủ.");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -467,6 +479,7 @@ export default function BusinessTripsPage() {
                     onChange={(e) => setFormData({ ...formData, totalDays: e.target.value })}
                     className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-900"
                   />
+                  <p className="mt-1 text-[11px] text-slate-500">Tối thiểu 0.5 ngày. Nửa ngày chỉ khi đi và về trong cùng một ngày.</p>
                 </div>
                 <div>
                   <label htmlFor="trips-budget-estimate" className="block text-xs font-semibold text-slate-700 uppercase">

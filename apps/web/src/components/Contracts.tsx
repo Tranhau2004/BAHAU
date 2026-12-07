@@ -209,7 +209,6 @@ export function Contracts() {
   // Terminate ACTIVE contract modal state
   const [terminateTarget, setTerminateTarget] = useState<ContractDto | null>(null)
   const [terminateReason, setTerminateReason] = useState('')
-  const [terminateDate, setTerminateDate] = useState(getVnTodayStr())
 
   useEffect(() => {
     if (!userId) return
@@ -498,7 +497,7 @@ export function Contracts() {
     setModalError(null)
     const res = await authFetchJson<ContractDto>(`/api/v1/contracts/${terminateTarget.id}/terminate`, {
       method: 'POST',
-      body: JSON.stringify({ effectiveDate: terminateDate, reason: terminateReason.trim() || undefined }),
+      body: JSON.stringify({ reason: terminateReason.trim() || null }),
     })
     setSubmitting(false)
     if (!res.ok) {
@@ -507,7 +506,6 @@ export function Contracts() {
     }
     setTerminateTarget(null)
     setTerminateReason('')
-    setTerminateDate(getVnTodayStr())
     setToastMessage(`Đã chấm dứt hợp đồng ${terminateTarget.contractNumber}.`)
     fetchData()
   }
@@ -825,13 +823,15 @@ export function Contracts() {
             <span className="rounded bg-brand-50 px-2 py-0.5 text-xs font-bold uppercase tracking-wider text-brand-700 border border-brand-200">
               {role === 'DEAN' && 'Quản Lý Hợp Đồng Đơn Vị'}
               {role === 'HR_SPECIALIST' && 'Quản Trị HĐLĐ Toàn Trường'}
-              {(role === 'RECTOR' || role === 'SYSTEM_ADMIN') && 'Phê Duyệt HĐLĐ Ban Giám Hiệu'}
+              {role === 'RECTOR' && 'Phê Duyệt HĐLĐ Ban Giám Hiệu'}
+              {role === 'SYSTEM_ADMIN' && 'Tài khoản kỹ thuật — không có quyền nghiệp vụ hợp đồng'}
             </span>
           </div>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink">
             {role === 'DEAN' && 'Quản Lý Hợp Đồng Giảng Viên Đơn Vị'}
             {role === 'HR_SPECIALIST' && 'Quản Lý Hợp Đồng Lao Động & Viên Chức Toàn Trường'}
-            {(role === 'RECTOR' || role === 'SYSTEM_ADMIN') && 'Theo Dõi & Tái Ký Hợp Đồng Lao Động — Ban Giám Hiệu'}
+            {role === 'RECTOR' && 'Theo Dõi & Tái Ký Hợp Đồng Lao Động — Ban Giám Hiệu'}
+            {role === 'SYSTEM_ADMIN' && 'Hợp đồng lao động (chỉ xem kỹ thuật, không phê duyệt)'}
           </h1>
           <p className="text-xs sm:text-sm text-muted">
             Theo dõi hợp đồng lao động, cảnh báo đáo hạn 30 / 31–60 / 61–90 ngày và xử lý tái ký đồng bộ với CSDL.
@@ -1084,7 +1084,7 @@ export function Contracts() {
                         )}
                         {canManageContracts && c.status === 'ACTIVE' && (
                           <button
-                            onClick={() => { setTerminateTarget(c); setTerminateReason(''); setTerminateDate(getVnTodayStr()); setModalError(null) }}
+                            onClick={() => { setTerminateTarget(c); setTerminateReason(''); setModalError(null) }}
                             className="rounded bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700 transition-colors shadow-2xs"
                           >
                             Chấm dứt
@@ -1465,12 +1465,6 @@ export function Contracts() {
               <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{modalError}</div>
             )}
             <form onSubmit={handleTerminateSubmit} className="space-y-3 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700">Ngày chấm dứt *</label>
-                <input type="date" required aria-label="Ngày chấm dứt" value={terminateDate}
-                  onChange={(e) => setTerminateDate(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-line px-3 py-2" />
-              </div>
               <div>
                 <label className="block font-semibold text-slate-700">Lý do</label>
                 <textarea rows={3} aria-label="Lý do chấm dứt" value={terminateReason}

@@ -263,13 +263,35 @@ export class RdService {
   }
 
   private static isRdParticipant(project: RdProjectDto, currentUser: any): boolean {
-    return Boolean(
-      (currentUser?.employeeId &&
+    return this.isProjectParticipant(project, currentUser);
+  }
+
+  private static isProjectParticipant(project: RdProjectDto, currentUser: any): boolean {
+    if (!currentUser) return false;
+    if (
+      (currentUser.employeeId &&
         (project.principalInvestigatorId === currentUser.employeeId ||
           project.members.some((m) => m.employeeId === currentUser.employeeId))) ||
-        (currentUser?.employeeCode &&
-          (project.principalInvestigatorCode === currentUser.employeeCode ||
-            project.members.some((m) => m.employeeCode === currentUser.employeeCode)))
+      (currentUser.employeeCode &&
+        (project.principalInvestigatorCode === currentUser.employeeCode ||
+          project.members.some((m) => m.employeeCode === currentUser.employeeCode)))
+    ) {
+      return true;
+    }
+    const actorName = String(currentUser.fullName || "").trim().toLowerCase();
+    if (!actorName) return false;
+    return (
+      project.principalInvestigatorName?.trim().toLowerCase() === actorName ||
+      project.members.some((m) => m.fullName?.trim().toLowerCase() === actorName)
+    );
+  }
+
+  private static memberIsActor(member: RdTeamMember, currentUser: any): boolean {
+    const actorName = String(currentUser?.fullName || "").trim().toLowerCase();
+    return Boolean(
+      (currentUser?.employeeId && member.employeeId === currentUser.employeeId) ||
+        (currentUser?.employeeCode && member.employeeCode === currentUser.employeeCode) ||
+        (actorName && member.fullName?.trim().toLowerCase() === actorName)
     );
   }
 
@@ -470,20 +492,12 @@ export class RdService {
 
     const project = await this.getProjectById(id);
 
-    // Anti-Self-Review: PI and members cannot review their own project
-    if (currentUser) {
-      const empId = currentUser.employeeId;
-      const empCode = currentUser.employeeCode;
-      const isSelfReview =
-        (empId && (project.principalInvestigatorId === empId || project.members.some((m) => m.employeeId === empId))) ||
-        (empCode && (project.principalInvestigatorCode === empCode || project.members.some((m) => m.employeeCode === empCode)));
-      if (isSelfReview) {
-        throw new AppError(
-          403,
-          "FORBIDDEN",
-          "Thành viên hoặc Chủ nhiệm đề tài không được tự thẩm định/phân bổ nhuận bút cho đề tài của chính mình."
-        );
-      }
+    if (currentUser && this.isProjectParticipant(project, currentUser)) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        "Thành viên hoặc Chủ nhiệm đề tài không được tự thẩm định nghiệm thu đề tài của chính mình."
+      );
     }
 
     if (
@@ -537,22 +551,6 @@ export class RdService {
     }
 
     const project = await this.getProjectById(id);
-
-    // Anti-Self-Review: PI and members cannot allocate royalty for their own project
-    if (currentUser) {
-      const empId = currentUser.employeeId;
-      const empCode = currentUser.employeeCode;
-      const isSelfAlloc =
-        (empId && (project.principalInvestigatorId === empId || project.members.some((m) => m.employeeId === empId))) ||
-        (empCode && (project.principalInvestigatorCode === empCode || project.members.some((m) => m.employeeCode === empCode)));
-      if (isSelfAlloc) {
-        throw new AppError(
-          403,
-          "FORBIDDEN",
-          "Thành viên hoặc Chủ nhiệm đề tài không được tự thẩm định/phân bổ nhuận bút cho đề tài của chính mình."
-        );
-      }
-    }
 
     if (
       project.status === "COMPLETED" ||
@@ -618,6 +616,17 @@ export class RdService {
       );
     }
 
+    if (currentUser && this.isProjectParticipant(project, currentUser)) {
+      const selfShare = updatedMembers.find((m) => this.memberIsActor(m, currentUser));
+      if (selfShare && selfShare.royaltyPercentage >= 100 - 0.001) {
+        throw new AppError(
+          403,
+          "SELF_ALLOCATION",
+          "Chủ nhiệm hoặc thành viên đang thẩm định không được phân bổ 100% nhuận bút cho chính mình."
+        );
+      }
+    }
+
     const updated: RdProjectDto = {
       ...project,
       members: updatedMembers,
@@ -673,8 +682,18 @@ export class RdService {
     }
 
     const rdYear = new Date().getFullYear();
-    const rdSeq = this.projects.size + 1;
-    const resolutionNumber = input.resolutionNumber?.trim() || `NCKH-${project.projectCode}-${rdYear}-${rdSeq}`;
+    let resolutionNumber = input.resolutionNumber?.trim() || "";
+    if (!resolutionNumber) {
+      let seq = this.projects.size + 1;
+      do {
+        resolutionNumber = `NCKH-${project.projectCode}-${rdYear}-${String(seq).padStart(3, "0")}`;
+        seq += 1;
+      } while (
+        Array.from(this.projects.values()).some(
+          (existing) => existing.id !== project.id && existing.resolutionNumber === resolutionNumber
+        )
+      );
+    }
 
     // Chuỗi dữ liệu chuẩn hóa bảo mật băm SHA-256 ký số RSA-2048
     const canonicalData = [
@@ -825,7 +844,7 @@ export class RdService {
       font: fontBold,
       color: rgb(0.1, 0.2, 0.4),
     });
-    page.drawText(sanitize(`Số: ${project.resolutionNumber || `${new Date().getFullYear()}/QĐ-ĐHKTĐN`}`), {
+    page.drawText(sanitize(`Số: ${project.resolutionNumber || `NCKH-${project.projectCode}`}`), {
       x: 45,
       y: height - 68,
       size: 8.5,

@@ -53,6 +53,84 @@ function formatVnDateTime(iso: string): string {
   }).format(d)
 }
 
+function formatYmd(value?: string | null): string {
+  if (!value) return ''
+  const day = String(value).slice(0, 10)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    const [y, m, d] = day.split('-')
+    return `${d}/${m}/${y}`
+  }
+  return formatVnDateTime(value)
+}
+
+function formatClock(value?: string | null): string {
+  if (!value) return ''
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return String(value)
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d)
+}
+
+function readPayloadField(source: any, keys: string[]): unknown {
+  const nests = [source, source?.payload, source?.record, source?.details, source?.metadata, source?.request]
+  for (const nest of nests) {
+    if (!nest || typeof nest !== 'object') continue
+    for (const key of keys) {
+      const value = nest[key]
+      if (value !== undefined && value !== null && value !== '') return value
+    }
+  }
+  return undefined
+}
+
+function isGenericSummary(summary: string | undefined, module: string, name: string): boolean {
+  if (!summary) return true
+  if (summary === `Hồ sơ ${module} từ ${name}`) return true
+  return /^Hồ sơ\s+\S+\s+từ\s+/.test(summary)
+}
+
+function normalizeTask(raw: any): PendingWorkflowTask {
+  const reasonRaw = readPayloadField(raw, ['reason', 'purpose'])
+  const summary = typeof raw?.summary === 'string' ? raw.summary : ''
+  const requesterName = String(readPayloadField(raw, ['requesterName', 'employeeName', 'fullName']) || raw?.requesterName || '')
+  const moduleName = String(raw?.module || '')
+  const usableSummary = isGenericSummary(summary, moduleName, requesterName) ? '' : summary
+  const evidenceFlag = readPayloadField(raw, ['hasEvidence', 'evidenceFilename', 'evidence'])
+  return {
+    stepId: String(raw.stepId),
+    instanceId: String(raw.instanceId),
+    module: moduleName,
+    recordId: String(raw.recordId),
+    requesterName,
+    requesterCode: String(readPayloadField(raw, ['requesterCode', 'employeeCode']) || ''),
+    stepName: String(raw.stepName || ''),
+    stepIndex: Number(raw.stepIndex ?? 0),
+    summary: usableSummary || summary,
+    createdAt: String(raw.createdAt || ''),
+    startDate: formatYmd(String(readPayloadField(raw, ['startDate', 'fromDate', 'from']) || '')) || undefined,
+    endDate: formatYmd(String(readPayloadField(raw, ['endDate', 'toDate', 'to']) || '')) || undefined,
+    totalDays: (() => {
+      const rawDays = readPayloadField(raw, ['totalDays', 'days'])
+      if (rawDays === undefined) return undefined
+      const n = Number(rawDays)
+      return Number.isFinite(n) ? n : undefined
+    })(),
+    leaveType: readPayloadField(raw, ['leaveType']) ? String(readPayloadField(raw, ['leaveType'])) : undefined,
+    reason: reasonRaw ? String(reasonRaw) : usableSummary || undefined,
+    substituteName: readPayloadField(raw, ['substituteName', 'substituteEmployeeName', 'substitute'])
+      ? String(readPayloadField(raw, ['substituteName', 'substituteEmployeeName', 'substitute']))
+      : null,
+    destination: readPayloadField(raw, ['destination']) ? String(readPayloadField(raw, ['destination'])) : undefined,
+    workDate: formatYmd(String(readPayloadField(raw, ['workDate']) || '')) || undefined,
+    requestedCheckIn: (readPayloadField(raw, ['requestedCheckIn', 'adjustedCheckIn']) as string | null) ?? null,
+    requestedCheckOut: (readPayloadField(raw, ['requestedCheckOut', 'adjustedCheckOut']) as string | null) ?? null,
+    hasEvidence: evidenceFlag === true || (typeof evidenceFlag === 'string' && evidenceFlag.length > 0) || (typeof evidenceFlag === 'object' && evidenceFlag !== null),
+  }
+}
+
 export function Approvals() {
   const [queue, setQueue] = useState<PendingWorkflowTask[]>([])
   const [loading, setLoading] = useState(true)
@@ -73,7 +151,7 @@ export function Approvals() {
       if (!res.ok || json?.success === false) {
         throw new Error(json?.error?.message || `Không thể tải danh sách chờ duyệt (HTTP ${res.status}).`)
       }
-      setQueue(Array.isArray(json?.data) ? json.data : [])
+      setQueue(Array.isArray(json?.data) ? json.data.map(normalizeTask) : [])
     } catch (e: any) {
       setQueue([])
       setLoadError(e?.message || 'Lỗi kết nối khi tải danh sách phê duyệt.')
@@ -252,41 +330,50 @@ export function Approvals() {
                 </div>
               </div>
 
-              <div className="my-4 grid gap-3 rounded-lg bg-slate-50 p-4 sm:grid-cols-3">
+              <div className="my-4 grid gap-3 rounded-lg bg-slate-50 p-4 sm:grid-cols-2">
                 <Field
                   icon={<CalendarDays size={15} />}
                   label="Phân hệ & Ngày gửi"
                   value={MODULE_LABELS[r.module] || r.module}
-                  sub={formatVnDateTime(r.createdAt)}
+                  sub={r.createdAt ? formatVnDateTime(r.createdAt) : undefined}
                 />
-                {/* Show date range for LEAVE/BUSINESS_TRIP, or workDate for ATTENDANCE_ADJUSTMENT */}
-                {(r.startDate || r.workDate) ? (
+                <Field
+                  icon={<CalendarDays size={15} />}
+                  label={r.module === 'ATTENDANCE_ADJUSTMENT' ? 'Ngày cần giải trình' : 'Thời gian'}
+                  value={
+                    r.workDate
+                      ? r.workDate
+                      : r.startDate
+                      ? `${r.startDate}${r.endDate && r.endDate !== r.startDate ? ` → ${r.endDate}` : ''}`
+                      : 'Chưa có ngày trên hồ sơ'
+                  }
+                  sub={r.totalDays !== undefined ? `${r.totalDays} ngày` : r.destination ? `Địa điểm: ${r.destination}` : undefined}
+                />
+                <Field
+                  icon={<Info size={15} />}
+                  label={r.module === 'BUSINESS_TRIP' ? 'Mục đích công tác' : 'Lý do'}
+                  value={
+                    r.reason
+                      ? r.reason.length > 140
+                        ? r.reason.slice(0, 140) + '…'
+                        : r.reason
+                      : 'Không có lý do trên hồ sơ'
+                  }
+                  sub={r.substituteName ? `Người thay: ${r.substituteName}` : undefined}
+                />
+                {r.module === 'ATTENDANCE_ADJUSTMENT' ? (
                   <Field
-                    icon={<CalendarDays size={15} />}
-                    label={r.module === 'ATTENDANCE_ADJUSTMENT' ? 'Ngày cần giải trình' : 'Thời gian'}
-                    value={
-                      r.workDate
-                        ? r.workDate
-                        : `${r.startDate} → ${r.endDate}`
-                    }
-                    sub={r.totalDays !== undefined ? `${r.totalDays} ngày` : undefined}
-                  />
-                ) : (
-                  <Field icon={<Info size={15} />} label="Nội dung đề xuất" value={r.summary || 'Đề xuất phê duyệt'} />
-                )}
-                {r.reason ? (
-                  <Field
-                    icon={<Info size={15} />}
-                    label={r.module === 'BUSINESS_TRIP' ? 'Mục đích công tác' : 'Lý do'}
-                    value={r.reason.length > 80 ? r.reason.slice(0, 80) + '…' : r.reason}
-                    sub={r.destination ? `Địa điểm: ${r.destination}` : r.substituteName ? `Người thay: ${r.substituteName}` : undefined}
+                    icon={<UserCheck size={15} />}
+                    label="Giờ đề xuất"
+                    value={`${formatClock(r.requestedCheckIn) || '—'} → ${formatClock(r.requestedCheckOut) || '—'}`}
+                    sub={r.hasEvidence ? 'Có minh chứng đính kèm' : 'Không có minh chứng'}
                   />
                 ) : (
                   <Field
                     icon={<UserCheck size={15} />}
-                    label="Thẩm quyền xử lý"
-                    value={r.stepName}
-                    sub={`Hồ sơ #${r.recordId.slice(0, 8)}`}
+                    label="Minh chứng"
+                    value={r.hasEvidence ? 'Có tệp đính kèm' : 'Không có minh chứng'}
+                    sub={r.destination ? `Địa điểm: ${r.destination}` : undefined}
                   />
                 )}
               </div>

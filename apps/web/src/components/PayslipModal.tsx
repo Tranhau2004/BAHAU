@@ -238,6 +238,9 @@ export function PayslipModal({
                 <div>
                   <span className="text-muted block">Đơn vị</span>
                   <strong className="text-ink">{payslip.departmentName}</strong>
+                  {payslip.positionName ? (
+                    <span className="mt-0.5 block text-[11px] font-medium text-slate-600">{payslip.positionName}</span>
+                  ) : null}
                 </div>
                 <div>
                   <span className="text-muted block">Hệ số lương</span>
@@ -264,10 +267,10 @@ export function PayslipModal({
                     <span className="text-slate-600">Số ngày công hưởng lương thực tế</span>
                     <span className="font-mono font-bold text-emerald-700">{payslip.actualWorkDays} ngày</span>
                   </div>
-                  {(payslip.workDaysDeduction || 0) > 0 && (
-                    <div className="flex items-center justify-between p-3 bg-rose-50/60 text-rose-800">
-                      <span>Khấu trừ lương do nghỉ không hưởng lương ({payslip.unpaidLeaveDays} ngày)</span>
-                      <span className="font-mono font-bold">- {(payslip.workDaysDeduction || 0).toLocaleString('vi-VN')} đ</span>
+                  {(payslip.unpaidLeaveDays || 0) > 0 && (
+                    <div className="flex items-center justify-between p-3">
+                      <span className="text-slate-600">Ngày nghỉ không lương</span>
+                      <span className="font-mono font-bold text-rose-700">{payslip.unpaidLeaveDays} ngày</span>
                     </div>
                   )}
                 </div>
@@ -290,6 +293,13 @@ export function PayslipModal({
                   <Row label="Phụ cấp thâm niên nghề" amount={payslip.seniorityAllowance || 0} />
                   {(payslip.leadershipAllowance || 0) > 0 && (
                     <Row label="Phụ cấp chức vụ lãnh đạo" amount={payslip.leadershipAllowance} />
+                  )}
+                  {(payslip.workDaysDeduction || 0) > 0 && (
+                    <Row
+                      label={`Khấu trừ ngày công (${payslip.unpaidLeaveDays || 0} ngày nghỉ không lương)`}
+                      amount={-(payslip.workDaysDeduction || 0)}
+                      negative
+                    />
                   )}
                 </div>
               </div>

@@ -178,6 +178,11 @@ function calcHoursBetween(start: string, end: string): number {
   return Math.min(12, Math.max(0.5, Math.round((diffMin / 60) * 2) / 2))
 }
 
+function currentVnMonthYear(): { month: number; year: number } {
+  const vn = new Date(Date.now() + 7 * 60 * 60 * 1000)
+  return { month: vn.getUTCMonth() + 1, year: vn.getUTCFullYear() }
+}
+
 function detectDayTypeFromDate(ymd: string): OvertimeDayType {
   const dt = new Date(`${ymd}T00:00:00Z`)
   if (Number.isNaN(dt.getTime())) return 'WEEKDAY'
@@ -204,8 +209,9 @@ export default function RewardsOvertimePage() {
   const isHrOrAdmin = role === 'HR_SPECIALIST' || isAdmin
 
   const [activeTab, setActiveTab] = useState<'rewards' | 'overtime'>('rewards')
-  const [month, setMonth] = useState(9)
-  const [year, setYear] = useState(2026)
+  const initialPeriod = currentVnMonthYear()
+  const [month, setMonth] = useState(initialPeriod.month)
+  const [year, setYear] = useState(initialPeriod.year)
 
   // Filters
   const [rewardCategoryFilter, setRewardCategoryFilter] = useState('ALL')
@@ -340,6 +346,12 @@ export default function RewardsOvertimePage() {
   useEffect(() => {
     loadEmployees()
   }, [loadEmployees])
+
+  useEffect(() => {
+    return () => {
+      if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current)
+    }
+  }, [])
 
   // Live OT estimate when modal is open
   useEffect(() => {
@@ -1138,9 +1150,12 @@ export default function RewardsOvertimePage() {
                         const dt = DAY_TYPE_META[item.dayType] || DAY_TYPE_META.WEEKDAY
                         const st = STATUS_META[item.status] || STATUS_META.PENDING
                         const busy = actionId === item.id
-                        const isSelf =
-                          (user?.employeeId && item.employeeId === user.employeeId) ||
-                          (user?.employeeCode && item.employeeCode === user.employeeCode)
+                        const ownIds = [user?.employeeId, user?.employeeCode, user?.id].filter(
+                          (value): value is string => Boolean(value)
+                        )
+                        const isSelf = ownIds.some(
+                          (id) => id === item.employeeId || id === item.employeeCode
+                        )
                         const canApproveOt =
                           isHrOrAdmin && item.status === 'PENDING' && !isSelf
                         const canCancelOt =

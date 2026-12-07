@@ -32,6 +32,15 @@ function getVnDateParts(date: Date): { year: number; month: number; day: number 
   };
 }
 
+/** Ngày lễ cố định (MM-DD) — cùng lịch với nghỉ phép, không tính thêm ngày công. */
+const FIXED_VN_HOLIDAYS = new Set(["01-01", "04-30", "05-01", "09-02"]);
+
+function isFixedVnHoliday(date: Date): boolean {
+  const { month, day } = getVnDateParts(date);
+  const monthDay = `${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return FIXED_VN_HOLIDAYS.has(monthDay);
+}
+
 async function lockWorkflowInstanceInTx(tx: Prisma.TransactionClient, instanceId: string): Promise<void> {
   if (UUID_REGEX.test(instanceId) && typeof (tx as any).$executeRaw === "function") {
     await tx.$executeRaw`SELECT id FROM workflow_instances WHERE id = ${instanceId}::uuid FOR UPDATE`;
@@ -348,9 +357,9 @@ export class WorkflowService {
             ? "Ban Giám hiệu phê duyệt kế hoạch công tác"
             : "Trưởng đơn vị phê duyệt kế hoạch công tác";
 
-        // Deduplicate: if step 0 and step 1 would have the same approver role, collapse to 1 step
-        const step1SameAsStep0 =
-          routing.approverRoleCode === "ROLE_RECTOR" && !routing.approverEmployeeId;
+        // Đơn vị khuyết trưởng (hoặc leo tới Ban Giám hiệu) đã giao bước 0 cho ROLE_RECTOR.
+        // Không thêm bước 1 ROLE_RECTOR nữa — Hiệu trưởng chỉ duyệt một lần.
+        const step0IsRector = routing.approverRoleCode === "ROLE_RECTOR";
 
         const steps: Array<{
           instanceId: string;
@@ -370,7 +379,7 @@ export class WorkflowService {
           },
         ];
 
-        if (!step1SameAsStep0) {
+        if (!step0IsRector) {
           steps.push({
             instanceId: instance.id,
             stepIndex: 1,
@@ -1033,8 +1042,10 @@ export class WorkflowService {
               throw new AppError(409, "CONFLICT_STATE", "Đơn giải trình công đã được xử lý trước đó.");
             }
 
-            // Prevent double-counting: reject if an APPROVED leave/trip already covers this workDate
-            const [conflictLeave, conflictTrip] = await Promise.all([
+            // Ngày đã là phép / công tác / lễ: bảng công cộng paidLeaveDays hoặc businessTripDays
+            // từ đơn đã duyệt (và HOLIDAY từ chính bản ghi). Không được ghi PRESENT/LATE
+            // vì nhánh đó còn +1 actualWorkingDays — cộng trùng ngày công hưởng lương.
+            const [coveringLeave, coveringTrip, existingRecord] = await Promise.all([
               tx.leaveRequest.findFirst({
                 where: {
                   employeeId: adj.employeeId,
@@ -1042,7 +1053,7 @@ export class WorkflowService {
                   startDate: { lte: adj.workDate },
                   endDate: { gte: adj.workDate },
                 },
-                select: { id: true },
+                select: { id: true, leaveType: true },
               }),
               tx.businessTripRequest.findFirst({
                 where: {
@@ -1053,30 +1064,33 @@ export class WorkflowService {
                 },
                 select: { id: true },
               }),
-            ]);
-
-            if (conflictLeave || conflictTrip) {
-              throw new AppError(
-                409,
-                "CONFLICT_WITH_APPROVED_ABSENCE",
-                "Ngày làm việc đã có đơn nghỉ phép/công tác được duyệt, vui lòng hủy đơn cũ trước khi giải trình công."
-              );
-            }
-
-            const existingRecord = await tx.attendanceRecord.findUnique({
-              where: {
-                employeeId_workDate: {
-                  employeeId: adj.employeeId,
-                  workDate: adj.workDate,
+              tx.attendanceRecord.findUnique({
+                where: {
+                  employeeId_workDate: {
+                    employeeId: adj.employeeId,
+                    workDate: adj.workDate,
+                  },
                 },
-              },
-            });
+              }),
+            ]);
 
             // Bảo toàn checkIn/checkOut hiện hữu nếu chỉ điều chỉnh một mốc
             const checkIn = adj.adjustedCheckIn ?? existingRecord?.checkInTime ?? adj.originalCheckIn ?? null;
             const checkOut = adj.adjustedCheckOut ?? existingRecord?.checkOutTime ?? adj.originalCheckOut ?? null;
 
-            const classified = AttendanceService.classifyAttendanceStatus(checkIn, checkOut);
+            const coveredByLeave = Boolean(coveringLeave) || existingRecord?.status === "ON_LEAVE";
+            const coveredByTrip = Boolean(coveringTrip) || existingRecord?.status === "BUSINESS_TRIP";
+            const coveredByHoliday =
+              existingRecord?.status === "HOLIDAY" || isFixedVnHoliday(adj.workDate);
+            // Phép/công tác đã sở hữu bucket ngày công. Ngày lễ chỉ giữ HOLIDAY khi không trùng phép/công tác
+            // (HOLIDAY tự +1 paidLeaveDays; phép/công tác đã cộng ở vòng đơn).
+            const asLeave = coveredByLeave;
+            const asTrip = coveredByTrip && !coveredByLeave;
+            const asHoliday = coveredByHoliday && !coveredByLeave && !coveredByTrip;
+            const classified =
+              asLeave || asTrip || asHoliday
+                ? AttendanceService.classifyAttendanceStatus(checkIn, checkOut, asLeave, asTrip, asHoliday)
+                : AttendanceService.classifyAttendanceStatus(checkIn, checkOut);
 
             await tx.attendanceRecord.upsert({
               where: {

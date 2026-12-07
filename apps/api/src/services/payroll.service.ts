@@ -212,8 +212,37 @@ export class PayrollService {
     return JSON.parse(JSON.stringify(detail)) as Prisma.InputJsonValue;
   }
 
+  /** Payslip enum is DRAFT | APPROVED | PAID. Draft, calculated, and submitted periods stay DRAFT. */
+  private static payslipStatusForPeriod(periodStatus: string): PayslipDto["status"] {
+    if (periodStatus === "PAID") return "PAID";
+    if (periodStatus === "APPROVED" || periodStatus === "LOCKED") return "APPROVED";
+    return "DRAFT";
+  }
+
+  private static withPayslipStatuses(detail: PayrollPeriodDetailDto): PayrollPeriodDetailDto {
+    if (!Array.isArray(detail.items)) return detail;
+    const status = this.payslipStatusForPeriod(detail.status);
+    return {
+      ...detail,
+      items: detail.items.map((item) => (item.status === status ? item : { ...item, status })),
+    };
+  }
+
   private static readSnapshot(snapshot: Prisma.JsonValue): PayrollPeriodDetailDto {
-    return snapshot as unknown as PayrollPeriodDetailDto;
+    return this.withPayslipStatuses(snapshot as unknown as PayrollPeriodDetailDto);
+  }
+
+  /**
+   * Tax dependents are used only when the employee record actually stores them.
+   * The Employee model has no dependent column; a missing field stays 0 and is not a confirmed declaration.
+   */
+  private static readStoredDependentCount(employee: object | null | undefined): number {
+    if (!employee || typeof employee !== "object") return 0;
+    const record = employee as Record<string, unknown>;
+    if (!Object.prototype.hasOwnProperty.call(record, "dependentCount")) return 0;
+    const value = Number(record.dependentCount);
+    if (!Number.isFinite(value) || value < 0) return 0;
+    return Math.floor(value);
   }
 
   private static async saveSnapshot(detail: PayrollPeriodDetailDto, revision: number): Promise<boolean> {
@@ -462,7 +491,7 @@ export class PayrollService {
       overtimeWorkHours = 0,
       overtimeWorkPay = 0,
       overtimeTaxExemptAmount = 0,
-      status = "APPROVED",
+      status = "DRAFT",
     } = params;
 
     const safeSalaryCoeff = Number.isFinite(salaryCoefficient) && salaryCoefficient >= 0 ? salaryCoefficient : 0;
@@ -758,11 +787,12 @@ export class PayrollService {
           hireYear,
           hireDate: employee.hireDate,
           kpiRanking,
-          dependentCount: 0,
+          dependentCount: this.readStoredDependentCount(employee),
           standardWorkDays,
           actualWorkDays,
           unpaidLeaveDays,
           overtimeTeachingHours: overtimeHours,
+          status: "DRAFT",
           achievementBonus: rewardsOt.achievementBonus,
           overtimeWorkHours: rewardsOt.overtimeWorkHours,
           overtimeWorkPay: rewardsOt.overtimeWorkPay,
@@ -954,10 +984,11 @@ export class PayrollService {
               hireYear,
               hireDate: emp.hireDate,
               kpiRanking,
-              dependentCount: 0,
+              dependentCount: this.readStoredDependentCount(emp),
               standardWorkDays,
               actualWorkDays,
               unpaidLeaveDays,
+              status: "DRAFT",
               overtimeTeachingHours,
               achievementBonus: rewardsOt.achievementBonus,
               overtimeWorkHours: rewardsOt.overtimeWorkHours,
@@ -979,7 +1010,7 @@ export class PayrollService {
     const totalRewardsPayout = items.reduce((sum, item) => sum + (item.achievementBonus || 0), 0);
     const totalOvertimeWorkPayout = items.reduce((sum, item) => sum + (item.overtimeWorkPay || 0), 0);
 
-    return {
+    return this.withPayslipStatuses({
       id: `PAYROLL-${year}-${month.toString().padStart(2, "0")}`,
       month,
       year,
@@ -992,7 +1023,7 @@ export class PayrollService {
       totalOvertimeWorkPayout,
       status: "DRAFT",
       items,
-    };
+    });
 
   }
 
@@ -1027,7 +1058,8 @@ export class PayrollService {
   }
 
   /**
-   * Tổng hợp kỳ lương phục vụ Dashboard hoặc Ban Giám hiệu
+   * Tổng hợp kỳ lương phục vụ Dashboard hoặc Ban Giám hiệu.
+   * Read-only: find an existing period, never insert a DRAFT row. Creation is calculateFullPeriod only.
    */
   public static async getPeriodSummary(
     month = 9,
@@ -1071,14 +1103,14 @@ export class PayrollService {
     };
   }
 
-  /** Kiểm tra AttendancePeriod đã khóa chưa, ném 409 nếu chưa. */
+  /** Fail closed: payroll workflow requires AttendancePeriod.isLocked === true for that month. */
   private static async assertAttendancePeriodLocked(month: number, year: number): Promise<void> {
     const attPeriod = await prisma.attendancePeriod.findFirst({ where: { month, year } });
-    if (attPeriod && !attPeriod.isLocked) {
+    if (!attPeriod || attPeriod.isLocked !== true) {
       throw new AppError(
         409,
-        "ATTENDANCE_PERIOD_NOT_LOCKED",
-        `Kỳ chấm công tháng ${month}/${year} chưa được khóa. Vui lòng khóa kỳ chấm công trước khi xử lý bảng lương.`
+        "ATTENDANCE_NOT_LOCKED",
+        `Kỳ chấm công tháng ${month}/${year} chưa được khóa. Vui lòng khóa kỳ chấm công trước khi trình, duyệt, khóa hoặc chi trả bảng lương.`
       );
     }
   }
@@ -1103,6 +1135,7 @@ export class PayrollService {
         throw new AppError(422, "EMPTY_PAYROLL_PERIOD", "Không thể trình duyệt kỳ lương chưa có phiếu lương.");
       }
       detail.status = "SUBMITTED";
+      detail.items = detail.items.map((item) => ({ ...item, status: "DRAFT" as const }));
       detail.submittedBy = submitterName;
       detail.submittedById = submitterId;
       detail.submittedAt = new Date().toISOString();
@@ -1131,6 +1164,7 @@ export class PayrollService {
       const summaryPayload = `DAU-PAYROLL##${year}##${month}##GROSS:${detail.totalGrossPayout}##NET:${detail.totalNetPayout}##EMP:${detail.totalEmployees}`;
       detail.pkiSignature = customSignature ?? PkiService.signData(summaryPayload).signatureValue;
       detail.status = "APPROVED";
+      detail.items = detail.items.map((item) => ({ ...item, status: "APPROVED" as const }));
       detail.approvedBy = approverName;
       detail.approvedById = approverId;
       detail.approvedAt = new Date().toISOString();
@@ -1150,6 +1184,7 @@ export class PayrollService {
         throw new AppError(409, "INVALID_STATE_TRANSITION", "Kỳ lương phải được phê duyệt trước khi khóa.");
       }
       detail.status = "LOCKED";
+      detail.items = detail.items.map((item) => ({ ...item, status: "APPROVED" as const }));
     });
   }
 
@@ -1159,6 +1194,7 @@ export class PayrollService {
     year: number,
     payerName: string
   ): Promise<PayrollPeriodDetailDto> {
+    await this.assertAttendancePeriodLocked(month, year);
     const result = await this.transitionPeriod(month, year, (detail) => {
       if (detail.status === "PAID") return;
       if (detail.status !== "LOCKED") {
@@ -1170,20 +1206,29 @@ export class PayrollService {
       detail.items = detail.items.map((item) => ({ ...item, status: "PAID" }));
     });
 
-    // Cập nhật tất cả RewardRecord và OvertimeRequest đã APPROVED của kỳ này sang PAID
+    const employeeIds = result.items
+      .map((item) => item.employeeId)
+      .filter((id): id is string => typeof id === "string" && id.length > 0);
+    const relatedEmployee = employeeIds.length > 0 ? { employeeId: { in: employeeIds } } : { id: { in: [] as string[] } };
+
     try {
       await Promise.all([
         prisma.rewardRecord.updateMany({
-          where: { month, year, status: "APPROVED" },
+          where: { month, year, status: "APPROVED", ...relatedEmployee },
           data: { status: "PAID" },
         }),
         prisma.overtimeRequest.updateMany({
-          where: { month, year, status: "APPROVED" },
+          where: { month, year, status: "APPROVED", ...relatedEmployee },
           data: { status: "PAID" },
         }),
       ]);
     } catch (err) {
-      console.error("[Payroll] Could not update reward/overtime to PAID, payroll still marked PAID", err);
+      console.error("[Payroll] Could not mark reward/overtime PAID", err);
+      throw new AppError(
+        503,
+        "DATABASE_UNAVAILABLE",
+        "Không thể chuyển thưởng và tăng ca đã duyệt sang trạng thái đã chi trả."
+      );
     }
 
     return result;
